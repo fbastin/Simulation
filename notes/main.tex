@@ -1,0 +1,124 @@
+\documentclass[11pt,a4paper,oneside]{book}
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage[french]{babel}
+\usepackage{geometry}
+\geometry{margin=2.5cm}
+
+\usepackage{amsmath,amssymb,amsthm,mathtools}
+\usepackage{bm}
+\usepackage{booktabs}
+\usepackage{tabularx}
+\usepackage{enumitem}
+\usepackage{xcolor}
+\usepackage{listings}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta,positioning,shapes.geometric,calc}
+\usepackage{hyperref}
+
+% Couleurs
+\definecolor{bleuUni}{RGB}{0,60,113}
+\definecolor{vertCode}{RGB}{34,139,34}
+\definecolor{grisFond}{RGB}{248,249,250}
+\definecolor{grisCadre}{RGB}{210,215,220}
+\definecolor{violetMotCle}{RGB}{128,0,128}
+\definecolor{briqueChaine}{RGB}{163,21,21}
+
+\hypersetup{
+    colorlinks=true,
+    linkcolor=bleuUni,
+    urlcolor=bleuUni,
+    citecolor=bleuUni
+}
+
+% Définition du langage Julia pour listings
+\lstdefinelanguage{Julia}{
+    morekeywords=[1]{abstract,break,case,catch,const,continue,do,else,elseif,end,export,false,for,function,immutable,import,importall,if,in,macro,module,mutable,otherwise,quote,return,switch,true,try,type,typealias,using,while,struct,where,begin,let,local,global},
+    morekeywords=[2]{@resumable,@yield,@process,@threads,@assert,Simulation,Resource,PriorityResource,Container,Store,Process,AbstractRNG,Xoshiro,Distribution,Exponential,Normal,Uniform,Gamma,Poisson,DiscreteNonParametric,request,release,timeout,now,run,put,get,cancel,interrupt,state,fit_mle},
+    sensitive=true,
+    morecomment=[l]{\#},
+    morecomment=[n]{\#=}{=\#},
+    morestring=[b]",
+    morestring=[b]',
+    literate=
+        {à}{{\`a}}1 {â}{{\^a}}1 {é}{{\'e}}1 {è}{{\`e}}1 {ê}{{\^e}}1 {ë}{{\"e}}1
+        {î}{{\^i}}1 {ï}{{\"i}}1 {ô}{{\^o}}1 {ù}{{\`u}}1 {û}{{\^u}}1 {ç}{{\c{c}}}1
+        {À}{{\`A}}1 {É}{{\'E}}1 {È}{{\`E}}1 {Ê}{{\^E}}1
+}
+
+\lstset{
+    language=Julia,
+    backgroundcolor=\color{grisFond},
+    basicstyle=\ttfamily\small,
+    keywordstyle=[1]\color{bleuUni}\bfseries,
+    keywordstyle=[2]\color{violetMotCle}\bfseries,
+    commentstyle=\color{vertCode}\itshape,
+    stringstyle=\color{briqueChaine},
+    frame=single,
+    rulecolor=\color{grisCadre},
+    numbers=left,
+    numberstyle=\tiny\color{gray},
+    breaklines=true,
+    showstringspaces=false,
+    tabsize=4,
+    captionpos=b
+}
+
+% Environnements mathématiques
+\theoremstyle{plain}
+\newtheorem{theoreme}{Théorème}[chapter]
+\newtheorem{proposition}[theoreme]{Proposition}
+\newtheorem{lemme}[theoreme]{Lemme}
+\newtheorem{corollaire}[theoreme]{Corollaire}
+
+\theoremstyle{definition}
+\newtheorem{definition}[theoreme]{Définition}
+\newtheorem{exemple}[theoreme]{Exemple}
+\newtheorem{algorithme}[theoreme]{Algorithme}
+\newtheorem{exercice}[theoreme]{Exercice}
+
+\theoremstyle{remark}
+\newtheorem{remarque}[theoreme]{Remarque}
+
+% Macros mathématiques utiles
+\newcommand{\E}{\mathbb{E}}
+\newcommand{\Var}{\mathrm{Var}}
+\newcommand{\Cov}{\mathrm{Cov}}
+\newcommand{\Corr}{\mathrm{Corr}}
+\newcommand{\Prob}{\mathbb{P}}
+\newcommand{\R}{\mathbb{R}}
+\newcommand{\N}{\mathbb{N}}
+\newcommand{\Z}{\mathbb{Z}}
+\newcommand{\ind}{\mathbb{I}}
+\newcommand{\dd}{\,\mathrm{d}}
+
+\title{\textbf{\textcolor{bleuUni}{Notes de cours : Simulation stochastique et à événements discrets}}\\
+\Large Modélisation, analyse statistique et optimisation avec Julia et \texttt{ConcurrentSim.jl}\\
+\large Cours de fin de baccalauréat}
+\author{Département d'informatique et de recherche opérationnelle}
+\date{\today}
+
+\begin{document}
+
+\frontmatter
+\maketitle
+\tableofcontents
+
+\mainmatter
+\include{chap01_introduction_monte_carlo}
+\include{chap02_sed_evenements_processus}
+\include{chap03_concurrentsim_fondements}
+\include{chap04_ressources_conteneurs_interruptions}
+\include{chap05_generateurs_aleatoires}
+\include{chap06_variables_processus_aleatoires}
+\include{chap07_modelisation_entrees}
+\include{chap08_architecture_logicielle_simulateur}
+\include{chap09_verification_validation_metriques}
+\include{chap10_analyse_sorties}
+\include{chap11_reduction_variance_1}
+\include{chap12_reduction_variance_2_crn}
+\include{chap13_comparaison_plans_experiences}
+\include{chap14_optimisation_simulation}
+\include{chap15_projet_synthese}
+
+\end{document}

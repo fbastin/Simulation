@@ -1,0 +1,423 @@
+\chapter{Simulation à événements discrets (SED) : approche par événements vs approche par processus}
+\label{chap:sed_evenements_processus}
+
+Alors que la simulation de Monte-Carlo étudiée au chapitre précédent s'intéresse à des modèles statiques où le temps n'intervient pas dans la logique d'exécution, la majorité des systèmes opérationnels (centres d'appels, hôpitaux, ateliers de fabrication, réseaux informatiques, chaînes logistiques) évoluent dynamiquement au fil du temps au gré d'interactions entre entités et ressources limitées. Ce chapitre présente le formalisme mathématique et algorithmique de la \textbf{simulation à événements discrets} (SED), puis compare les deux grands paradigmes d'implémentation logicielle : l'approche \emph{orientée événements} (\emph{event-scheduling}) et l'approche \emph{orientée processus} (\emph{process-interaction}) rendue possible en Julia par les coroutines de \texttt{ResumableFunctions.jl}.
+
+\section{Formalisme d'un système à événements discrets}
+
+\subsection{Trajectoire constante par morceaux et horloge de simulation}
+
+\begin{definition}[Système à événements discrets]
+Un \emph{système à événements discrets} (SED) est un système dynamique dont l'état $S(t) \in \mathcal{S}$ ne change qu'en une suite croissante et dénombrable d'instants aléatoires ou déterministes :
+\begin{equation}
+    0 = t_0 \le t_1 \le t_2 \le \dots \le t_k \le \dots
+\end{equation}
+Entre deux instants d'événements consécutifs $t_k$ et $t_{k+1}$, l'état du système reste strictement constant :
+\begin{equation}
+    \forall t \in [t_k, t_{k+1}), \qquad S(t) = S(t_k) = S_k.
+\end{equation}
+La trajectoire $\{S(t), t \ge 0\}$ est donc une fonction en escalier, continue à droite et admettant une limite à gauche en tout point (\emph{càdlàg}).
+\end{definition}
+
+\begin{definition}[Événement]
+Un \emph{événement} $e \in \mathcal{E}$ est une occurrence instantanée susceptible de modifier l'état $S(t)$ du système et/ou de planifier de nouveaux événements futurs. Un événement planifié est caractérisé par un couple $(t_e, \tau_e)$ où $t_e \ge t$ est sa date d'occurrence prévue et $\tau_e \in \mathcal{E}$ son type (accompagné éventuellement de métadonnées sur l'entité concernée).
+\end{definition}
+
+Puisque rien ne se produit dans le système sur l'intervalle ouvert $(t_k, t_{k+1})$, il serait extrêmement inefficace de faire progresser le temps par petits pas fixes $\Delta t$ : un pas $\Delta t$ trop grand introduirait des erreurs de discrétisation en fusionnant l'ordre des événements, tandis qu'un pas $\Delta t$ très petit gaspillerait l'essentiel du temps processeur à vérifier que l'état n'a pas changé. La simulation à événements discrets utilise par conséquent un \textbf{mécanisme d'avancement du temps au prochain événement} (\emph{next-event time advance}) : l'horloge de simulation $t$ saute directement de $t_k$ à $t_{k+1}$.
+
+\begin{figure}[htbp]
+\centering
+\begin{tikzpicture}[scale=1.05]
+    % Axes
+    \draw[-{Stealth[length=2.5mm]}, thick] (0,0) -- (10.5,0) node[right] {Temps $t$};
+    \draw[-{Stealth[length=2.5mm]}, thick] (0,0) -- (0,3.4) node[above] {État $N(t)$};
+
+    % Graduations Y
+    \foreach \y in {0,1,2,3} {
+        \draw (-0.1, \y*0.9) -- (0.1, \y*0.9) node[left=3pt, font=\small] {\y};
+        \draw[dotted, gray] (0, \y*0.9) -- (10.0, \y*0.9);
+    }
+
+    % Trajectoire en escalier (càdlàg)
+    % t0=0 -> t1=1.4 (N=0)
+    \draw[very thick, bleuUni] (0, 0) -- (1.4, 0);
+    \fill[bleuUni] (0,0) circle (2pt);
+    \draw[bleuUni, fill=white, thick] (1.4, 0) circle (2pt);
+
+    % t1=1.4 (Arrivee) -> t2=2.6 (N=1)
+    \draw[very thick, bleuUni] (1.4, 0.9) -- (2.6, 0.9);
+    \fill[bleuUni] (1.4, 0.9) circle (2pt);
+    \draw[bleuUni, fill=white, thick] (2.6, 0.9) circle (2pt);
+
+    % t2=2.6 (Arrivee) -> t3=4.2 (N=2)
+    \draw[very thick, bleuUni] (2.6, 1.8) -- (4.2, 1.8);
+    \fill[bleuUni] (2.6, 1.8) circle (2pt);
+    \draw[bleuUni, fill=white, thick] (4.2, 1.8) circle (2pt);
+
+    % t3=4.2 (Depart) -> t4=5.5 (N=1)
+    \draw[very thick, bleuUni] (4.2, 0.9) -- (5.5, 0.9);
+    \fill[bleuUni] (4.2, 0.9) circle (2pt);
+    \draw[bleuUni, fill=white, thick] (5.5, 0.9) circle (2pt);
+
+    % t4=5.5 (Arrivee) -> t5=6.3 (N=2)
+    \draw[very thick, bleuUni] (5.5, 1.8) -- (6.3, 1.8);
+    \fill[bleuUni] (5.5, 1.8) circle (2pt);
+    \draw[bleuUni, fill=white, thick] (6.3, 1.8) circle (2pt);
+
+    % t5=6.3 (Arrivee) -> t6=7.8 (N=3)
+    \draw[very thick, bleuUni] (6.3, 2.7) -- (7.8, 2.7);
+    \fill[bleuUni] (6.3, 2.7) circle (2pt);
+    \draw[bleuUni, fill=white, thick] (7.8, 2.7) circle (2pt);
+
+    % t6=7.8 (Depart) -> t7=9.2 (N=2)
+    \draw[very thick, bleuUni] (7.8, 1.8) -- (9.2, 1.8);
+    \fill[bleuUni] (7.8, 1.8) circle (2pt);
+    \draw[bleuUni, fill=white, thick] (9.2, 1.8) circle (2pt);
+
+    % t7=9.2 (Depart) -> 10.0 (N=1)
+    \draw[very thick, bleuUni] (9.2, 0.9) -- (10.0, 0.9);
+    \fill[bleuUni] (9.2, 0.9) circle (2pt);
+
+    % Repères temporels
+    \foreach \x/\lbl in {1.4/$t_1$, 2.6/$t_2$, 4.2/$t_3$, 5.5/$t_4$, 6.3/$t_5$, 7.8/$t_6$, 9.2/$t_7$} {
+        \draw[dashed, gray] (\x, 0) -- (\x, 2.9);
+        \node[below, font=\small] at (\x, -0.05) {\lbl};
+    }
+\end{tikzpicture}
+\caption{Trajectoire constante par morceaux (càdlàg) du nombre de clients $N(t)$ dans un système à événements discrets. L'horloge saute directement d'un instant $t_k$ à $t_{k+1}$.}
+\label{fig:trajectoire_sed}
+\end{figure}
+
+\subsection{Liste d'événements futurs (FEL) et structure de tas binaire}
+
+Pour déterminer quel est le prochain événement à traiter, tout moteur de simulation à événements discrets maintient une structure de données fondamentale appelée \textbf{liste d'événements futurs} (\emph{Future Event List}, FEL) ou échéancier :
+\begin{equation}
+    \mathrm{FEL} = \bigl\{ e_1, e_2, \dots, e_m \bigr\}, \qquad \text{ordonnée selon } t_{e_1} \le t_{e_2} \le \dots \le t_{e_m}.
+\end{equation}
+À chaque itération de la boucle de simulation, le moteur effectue deux opérations élémentaires sur la FEL :
+\begin{enumerate}
+    \item \texttt{pop!(FEL)} : extraire l'événement imminent $e^*$ ayant la plus petite date d'occurrence $t_{e^*}$ ;
+    \item \texttt{push!(FEL, e\_new)} : insérer un ou plusieurs nouveaux événements planifiés à des dates futures $t' \ge t_{e^*}$.
+\end{enumerate}
+
+\begin{proposition}[Complexité algorithmique de la FEL]
+Soit $m$ le nombre moyen d'événements simultanément présents dans l'échéancier :
+\begin{itemize}
+    \item Si la FEL est implémentée par un tableau trié ou une liste chaînée, l'extraction du minimum coûte $\mathcal{O}(1)$ mais l'insertion coûte $\mathcal{O}(m)$.
+    \item Si la FEL est implémentée par une file de priorité reposant sur un \textbf{tas binaire minimal} (\emph{Binary Min-Heap}, par exemple \texttt{BinaryMinHeap} du paquet \texttt{DataStructures.jl}), l'extraction du minimum \texttt{pop!} et l'insertion \texttt{push!} s'effectuent toutes deux en temps logarithmique $\mathcal{O}(\log m)$, tandis que la lecture du prochain événement \texttt{first} coûte $\mathcal{O}(1)$.
+\end{itemize}
+Pour garantir un ordre déterministe parfait en cas d'égalité de dates ($t_{e_i} = t_{e_j}$), chaque événement reçoit un identifiant entier auto-incrémenté $\mathrm{id}_e \in \N$, et la relation d'ordre lexicographique compare les couples $(t_e, \mathrm{id}_e)$ (politique FIFO à date égale).
+\end{proposition}
+
+\subsection{Statistiques à temps discret vs intégrales temporelles}
+
+Dans un SED, on distingue deux familles d'indicateurs statistiques :
+\begin{enumerate}
+    \item \textbf{Moyennes par observation (temps discret) :} le temps d'attente moyen des $K$ clients ayant commencé leur service :
+    \begin{equation}
+        \bar{W}_K = \frac{1}{K} \sum_{j=1}^K W_j.
+    \end{equation}
+    \item \textbf{Moyennes temporelles (temps continu) :} le nombre moyen de clients dans le système $\bar{L}(T)$ ou le taux d'occupation du serveur $\bar{U}(T)$ sur l'horizon $[0, T]$. Puisque $N(t)$ est constant sur chaque sous-intervalle $[t_k, t_{k+1})$, l'intégrale temporelle se calcule exactement par une somme d'aires de rectangles (méthode de l'accumulateur d'aire) :
+    \begin{equation}
+        \bar{L}(T) = \frac{1}{T} \int_0^T N(t) \dd t = \frac{1}{T} \sum_{k=0}^{M(T)-1} N(t_k) (t_{k+1} - t_k) + \frac{1}{T} N(t_{M(T)}) (T - t_{M(T)}),
+        \label{eq:time_average}
+    \end{equation}
+    où $M(T)$ désigne le nombre d'événements survenus dans $[0, T]$.
+\end{enumerate}
+
+\section{Approche orientée événements (\emph{Event-Scheduling})}
+
+\subsection{Architecture de la boucle principale}
+
+Dans le paradigme orienté événements, le modélisateur décompose la dynamique du système en un ensemble fini de types d'événements $\mathcal{E} = \{\tau_1, \dots, \tau_r\}$ et rédige pour chaque type $\tau_i$ une routine de transition d'état dédiée.
+
+\begin{algorithme}[Moteur générique de simulation orientée événements]
+\label{algo:event_scheduling}
+\textbf{Entrées :} État initial $S_0$, horizon d'arrêt $T_{\max}$, générateur aléatoire \texttt{rng}.
+\begin{enumerate}[label=\textbf{\arabic*.}]
+    \item Initialiser l'horloge $t \gets 0$, l'état $S \gets S_0$, les accumulateurs statistiques $A \gets 0$ et $t_{\text{dernier}} \gets 0$.
+    \item Initialiser la file de priorité $\mathrm{FEL} \gets \varnothing$ et y insérer le(s) événement(s) d'amorçage (par exemple la première arrivée à $t_1$).
+    \item \textbf{Tant que} $\mathrm{FEL} \neq \varnothing$ :
+    \begin{enumerate}[label=\textbf{3.\alph*.}]
+        \item Extraire le prochain événement $e = (t_e, \tau_e) \gets \text{extraire\_min}(\mathrm{FEL})$.
+        \item \textbf{Si} $t_e > T_{\max}$, sortir de la boucle (et mettre à jour l'aire jusqu'à $T_{\max}$).
+        \item Mettre à jour les intégrales temporelles : $A \gets A + f(S) \times (t_e - t_{\text{dernier}})$, puis $t_{\text{dernier}} \gets t_e$.
+        \item Avancer l'horloge de simulation : $t \gets t_e$.
+        \item Exécuter la routine associée à $\tau_e$ : modifier l'état $S$ et insérer dans $\mathrm{FEL}$ les événements futurs engendrés par $e$.
+    \end{enumerate}
+    \item \textbf{Retourner} les indicateurs statistiques calculés à partir de $A$ et des compteurs d'observations.
+\end{enumerate}
+\end{algorithme}
+
+\subsection{Application complète : la file d'attente $M/M/1$ en Julia pur}
+
+Considérons une file d'attente $M/M/1$ où les clients arrivent selon un processus de Poisson de taux $\lambda$ (temps inter-arrivées i.i.d.\ $\sim \mathrm{Exponential}(1/\lambda)$) et sont servis par un serveur unique selon la discipline FIFO avec des durées de service i.i.d.\ $\sim \mathrm{Exponential}(1/\mu)$. Lorsque l'intensité du trafic $\rho = \lambda/\mu < 1$, la chaîne de Markov à temps continu associée est ergodique et admet en régime stationnaire les formules analytiques classiques (et la loi de Little $L = \lambda W$, $L_q = \lambda W_q$) :
+\begin{equation}
+    L = \frac{\rho}{1-\rho}, \qquad L_q = \frac{\rho^2}{1-\rho}, \qquad W = \frac{1}{\mu - \lambda}, \qquad W_q = \frac{\rho}{\mu - \lambda}.
+    \label{eq:mm1_exact}
+\end{equation}
+
+Pour implémenter ce système selon l'approche orientée événements, on définit l'état $S(t) = (N(t), \text{file\_dates\_arrivee})$ et seulement deux types d'événements : $\mathcal{E} = \{\texttt{ARRIVEE}, \texttt{DEPART}\}$.
+
+\begin{lstlisting}[caption={Simulateur orienté événements complet de la file $M/M/1$ en Julia pur.}, label={lst:mm1_event_scheduling}]
+using Random, Distributions, DataStructures
+
+@enum TypeEvenement ARRIVEE DEPART
+
+struct Evenement
+    date::Float64
+    id::Int
+    type::TypeEvenement
+end
+
+# Ordre lexicographique (date, id) pour le tas binaire minimal
+Base.isless(e1::Evenement, e2::Evenement) =
+    (e1.date < e2.date) || (e1.date == e2.date && e1.id < e2.id)
+
+function simuler_mm1_evenements(lambda::Float64, mu::Float64, T_max::Float64; seed::Int=42)
+    rng = Xoshiro(seed)
+    loi_arr  = Exponential(1.0 / lambda)
+    loi_serv = Exponential(1.0 / mu)
+
+    # Horloge, etat et echeancier (FEL)
+    t = 0.0
+    t_dernier = 0.0
+    n_syst = 0
+    attente_dates = Vector{Float64}() # dates d'arrivee des clients en file d'attente
+    fel = BinaryMinHeap{Evenement}()
+    compteur_id = 0
+
+    # Accumulateurs statistiques
+    aire_n_syst = 0.0
+    aire_n_file = 0.0
+    somme_wq = 0.0
+    nb_servis = 0
+
+    # Planification de la premiere arrivee
+    compteur_id += 1
+    push!(fel, Evenement(rand(rng, loi_arr), compteur_id, ARRIVEE))
+
+    while !isempty(fel)
+        ev = pop!(fel)
+        if ev.date > T_max
+            break
+        end
+
+        # Mise a jour des integrales temporelles sur [t_dernier, ev.date]
+        dt = ev.date - t_dernier
+        aire_n_syst += n_syst * dt
+        aire_n_file += max(0, n_syst - 1) * dt
+        t = ev.date
+        t_dernier = t
+
+        if ev.type == ARRIVEE
+            # 1. Planifier la prochaine arrivee exogene
+            compteur_id += 1
+            push!(fel, Evenement(t + rand(rng, loi_arr), compteur_id, ARRIVEE))
+
+            # 2. Mettre a jour l'etat suite a l'arrivee
+            n_syst += 1
+            if n_syst == 1
+                # Le serveur etait libre : le service commence immediatement (Wq = 0)
+                nb_servis += 1
+                compteur_id += 1
+                push!(fel, Evenement(t + rand(rng, loi_serv), compteur_id, DEPART))
+            else
+                # Le serveur est occupe : le client rejoint la file FIFO
+                push!(attente_dates, t)
+            end
+        elseif ev.type == DEPART
+            n_syst -= 1
+            if n_syst >= 1
+                # Le premier client en file commence son service
+                t_arr_client = popfirst!(attente_dates)
+                somme_wq += (t - t_arr_client)
+                nb_servis += 1
+                compteur_id += 1
+                push!(fel, Evenement(t + rand(rng, loi_serv), compteur_id, DEPART))
+            end
+        end
+    end
+
+    # Cloture de l'integrale temporelle jusqu'a T_max
+    dt_fin = T_max - t_dernier
+    aire_n_syst += n_syst * dt_fin
+    aire_n_file += max(0, n_syst - 1) * dt_fin
+
+    L_est  = aire_n_syst / T_max
+    Lq_est = aire_n_file / T_max
+    Wq_est = somme_wq / nb_servis
+    return (L = L_est, Lq = Lq_est, Wq = Wq_est, servis = nb_servis)
+end
+\end{lstlisting}
+
+\section{Paradigme orienté processus (\emph{Process-Interaction})}
+
+\subsection{Limites de l'approche par événements et notion de processus}
+
+Bien que l'approche orientée événements soit très rapide à l'exécution, sa complexité cognitive explose dès que le parcours d'une entité comporte plusieurs étapes conditionnelles (par exemple : un patient passe au triage, attend un lit, reçoit un soin infirmier qui peut être interrompu par une urgence, attend un examen radiologique, puis revoit le médecin). Dans un moteur purement événementiel, l'histoire continue d'une entité est \textbf{fragmentée} entre une multitude de gestionnaires d'événements disjoints, et le programmeur doit sauvegarder manuellement tout le contexte local de chaque entité dans des structures de données globales.
+
+\begin{definition}[Approche orientée processus]
+Dans le paradigme \emph{orienté processus} (\emph{process-interaction}), on décrit le système du point de vue du \textbf{cycle de vie séquentiel} d'une entité active (appelée \emph{processus}). Un processus est écrit comme une fonction unique dont l'exécution peut se suspendre (\emph{yield}) lorsqu'elle attend l'écoulement d'un délai ou la disponibilité d'une ressource, puis reprendre exactement à l'instruction suivante lorsque l'événement attendu se réalise, en conservant toutes ses variables locales.
+\end{definition}
+
+\begin{figure}[htbp]
+\centering
+\begin{tikzpicture}[
+    node distance=0.8cm and 2.5cm,
+    evbox/.style={rectangle, draw=bleuUni, fill=grisFond, thick, rounded corners=2pt, minimum width=3.8cm, minimum height=0.7cm, align=center, font=\footnotesize},
+    procbox/.style={rectangle, draw=violetMotCle, fill=grisFond, thick, rounded corners=2pt, minimum width=4.6cm, minimum height=0.65cm, align=center, font=\footnotesize},
+    arr/.style={-{Stealth[length=2mm]}, thick}
+]
+    % Cote Evenements
+    \node[font=\bfseries\small, bleuUni] at (0, 2.5) {Vue orientée événements};
+    \node[evbox] (e1) at (0, 1.6) {Routine \texttt{on\_arrivee(S)}};
+    \node[evbox] (e2) at (0, 0.5) {Routine \texttt{on\_debut\_service(S)}};
+    \node[evbox] (e3) at (0, -0.6) {Routine \texttt{on\_fin\_service(S)}};
+    \draw[arr, dashed, bleuUni] (e1.east) to[bend left=35] node[right, font=\scriptsize] {FEL} (e2.east);
+    \draw[arr, dashed, bleuUni] (e2.east) to[bend left=35] node[right, font=\scriptsize] {FEL} (e3.east);
+
+    % Cote Processus
+    \node[font=\bfseries\small, violetMotCle] at (6.8, 2.5) {Vue orientée processus (\texttt{@resumable})};
+    \node[procbox] (p1) at (6.8, 1.6) {1. Arrivée : \texttt{t\_arr = now(sim)}};
+    \node[procbox] (p2) at (6.8, 0.5) {2. \texttt{@yield request(serveur)} (suspension)};
+    \node[procbox] (p3) at (6.8, -0.6) {3. \texttt{@yield timeout(sim, d)} (service)};
+    \node[procbox] (p4) at (6.8, -1.7) {4. \texttt{release(serveur)} et départ};
+    \draw[arr, violetMotCle] (p1) -- (p2);
+    \draw[arr, violetMotCle] (p2) -- (p3);
+    \draw[arr, violetMotCle] (p3) -- (p4);
+\end{tikzpicture}
+\caption{Dualité entre le découpage en routines d'événements et la description séquentielle d'un processus.}
+\label{fig:dualite_ev_proc}
+\end{figure}
+
+\subsection{Coroutines sans pile (\emph{stackless}) et \texttt{ResumableFunctions.jl}}
+
+En informatique, une fonction capable de suspendre son exécution via un point de cession (\texttt{yield}) et d'être reprise ultérieurement s'appelle une \textbf{coroutine} (ou \emph{semi-coroutine}). Il existe deux manières d'implémenter des coroutines dans un langage de programmation :
+\begin{enumerate}
+    \item \textbf{Coroutines avec pile (\emph{stackful coroutines}, comme les \texttt{Task} natives de Julia) :} chaque coroutine alloue sa propre pile d'exécution en mémoire (plusieurs kilooctets) et change de contexte processeur lors d'une commutation. Lorsque la simulation comporte des centaines de milliers de processus simultanés, le coût mémoire et le temps de changement de contexte deviennent prohibitifs.
+    \item \textbf{Coroutines sans pile par machine à états finis (\emph{stackless coroutines}, utilisées par \texttt{ResumableFunctions.jl}) :} conçue par Ben Lauwens, la macro \texttt{@resumable} analyse l'arbre syntaxique abstrait (AST) d'une fonction Julia à la compilation et la réécrit automatiquement sous la forme d'une structure \texttt{mutable struct} (un \emph{foncteur} ou objet appelable) qui contient :
+    \begin{itemize}
+        \item un champ entier \texttt{\_state::UInt8} mémorisant le numéro du point de suspension \texttt{@yield} atteint ;
+        \item un champ typé pour chacun des arguments et chacune des variables locales de la fonction.
+    \end{itemize}
+\end{enumerate}
+
+Lorsqu'on appelle l'instance de cette structure, elle inspecte la valeur de \texttt{\_state}, saute directement à l'étiquette correspondante (\texttt{@goto \_STATE\_k}), exécute le code jusqu'au prochain \texttt{@yield}, met à jour \texttt{\_state = k + 1}, et retourne immédiatement la valeur produite sans aucune commutation de pile système !
+
+\begin{lstlisting}[caption={Exemple de fonction résumable avec \texttt{ResumableFunctions.jl} et équivalent conceptuel en machine à états finis.}, label={lst:resumable_fsm}]
+using ResumableFunctions
+
+# 1. Ecriture concise avec @resumable et @yield
+@resumable function chronometre_etapes(t0::Float64, dt1::Float64, dt2::Float64)
+    t = t0
+    @yield t          # Point de suspension 1 : etat _state = 0x01
+    t += dt1
+    @yield t          # Point de suspension 2 : etat _state = 0x02
+    t += dt2
+    return t          # Fin de la coroutine : etat _state = 0xff
+end
+
+# Utilisation de l'iterateur / coroutine :
+gen = chronometre_etapes(10.0, 2.5, 5.0)
+println("Appel 1 : ", gen()) # Affiche 10.0
+println("Appel 2 : ", gen()) # Affiche 12.5
+println("Appel 3 : ", gen()) # Affiche 17.5
+
+# 2. Equivalent conceptuel genere par la macro @resumable (machine a etats finis) :
+mutable struct ChronometreFSM
+    _state::UInt8
+    t0::Float64
+    dt1::Float64
+    dt2::Float64
+    t::Float64
+    ChronometreFSM(t0, dt1, dt2) = new(0x00, t0, dt1, dt2, 0.0)
+end
+
+function (fsm::ChronometreFSM)(_arg::Any = nothing)
+    if fsm._state == 0x00
+        fsm.t = fsm.t0
+        fsm._state = 0x01
+        return fsm.t
+    elseif fsm._state == 0x01
+        fsm.t += fsm.dt1
+        fsm._state = 0x02
+        return fsm.t
+    elseif fsm._state == 0x02
+        fsm.t += fsm.dt2
+        fsm._state = 0xff
+        return fsm.t
+    else
+        error("La fonction resumable est deja terminee (_state = 0xff).")
+    end
+end
+\end{lstlisting}
+
+\begin{remarque}[Communication bidirectionnelle via \texttt{@yield}]
+Dans \texttt{ResumableFunctions.jl}, l'expression \texttt{val = @yield expr} est bidirectionnelle : lors de la suspension, la coroutine renvoie la valeur de \texttt{expr} à l'ordonnanceur (par exemple un événement sur lequel le processus souhaite attendre). Lorsque l'ordonnanceur reprend la coroutine en l'appelant avec un argument \texttt{fsm(resultat)}, cet argument devient la valeur de retour \texttt{val} de l'expression \texttt{@yield expr} ! C'est exactement ainsi que \texttt{ConcurrentSim.jl} transmet la valeur d'un événement ou lève une exception d'interruption au cœur d'un processus.
+\end{remarque}
+
+\subsection{Comparaison analytique et logicielle des deux paradigmes}
+
+Le Tableau~\ref{tab:comparaison_ev_proc} synthétise les forces et compromis respectifs de l'approche orientée événements et de l'approche orientée processus.
+
+\begin{table}[htbp]
+\centering
+\caption{Comparaison des paradigmes orienté événements et orienté processus en SED.}
+\label{tab:comparaison_ev_proc}
+\begin{tabularx}{\textwidth}{lXX}
+\toprule
+\textbf{Critère} & \textbf{Approche par événements} & \textbf{Approche par processus (\texttt{ConcurrentSim.jl})} \\
+\midrule
+Unité de modélisation & Routine de réaction à un événement ponctuel $\tau \in \mathcal{E}$. & Cycle de vie complet d'une entité active (\texttt{@resumable function}). \\
+\addlinespace
+Gestion de l'état local & Manuelle : les attributs des entités doivent être stockés dans des files/structures globales. & Automatique : les variables locales sont préservées dans la machine à états de la coroutine. \\
+\addlinespace
+Lisibilité et maintenance & Excellente pour $2$ ou $3$ événements ; difficile lorsque la logique métier comporte des branchements imbriqués. & Très élevée : le code se lit linéairement comme l'histoire chronologique d'un client ou d'une machine. \\
+\addlinespace
+Synchronisation complexe & Nécessite des drapeaux booléens et des vérifications manuelles dans plusieurs routines. & Expressive via ressources, conteneurs et opérateurs logiques d'événements (\texttt{\&}, \texttt{|}). \\
+\addlinespace
+Performance d'exécution & Maximale (aucune couche d'abstraction au-dessus du tas binaire). & Très proche du code événementiel en Julia grâce à la transformation en machine à états sans pile (\emph{stackless}). \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\section{Exercices}
+
+\begin{exercice}[Trajectoire manuelle et intégrales temporelles d'une file $G/G/1$]
+Les $5$ premiers clients d'un guichet unique (initialement vide à $t=0$) arrivent aux instants exacts $a_1 = 1$, $a_2 = 2$, $a_3 = 4$, $a_4 = 8$, $a_5 = 9$ (en minutes), et leurs durées de service respectives valent $s_1 = 4$, $s_2 = 2$, $s_3 = 3$, $s_4 = 2$, $s_5 = 1$.
+\begin{enumerate}
+    \item Dresser la table complète d'évolution de l'échéancier (FEL) instant par instant jusqu'au départ du cinquième client : pour chaque événement traité, indiquer l'horloge $t$, le type d'événement, l'état $N(t)$, la longueur de la file $N_q(t)$ et le contenu de la FEL après traitement.
+    \item Calculer le temps d'attente en file $W_{q,j}$ et le temps de séjour total $W_j$ de chacun des $5$ clients, ainsi que leurs moyennes arithmétiques $\bar{W}_q$ et $\bar{W}$.
+    \item Calculer par l'intégrale temporelle~\eqref{eq:time_average} le nombre moyen de clients dans le système $\bar{L}(T)$ et en file $\bar{L}_q(T)$ sur l'horizon $[0, T]$ où $T$ est l'instant de départ du dernier client. Vérifier que la relation empirique de Little $\bar{L}(T) = \hat{\lambda}_T \bar{W}$ (avec $\hat{\lambda}_T = 5/T$) est exactement satisfaite.
+\end{enumerate}
+\end{exercice}
+
+\begin{exercice}[Extension du moteur orienté événements à la file $M/M/c/K$]
+On considère un système à $c \ge 1$ serveurs parallèles identiques (de taux individuel $\mu$) et une capacité totale finie $K \ge c$ (incluant les clients en service). Tout client qui arrive lorsque $N(t) = K$ est immédiatement rejeté (\emph{perdu}).
+\begin{enumerate}
+    \item Adapter le simulateur orienté événements du Listing~\ref{lst:mm1_event_scheduling} pour modéliser le système $M/M/c/K$.
+    \item Ajouter un compteur permettant d'estimer la probabilité de rejet (blocage) $P_K$ ainsi que le taux d'arrivée effectif $\lambda_{\text{eff}} = \lambda (1 - P_K)$.
+    \item Pour $\lambda = 6$, $\mu = 2$, $c = 3$ et $K = 8$, simuler le système sur $T_{\max} = 100\,000$ unités de temps et vérifier que la loi de Little $\bar{L} \approx \lambda_{\text{eff}} \bar{W}$ est respectée.
+\end{enumerate}
+\end{exercice}
+
+\begin{exercice}[Transformation explicite d'une coroutine \texttt{@resumable} en machine à états]
+On considère la fonction résumable suivante qui génère les sommes partielles pondérées d'une suite de valeurs :
+\begin{lstlisting}
+@resumable function accumulateur_pondere(facteur::Float64)
+    total = 0.0
+    etape = 1
+    while etape <= 3
+        entree = @yield total
+        total += facteur * entree * etape
+        etape += 1
+    end
+    return total
+end
+\end{lstlisting}
+\begin{enumerate}
+    \item Écrire explicitement en Julia pur (sans utiliser \texttt{ResumableFunctions.jl}) la structure \texttt{mutable struct AccumulateurFSM} et sa méthode d'appel \texttt{(fsm::AccumulateurFSM)(arg=nothing)} reproduisant exactement le comportement de cette fonction résumable.
+    \item Tracer pas à pas la valeur de \texttt{\_state}, \texttt{etape} et \texttt{total} lors de la séquence d'appels : \texttt{f = AccumulateurFSM(2.0)}, \texttt{f()}, \texttt{f(1.5)}, \texttt{f(3.0)}, \texttt{f(0.5)}.
+\end{enumerate}
+\end{exercice}

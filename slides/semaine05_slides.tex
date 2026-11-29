@@ -1,0 +1,518 @@
+\documentclass[aspectratio=169,10pt]{beamer}
+\input{preamble_beamer.tex}
+
+\title[Semaine 5 : Générateurs aléatoires]{Simulation stochastique et à événements discrets}
+\subtitle{Semaine 5 : Génération de nombres pseudo-aléatoires (RNG) et gestion des flux}
+\author{Département d'informatique et de recherche opérationnelle}
+\date{Automne 2026}
+
+\begin{document}
+
+%------------------------------------------------------------------------------
+% Diapositive 1 : Page de titre
+%------------------------------------------------------------------------------
+\begin{frame}
+    \titlepage
+\end{frame}
+
+%------------------------------------------------------------------------------
+% Diapositive 2 : Plan de la séance
+%------------------------------------------------------------------------------
+\begin{frame}{Plan de la séance}
+    \tableofcontents
+\end{frame}
+
+%==============================================================================
+\section{Rôle de la loi $\mathcal{U}(0,1)$ et générateurs déterministes}
+%==============================================================================
+
+%------------------------------------------------------------------------------
+% Diapositive 3 : Pourquoi la loi U(0,1) ?
+%------------------------------------------------------------------------------
+\begin{frame}{Pourquoi tout ramener à la loi uniforme $\mathcal{U}(0,1)$ ?}
+    \begin{block}{La brique élémentaire universelle de la simulation}
+        Tous les algorithmes de génération de variables et de processus aléatoires (inversion $X = F^{-1}(U)$, acceptation-rejet, Box-Muller, amincissement NHPP) supposent l'existence d'une suite :
+        \[
+        U_1, U_2, \dots \stackrel{\text{i.i.d.}}{\sim} \mathcal{U}(0,1).
+        \]
+    \end{block}
+
+    \vspace{0.2cm}
+    \begin{columns}[T]
+        \begin{column}{0.32\textwidth}
+            \textbf{1. Hasard physique (TRNG)}
+            \begin{itemize}
+                \item Bruit thermique, quantique
+                \item Utile en cryptographie
+                \item \textcolor{briqueChaine}{\textbf{Non reproductible}} : impossible de déboguer ou d'utiliser des nombres communs (CRN)
+            \end{itemize}
+        \end{column}
+        \begin{column}{0.32\textwidth}
+            \textbf{2. Suites quasi-aléatoires}
+            \begin{itemize}
+                \item Suites de Sobol, Halton
+                \item Faible discrépance en dimension fixe $d$
+                \item \textcolor{briqueChaine}{\textbf{Corrélées}} : inadaptées aux SED à horizon dynamique
+            \end{itemize}
+        \end{column}
+        \begin{column}{0.32\textwidth}
+            \textbf{3. Générateurs PRNG}
+            \begin{itemize}
+                \item Algorithmes déterministes rapides
+                \item \textcolor{vertCode}{\textbf{100\,\% reproductibles}} via le germe (\emph{seed})
+                \item Imitent statistiquement $\mathcal{U}(0,1)$ i.i.d.
+            \end{itemize}
+        \end{column}
+    \end{columns}
+\end{frame}
+
+%------------------------------------------------------------------------------
+% Diapositive 4 : Définition formelle d'un PRNG
+%------------------------------------------------------------------------------
+\begin{frame}{Définition formelle d'un générateur déterministe (PRNG)}
+    \begin{block}{Définition (L'Écuyer, 1994)}
+        Un générateur de nombres pseudo-aléatoires est un quintuplet $(S, s_0, f, U, g)$ où :
+        \begin{itemize}
+            \item $S$ est un ensemble \textbf{fini} d'états internes ($|S| < \infty$) et $s_0 \in S$ est le \textbf{germe} (\emph{seed}) ;
+            \item $f : S \to S$ est la \textbf{fonction de transition} : $s_i = f(s_{i-1})$ pour $i = 1, 2, \dots$ ;
+            \item $U = (0,1)$ (ou $[0,1)$) est l'espace de sortie et $g : S \to U$ est la \textbf{fonction de sortie} : $u_i = g(s_i)$.
+        \end{itemize}
+    \end{block}
+
+    \vspace{0.15cm}
+    \centering
+    \begin{tikzpicture}[
+        >=Stealth, node distance=1.6cm,
+        stateNode/.style={circle, draw=bleuUni, thick, fill=grisFond, minimum size=0.8cm, font=\footnotesize},
+        outNode/.style={rectangle, rounded corners=2pt, draw=violetMotCle, thick, fill=white, minimum size=0.6cm, font=\footnotesize}
+    ]
+        \node[stateNode] (s0) {$s_0$};
+        \node[stateNode, right=of s0] (s1) {$s_1$};
+        \node[stateNode, right=of s1] (s2) {$s_2$};
+        \node[right=0.8cm of s2] (dots) {$\cdots$};
+        \node[stateNode, right=0.8cm of dots] (si) {$s_i$};
+
+        \draw[->, thick, bleuUni] (s0) -- node[above, font=\scriptsize] {$f$} (s1);
+        \draw[->, thick, bleuUni] (s1) -- node[above, font=\scriptsize] {$f$} (s2);
+        \draw[->, thick, bleuUni] (s2) -- node[above, font=\scriptsize] {$f$} (dots);
+        \draw[->, thick, bleuUni] (dots) -- node[above, font=\scriptsize] {$f$} (si);
+
+        \node[outNode, below=0.65cm of s1] (u1) {$u_1$};
+        \node[outNode, below=0.65cm of s2] (u2) {$u_2$};
+        \node[outNode, below=0.65cm of si] (ui) {$u_i$};
+
+        \draw[->, thick, violetMotCle] (s1) -- node[right, font=\scriptsize] {$g$} (u1);
+        \draw[->, thick, violetMotCle] (s2) -- node[right, font=\scriptsize] {$g$} (u2);
+        \draw[->, thick, violetMotCle] (si) -- node[right, font=\scriptsize] {$g$} (ui);
+        \draw[->, dashed, thick, briqueChaine] (si.north) to[out=150, in=30] node[above, font=\scriptsize] {Cycle périodique : $s_{i+\rho} = s_i$ ($\rho \le |S|$)} (s1.north);
+    \end{tikzpicture}
+\end{frame}
+
+%------------------------------------------------------------------------------
+% Diapositive 5 : Critères de qualité d'un bon PRNG
+%------------------------------------------------------------------------------
+\begin{frame}{Les 5 critères de qualité d'un générateur pour la simulation}
+    \begin{enumerate}
+        \item \textbf{Période $\rho$ colossale} : pour consommer $N$ nombres sans effets de collision (paradoxe des anniversaires), il faut $\rho \gg N^2$. Standard actuel : $\rho \ge 2^{128}$ (voire $\rho \ge 2^{191}$).
+        \vspace{0.15cm}
+        \item \textbf{Uniformité multidimensionnelle ($k$-équidistribution)} : les $k$-uplets $(u_i, u_{i+1}, \dots, u_{i+k-1}) \in (0,1)^k$ doivent remplir l'hypercube uniformément sans laisser de tranches vides.
+        \vspace{0.15cm}
+        \item \textbf{Succès aux batteries de tests empiriques} : réussir les 106 tests statistiques sévères de la batterie \texttt{BigCrush} (\texttt{TestU01} de L'Écuyer et Simard).
+        \vspace{0.15cm}
+        \item \textbf{Vitesse et compacité mémoire} : état tenant dans quelques mots de 64 bits (ex.\ 32 octets pour \texttt{Xoshiro256++}) afin d'instancier des centaines de générateurs sans saturer le cache CPU.
+        \vspace{0.15cm}
+        \item \textbf{Flux multiples et saut rapide (\emph{jump-ahead})} : capacité à calculer $s_{i+\nu}$ en $\mathcal{O}(\log \nu)$ pour partitionner le cycle en flux (\emph{streams}) et sous-flux (\emph{substreams}) disjoints.
+    \end{enumerate}
+\end{frame}
+
+%==============================================================================
+\section{Générateurs congruents linéaires (LCG) et structure en treillis}
+%==============================================================================
+
+%------------------------------------------------------------------------------
+% Diapositive 6 : Générateurs congruents linéaires (LCG) et Hull-Dobell
+%------------------------------------------------------------------------------
+\begin{frame}{Générateurs congruents linéaires (LCG) et théorème de Hull-Dobell}
+    \begin{block}{Récurrence de Lehmer (1951)}
+        \[
+        x_i = (a x_{i-1} + c) \bmod m, \qquad u_i = \frac{x_i}{m} \in [0, 1),
+        \]
+        où $m \ge 2$ est le \textbf{module}, $a$ le \textbf{multiplicateur}, $c$ l'\textbf{incrément} et $x_0$ le \textbf{germe}.
+    \end{block}
+
+    \begin{alertblock}{Théorème de Hull et Dobell (1962) --- Cas $c \ne 0$}
+        Le LCG atteint sa période maximale $\rho = m$ si et seulement si :
+        \begin{enumerate}
+            \item $\gcd(c, m) = 1$ ($c$ et $m$ sont premiers entre eux) ;
+            \item Tout nombre premier $p$ qui divise $m$ divise aussi $a - 1$ ;
+            \item Si $4 \mid m$, alors $4 \mid (a - 1)$.
+        \end{enumerate}
+    \end{alertblock}
+
+    \begin{itemize}
+        \item \textbf{Cas multiplicatif ($c = 0$, MLCG)} : l'état $0$ est absorbant, donc $\rho \le m - 1$. On atteint $\rho = m - 1$ si $m$ est premier et $a$ est une \emph{racine primitive modulo $m$} (ex.\ Park-Miller : $m = 2^{31}-1$, $a = 16\,807$).
+        \item \textbf{Attention aux modules $m = 2^e$} : les $r$ bits de poids faible de $x_i$ ont une période d'au plus $2^r$ !
+    \end{itemize}
+\end{frame}
+
+%------------------------------------------------------------------------------
+% Diapositive 7 : Phénomène de Marsaglia et structure en treillis
+%------------------------------------------------------------------------------
+\begin{frame}{Structure en treillis dans $\R^k$ : le phénomène de Marsaglia (1968)}
+    \begin{columns}[c]
+        \begin{column}{0.58\textwidth}
+            \begin{block}{Théorème (Marsaglia, 1968)}
+                Pour tout LCG, les vecteurs de $k$ sorties successives :
+                \[
+                \bm{u}_i = (u_i, u_{i+1}, \dots, u_{i+k-1})^\top \in (0,1)^k
+                \]
+                appartiennent à l'intersection de $[0,1)^k$ avec un \textbf{réseau euclidien} (\emph{lattice}) $L_k$ de base :
+                \[
+                \bm{b}_1 = \frac{1}{m}(1, a, \dots, a^{k-1})^\top, \quad \bm{b}_j = \bm{e}_j \;\;(j \ge 2).
+                \]
+                Tous les points reposent sur au plus $(k!\,m)^{1/k}$ hyperplans parallèles !
+            \end{block}
+            \begin{itemize}
+                \item \textbf{Test spectral} : mesure la distance maximale $d_k = 1 / \min_{\bm{h} \in L_k^* \setminus \{\bm{0}\}} \|\bm{h}\|_2$ entre hyperplans adjacents.
+                \item Plus $d_k$ est grand, plus il y a de larges tranches vides dans $[0,1)^k$.
+            \end{itemize}
+        \end{column}
+        \begin{column}{0.38\textwidth}
+            \centering
+            \begin{tikzpicture}[scale=3.4]
+                \draw[thick] (0,0) rectangle (1,1);
+                \node[below, font=\scriptsize] at (0.5,-0.06) {$u_i$};
+                \node[left, font=\scriptsize] at (-0.06,0.5) {$u_{i+1}$};
+                \foreach \c in {0.2, 0.45, 0.7, 0.95, 1.2, 1.45, 1.7} {
+                    \pgfmathsetmacro{\xa}{max(0, \c - 1.0)}
+                    \pgfmathsetmacro{\ya}{\c - \xa}
+                    \pgfmathsetmacro{\xb}{min(1, \c)}
+                    \pgfmathsetmacro{\yb}{\c - \xb}
+                    \draw[dashed, gray!80, thin] (\xa, \ya) -- (\xb, \yb);
+                }
+                \foreach \x/\y in {
+                    0.05/0.15, 0.15/0.05, 0.10/0.35, 0.225/0.225, 0.35/0.10,
+                    0.10/0.60, 0.25/0.45, 0.40/0.30, 0.55/0.15,
+                    0.15/0.80, 0.30/0.65, 0.45/0.50, 0.60/0.35, 0.75/0.20, 0.90/0.05,
+                    0.35/0.85, 0.50/0.70, 0.65/0.55, 0.80/0.40, 0.95/0.25,
+                    0.60/0.85, 0.75/0.70, 0.90/0.55
+                } {
+                    \fill[bleuUni] (\x, \y) circle (0.6pt);
+                }
+                \draw[<->, thick, briqueChaine] (0.45, 0.50) -- node[above right=-2pt, font=\scriptsize, fill=white, inner sep=1pt] {$d_2$} (0.575, 0.625);
+            \end{tikzpicture}
+        \end{column}
+    \end{columns}
+\end{frame}
+
+%------------------------------------------------------------------------------
+% Diapositive 8 : L'exemple pathologique de RANDU
+%------------------------------------------------------------------------------
+\begin{frame}{L'exemple pathologique historique : le générateur \texttt{RANDU}}
+    \begin{alertblock}{Définition de \texttt{RANDU} (IBM System/360, années 1960--1970)}
+        \[
+        x_i = 65\,539\, x_{i-1} \bmod 2^{31}, \qquad \text{avec } a = 65\,539 = 2^{16} + 3 \quad \text{et } x_0 \text{ impair}.
+        \]
+    \end{alertblock}
+
+    \textbf{Preuve algébrique du désastre en dimension $k = 3$ :}
+    \begin{align*}
+        a^2 &= (2^{16} + 3)^2 = 2^{32} + 6 \cdot 2^{16} + 9 = 2 \cdot 2^{31} + 6(a - 3) + 9 \equiv 6a - 9 \pmod{2^{31}} \\
+        \implies x_{i+2} &\equiv a^2 x_i \equiv (6a - 9) x_i \equiv 6 x_{i+1} - 9 x_i \pmod{2^{31}}.
+    \end{align*}
+    En divisant par $m = 2^{31}$, tout triplet de sorties consécutives $(u_i, u_{i+1}, u_{i+2}) \in (0,1)^3$ vérifie :
+    \[
+    u_{i+2} - 6 u_{i+1} + 9 u_i \in \Z \cap (-6, 10) = \{-5, -4, \dots, 8, 9\}.
+    \]
+    \begin{itemize}
+        \item \textbf{Conséquence} : tous les triplets générés par \texttt{RANDU} tombent sur \textbf{seulement 15 plans parallèles} dans le cube $[0,1]^3$, invalidant des milliers d'études Monte-Carlo en physique et en ingénierie !
+    \end{itemize}
+\end{frame}
+
+%==============================================================================
+\section{Générateurs modernes : MRG, $\mathbb{F}_2$-linéaires et \texttt{Xoshiro256++}}
+%==============================================================================
+
+%------------------------------------------------------------------------------
+% Diapositive 9 : MRG et MRG32k3a de L'Écuyer
+%------------------------------------------------------------------------------
+\begin{frame}{Générateurs récursifs multiples (MRG) et \texttt{MRG32k3a}}
+    \begin{block}{Générateurs récursifs multiples d'ordre $k$ (MRG)}
+        \[
+        x_i = (a_1 x_{i-1} + a_2 x_{i-2} + \dots + a_k x_{i-k}) \bmod m.
+        \]
+        Si $m$ est premier et le polynôme $P(z) = z^k - \sum_{j=1}^k a_j z^{k-j}$ est primitif sur $\mathbb{F}_m$, la période atteint $\rho = m^k - 1$ avec équidistribution en dimension $k$.
+    \end{block}
+
+    \vspace{0.1cm}
+    \begin{block}{La référence en simulation : \texttt{MRG32k3a} (L'Écuyer, 1999)}
+        Combine deux MRG d'ordre $k = 3$ de modules premiers proches de $2^{32}$ :
+        \begin{align*}
+            x_{1,i} &= (1\,403\,580\, x_{1,i-2} - 810\,728\, x_{1,i-3}) \bmod (2^{32} - 209), \\
+            x_{2,i} &= (527\,612\, x_{2,i-1} - 1\,370\,589\, x_{2,i-3}) \bmod (2^{32} - 22\,853), \\
+            z_i &= (x_{1,i} - x_{2,i}) \bmod (2^{32} - 209).
+        \end{align*}
+        \begin{itemize}
+            \item Période $\rho \approx 2^{191} \approx 3{,}1 \times 10^{57}$, excellentes propriétés spectrales jusqu'en dimension $45$.
+            \item Saut rapide par exponentiation matricielle $\bm{s}_{i+\nu} = \bm{A}^\nu \bm{s}_i \bmod m$ : découpage exact en flux de longueur $2^{127}$ et sous-flux de longueur $2^{76}$.
+        \end{itemize}
+    \end{block}
+\end{frame}
+
+%------------------------------------------------------------------------------
+% Diapositive 10 : Générateurs sur F2 : MT19937 vs Xoshiro256++
+%------------------------------------------------------------------------------
+\begin{frame}{Générateurs sur le corps fini $\mathbb{F}_2$ : \texttt{MT19937} vs \texttt{Xoshiro256++}}
+    Au lieu de l'arithmétique modulo $m$, on fait évoluer un vecteur de bits $\bm{s}_i = \bm{T} \bm{s}_{i-1} \pmod 2$ par opérations logiques (\texttt{xor} $\oplus$, décalages \texttt{<<}, rotations \texttt{rotl}).
+
+    \vspace{0.2cm}
+    \begin{columns}[T]
+        \begin{column}{0.48\textwidth}
+            \begin{alertblock}{\texttt{Mersenne Twister} (\texttt{MT19937}, 1998)}
+                \begin{itemize}
+                    \item Période immense : $2^{19937} - 1$
+                    \item Équidistribué en dimension $623$
+                    \item \textbf{Limites :}
+                    \begin{enumerate}
+                        \item État massif de \textbf{2,5 Ko} (624 mots) : coûteux à dupliquer en centaines de flux ;
+                        \item Sortie purement $\mathbb{F}_2$-linéaire : \textbf{échoue} aux tests de complexité linéaire de \texttt{BigCrush}.
+                    \end{enumerate}
+                \end{itemize}
+            \end{alertblock}
+        \end{column}
+        \begin{column}{0.48\textwidth}
+            \begin{exampleblock}{\texttt{Xoshiro256++} (Blackman \& Vigna, 2018)}
+                \begin{itemize}
+                    \item \textbf{Générateur par défaut de Julia ($\ge 1.7$)}
+                    \item État ultra-compact : \textbf{256 bits} (4 mots de 64 bits, soit 32 octets), période $2^{256} - 1$
+                    \item Transition linéaire XOR/Shift/Rotate + \textbf{brouilleur non linéaire \texttt{++}} :
+                    \[
+                    y_i = \mathrm{rotl}(s_0 + s_3, 23) + s_0 \pmod{2^{64}}
+                    \]
+                    \item Passe \textbf{100\,\% des tests de \texttt{BigCrush}} en $< 1$ ns par tirage !
+                \end{itemize}
+            \end{exampleblock}
+        \end{column}
+    \end{columns}
+\end{frame}
+
+%==============================================================================
+\section{Tests statistiques empiriques d'uniformité et d'indépendance}
+%==============================================================================
+
+%------------------------------------------------------------------------------
+% Diapositive 11 : Tests d'uniformité (Chi2 et Kolmogorov-Smirnov)
+%------------------------------------------------------------------------------
+\begin{frame}{Tests statistiques d'uniformité : $\chi^2$ et Kolmogorov-Smirnov}
+    On teste l'hypothèse nulle $H_0 : U_1, \dots, U_n \stackrel{\text{i.i.d.}}{\sim} \mathcal{U}(0,1)$.
+
+    \begin{columns}[T]
+        \begin{column}{0.48\textwidth}
+            \begin{block}{1. Test du $\chi^2$ de Pearson}
+                Découpage de $[0,1)$ en $k$ classes égales de probabilité $1/k$ ($E_j = n/k \ge 5$) :
+                \[
+                X^2 = \sum_{j=1}^k \frac{(O_j - n/k)^2}{n/k} \underset{n\to\infty}{\stackrel{d}{\longrightarrow}} \chi^2_{k-1}.
+                \]
+                \begin{itemize}
+                    \item S'étend en dimension $d$ (\textbf{test sériel}) en découpant $[0,1)^d$ en $k^d$ hypercubes sur les $d$-uplets non chevauchants ($\chi^2_{k^d - 1}$).
+                \end{itemize}
+            \end{block}
+        \end{column}
+        \begin{column}{0.48\textwidth}
+            \begin{block}{2. Test de Kolmogorov-Smirnov (KS)}
+                Compare la répartition empirique $F_n(u)$ à $F(u) = u$ sans aucun découpage en classes :
+                \[
+                D_n = \sup_{u \in [0,1]} |F_n(u) - u| = \max(D_n^+, D_n^-),
+                \]
+                où, sur l'échantillon trié $U_{(1)} \le \dots \le U_{(n)}$ :
+                \[
+                D_n^+ = \max_{1 \le i \le n}\!\left(\frac{i}{n} - U_{(i)}\right), \; D_n^- = \max_{1 \le i \le n}\!\left(U_{(i)} - \frac{i-1}{n}\right).
+                \]
+            \end{block}
+        \end{column}
+    \end{columns}
+\end{frame}
+
+%------------------------------------------------------------------------------
+% Diapositive 12 : Tests d'indépendance et batteries TestU01
+%------------------------------------------------------------------------------
+\begin{frame}{Tests d'indépendance sérielle et batteries \texttt{TestU01}}
+    \begin{columns}[T]
+        \begin{column}{0.49\textwidth}
+            \begin{block}{Test des courses (\emph{Runs up and down})}
+                Soit $R$ le nombre de séquences monotones dans $(U_1, \dots, U_n)$. Sous $H_0$ ($n \ge 20$) :
+                \[
+                \E[R] = \frac{2n - 1}{3}, \qquad \Var(R) = \frac{16n - 29}{90},
+                \]
+                et $Z = \frac{R - \E[R]}{\sqrt{\Var(R)}} \xrightarrow{d} \mathcal{N}(0,1)$.
+            \end{block}
+
+            \begin{block}{Test d'autocorrélation au délai $\ell$}
+                Sur $M + 1$ paires séparées par un pas $\ell$ :
+                \[
+                \hat{\rho}_\ell = \frac{1}{M+1} \sum_{k=0}^M U_{1+k\ell} U_{1+(k+1)\ell} - 0{,}25,
+                \]
+                de variance $\sigma_{\hat{\rho}}^2 = \frac{13M + 7}{144(M+1)^2}$ sous $H_0$.
+            \end{block}
+        \end{column}
+        \begin{column}{0.47\textwidth}
+            \begin{alertblock}{Batteries \texttt{TestU01} (L'Écuyer \& Simard)}
+                Les tests élémentaires ne détectent pas les structures algébriques fines en haute dimension. \texttt{TestU01} regroupe :
+                \begin{itemize}
+                    \item \textbf{\texttt{SmallCrush}} : 10 tests rapides (~15 s) ;
+                    \item \textbf{\texttt{Crush}} : 96 tests (~1 h) ;
+                    \item \textbf{\texttt{BigCrush}} : 106 tests consommant $2^{38}$ nombres (espacements d'anniversaires, collisions, rang binaire, complexité linéaire).
+                \end{itemize}
+                \textbf{Règle d'or :} n'utiliser en simulation que des générateurs qui passent \texttt{BigCrush} (\texttt{Xoshiro256++}, \texttt{MRG32k3a}).
+            \end{alertblock}
+        \end{column}
+    \end{columns}
+\end{frame}
+
+%------------------------------------------------------------------------------
+% Diapositive 13 : Implémentation des tests en Julia (fragile)
+%------------------------------------------------------------------------------
+\begin{frame}[fragile]{Implémentation des tests d'uniformité et d'autocorrélation en Julia}
+\begin{lstlisting}
+using Random, Distributions, Printf
+
+function test_chi2_uniformite(u::Vector{Float64}, k::Int=100)
+    n = length(u)
+    obs = zeros(Int, k)
+    for x in u
+        obs[min(k, floor(Int, x * k) + 1)] += 1
+    end
+    att = n / k
+    stat = sum((o - att)^2 / att for o in obs)
+    return stat, ccdf(Chisq(k - 1), stat)
+end
+
+function test_autocorrelation(u::Vector{Float64}, ell::Int=1)
+    M = div(length(u) - 1, ell) - 1
+    rho_hat = sum(u[1 + k*ell] * u[1 + (k+1)*ell] for k in 0:M) / (M + 1) - 0.25
+    z = rho_hat / sqrt((13 * M + 7) / (144.0 * (M + 1)^2))
+    return z, 2.0 * ccdf(Normal(0.0, 1.0), abs(z))
+end
+
+rng = Xoshiro(2026)
+ech = [rand(rng) for _ in 1:100_000]
+chi2_val, p_chi2 = test_chi2_uniformite(ech, 100)
+z_val, p_auto    = test_autocorrelation(ech, 1)
+@printf("Xoshiro : Chi2 = %.2f (p = %.3f), Z_auto = %.2f (p = %.3f)\n",
+        chi2_val, p_chi2, z_val, p_auto)
+\end{lstlisting}
+\end{frame}
+
+%==============================================================================
+\section{Gestion des flux et sous-flux dans \texttt{ConcurrentSim.jl}}
+%==============================================================================
+
+%------------------------------------------------------------------------------
+% Diapositive 14 : Pourquoi éviter le générateur global unique ?
+%------------------------------------------------------------------------------
+\begin{frame}{Le piège du générateur global unique en simulation à événements discrets}
+    Pourquoi est-il \textbf{fortement déconseillé} d'appeler \texttt{rand()} sur un générateur unique partagé dans \texttt{ConcurrentSim.jl} ?
+
+    \vspace{0.2cm}
+    \begin{alertblock}{1. Couplage stochastique accidentel entre processus}
+        Dans un simulateur à événements discrets, l'ordre d'exécution des événements dépend des paramètres du système :
+        \begin{itemize}
+            \item Si l'on passe de $c = 2$ à $c = 3$ guichets, un client entre en service plus tôt et tire sa durée de service dans le RNG global \emph{avant} l'arrivée du client suivant ;
+            \item Cela décale tous les tirages suivants : \textbf{les instants d'arrivée des clients changent alors que le processus d'arrivée n'a pas été modifié !}
+        \end{itemize}
+    \end{alertblock}
+
+    \begin{block}{2. Synchronisation pour la réduction de variance (CRN, Semaine 12)}
+        Comparer deux configurations avec les \emph{mêmes} aléas exige d'attribuer \textbf{un flux (\emph{stream}) \texttt{Xoshiro} indépendant par source logique d'aléa} (un pour les arrivées, un pour le service, un pour la patience).
+    \end{block}
+\end{frame}
+
+%------------------------------------------------------------------------------
+% Diapositive 15 : Organisation hiérarchique des flux et sous-flux
+%------------------------------------------------------------------------------
+\begin{frame}{Organisation hiérarchique : flux (\emph{streams}) et sous-flux (\emph{substreams})}
+    \centering
+    \begin{tikzpicture}[
+        >=Stealth,
+        boite/.style={rectangle, rounded corners=3pt, draw=bleuUni, thick, fill=grisFond, minimum width=3.2cm, minimum height=0.8cm, align=center, font=\footnotesize}
+    ]
+        \node[boite, fill=bleuUni, text=white, font=\footnotesize\bfseries] (maitre) at (0, 2.4) {Germe maître de l'étude (\texttt{seed = 2026})};
+
+        \node[boite] (rep1) at (-4.2, 1.0) {Réplication $r = 1$\\(Sous-flux $1$)};
+        \node[boite] (rep2) at (0, 1.0) {Réplication $r = 2$\\(Sous-flux $2$)};
+        \node[boite] (repR) at (4.2, 1.0) {Réplication $r = R$\\(Sous-flux $R$)};
+
+        \draw[->, thick, bleuUni] (maitre.south) -- (rep1.north);
+        \draw[->, thick, bleuUni] (maitre.south) -- (rep2.north);
+        \draw[->, thick, bleuUni] (maitre.south) -- (repR.north);
+
+        \node[boite, draw=violetMotCle, minimum width=2.5cm] (f1) at (-5.2, -0.6) {\texttt{rng\_arrivees}\\$\mathcal{U}(0,1)$};
+        \node[boite, draw=violetMotCle, minimum width=2.5cm] (f2) at (-2.4, -0.6) {\texttt{rng\_service}\\$\mathcal{U}(0,1)$};
+        \node[boite, draw=violetMotCle, minimum width=2.5cm] (f3) at (0.4, -0.6) {\texttt{rng\_patience}\\$\mathcal{U}(0,1)$};
+        \node[boite, draw=violetMotCle, minimum width=2.5cm] (f4) at (3.2, -0.6) {\texttt{rng\_pannes}\\$\mathcal{U}(0,1)$};
+
+        \draw[->, thick, violetMotCle] (rep1.south) -- (f1.north);
+        \draw[->, thick, violetMotCle] (rep1.south) -- (f2.north);
+        \draw[->, thick, violetMotCle] (rep1.south) -- (f3.north);
+        \draw[->, thick, violetMotCle] (rep1.south) -- (f4.north);
+    \end{tikzpicture}
+
+    \vspace{0.2cm}
+    \begin{itemize}
+        \item En Julia, un objet \texttt{Xoshiro} ne pèse que \textbf{32 octets} : on instancie une structure \texttt{FluxSimulation} dédiée au début de chaque réplication $r$.
+        \item Bonne pratique : tirer les attributs propres à un client (durée de service, patience) \textbf{dès son arrivée} sur leurs flux respectifs pour garantir une synchronisation parfaite entre scénarios.
+    \end{itemize}
+\end{frame}
+
+%------------------------------------------------------------------------------
+% Diapositive 16 : Code ConcurrentSim.jl avec flux dédiés (fragile)
+%------------------------------------------------------------------------------
+\begin{frame}[fragile]{Patron d'architecture des flux dans \texttt{ConcurrentSim.jl}}
+\begin{lstlisting}
+using ConcurrentSim, ResumableFunctions, Random, Distributions
+
+struct FluxSimulation
+    rng_arrivees::Xoshiro
+    rng_service::Xoshiro
+    rng_patience::Xoshiro
+end
+
+FluxSimulation(germe::Int, rep::Int) = FluxSimulation(
+    Xoshiro(germe + 10_000 * rep + 1),
+    Xoshiro(germe + 10_000 * rep + 2),
+    Xoshiro(germe + 10_000 * rep + 3)
+)
+
+@resumable function client(sim::Simulation, guichet::Resource, flux::FluxSimulation,
+                           loi_srv::Distribution, loi_pat::Distribution, servis::Ref{Int})
+    duree_srv = rand(flux.rng_service, loi_srv)   # Tiré dès l'arrivée sur son flux dédié
+    patience  = rand(flux.rng_patience, loi_pat)
+    req = request(guichet)
+    res = @yield req | timeout(sim, patience)
+    if haskey(res, req)
+        @yield timeout(sim, duree_srv)
+        @yield release(guichet)
+        servis[] += 1
+    else
+        cancel(guichet, req)
+    end
+end
+\end{lstlisting}
+\end{frame}
+
+%------------------------------------------------------------------------------
+% Diapositive 17 : Synthèse de la Semaine 5
+%------------------------------------------------------------------------------
+\begin{frame}{Synthèse de la Semaine 5 : ce qu'il faut retenir}
+    \begin{enumerate}
+        \item \textbf{Modèle déterministe $(S, s_0, f, U, g)$} : tout PRNG sur un espace d'états fini est ultimement périodique ($\rho \le |S|$). La reproductibilité par le germe $s_0$ est indispensable en simulation.
+        \vspace{0.15cm}
+        \item \textbf{Limites des LCG classiques} : le théorème de Hull-Dobell donne les conditions de période maximale $\rho = m$, mais le théorème de Marsaglia montre que les $k$-uplets tombent sur un nombre fini d'hyperplans (ex.\ les 15 plans catastrophiques de \texttt{RANDU}), mesuré par le \textbf{test spectral}.
+        \vspace{0.15cm}
+        \item \textbf{Générateurs modernes recommandés} : \texttt{MRG32k3a} (L'Écuyer, $\rho \approx 2^{191}$) et \texttt{Xoshiro256++} (Blackman \& Vigna, défaut de Julia, $\rho = 2^{256}-1$), qui réussissent l'intégralité de la batterie \texttt{BigCrush} de \texttt{TestU01}.
+        \vspace{0.15cm}
+        \item \textbf{Isolation des flux dans \texttt{ConcurrentSim.jl}} : ne jamais partager un unique RNG global entre processus concurrents ; associer un objet \texttt{Xoshiro} dédié à chaque source d'aléa du modèle.
+    \end{enumerate}
+\end{frame}
+
+\end{document}

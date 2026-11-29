@@ -1,0 +1,436 @@
+\chapter{Analyse statistique des sorties (\emph{Output Analysis})}
+\label{chap:analyse_sorties}
+
+\section{Introduction : le piège des observations corrélées et non stationnaires}
+
+Lorsqu'on exécute une simulation de Monte-Carlo statique (Chapitre~1), les réalisations successives $Y_1, Y_2, \dots, Y_n$ sont, par construction, indépendantes et identiquement distribuées (i.i.d.). Il est alors légitime d'appliquer directement la loi forte des grands nombres et le théorème central limite standard : la variance de la moyenne empirique $\bar{Y}_n$ est estimée sans biais par $S^2 / n$.
+
+Dans une simulation à événements discrets (SED) dynamique, la situation est radicalement différente : \textbf{les observations successives recueillies au sein d'une même réplication ne sont ni indépendantes, ni identiquement distribuées}. Ignorer cette structure de dépendance constitue l'une des erreurs méthodologiques les plus graves et les plus répandues en simulation.
+
+\subsection{Origine physique de la non-stationnarité et de l'autocorrélation}
+
+Considérons une file d'attente $G/G/1$ gouvernée par la discipline premier arrivé, premier servi (FIFO). Soit $W_{q,i}$ le temps d'attente en file du $i$-ème client, $S_i$ sa durée de service, et $A_{i+1}$ le temps inter-arrivée entre le client $i$ et le client $i+1$. Ces quantités sont reliées par la célèbre \textbf{récurrence de Lindley} :
+\begin{equation}
+    W_{q,i+1} = \max\big(0, \, W_{q,i} + S_i - A_{i+1}\big), \qquad i \ge 1.
+    \label{eq:lindley}
+\end{equation}
+Cette équation révèle immédiatement deux phénomènes statistiques majeurs :
+\begin{enumerate}[label=\arabic*.]
+    \item \textbf{Non-stationnarité transitoire (biais d'initialisation) :} Si la simulation démarre avec un système vide, le premier client n'attend pas : $W_{q,1} = 0$ avec probabilité $1$, donc $\E[W_{q,1}] = 0$. Les clients suivants voient leur espérance d'attente croître progressivement ($\E[W_{q,1}] \le \E[W_{q,2}] \le \dots \to W_q$). Les variables $W_{q,i}$ ne suivent donc pas la même loi.
+    \item \textbf{Autocorrélation positive forte :} Si le client $i$ subit par malchance une longue attente ($W_{q,i}$ élevé), alors $W_{q,i} + S_i - A_{i+1}$ a une forte probabilité d'être également élevé. La congestion persiste dans le temps : $\Cov(W_{q,i}, W_{q,i+j}) > 0$, et cette corrélation décroît d'autant plus lentement que le taux d'occupation $\rho$ est proche de $1$.
+\end{enumerate}
+
+\subsection{Conséquence sur la variance de la moyenne empirique}
+
+Que se passe-t-il si l'on applique la formule classique $S^2/n$ à une série stationnaire mais positivement autocorrélée ?
+
+\begin{proposition}[Variance exacte de la moyenne d'un processus stationnaire corrélé]
+\label{prop:var_correlated}
+Soit $\{Y_1, Y_2, \dots, Y_n\}$ une portion de processus stochastique stationnaire au second ordre, de moyenne $\mu = \E[Y_i]$, de variance marginale $\sigma^2 = \Var(Y_i)$ et de fonction d'autocorrélation $\rho_j = \Corr(Y_i, Y_{i+j}) = \frac{\Cov(Y_i, Y_{i+j})}{\sigma^2}$ pour $j \ge 1$. Alors la variance exacte de la moyenne empirique $\bar{Y}_n = \frac{1}{n}\sum_{i=1}^n Y_i$ est :
+\begin{equation}
+    \Var(\bar{Y}_n) = \frac{\sigma^2}{n} \left[ 1 + 2 \sum_{j=1}^{n-1} \left(1 - \frac{j}{n}\right) \rho_j \right].
+    \label{eq:var_bar_y_corr}
+\end{equation}
+Lorsque $n \to \infty$ et que la série des autocovariances est absolument sommable, on a :
+\begin{equation}
+    \lim_{n \to \infty} n \Var(\bar{Y}_n) = \sigma_\infty^2 \coloneqq \sigma^2 \left( 1 + 2 \sum_{j=1}^\infty \rho_j \right) = \Var(Y_1) + 2 \sum_{j=1}^\infty \Cov(Y_1, Y_{1+j}),
+    \label{eq:asymptotic_variance}
+\end{equation}
+où $\sigma_\infty^2$ est appelée \textbf{variance asymptotique} du processus.
+\end{proposition}
+
+\begin{proof}
+Par bilinéarité de la covariance :
+\[
+    \Var\left(\frac{1}{n}\sum_{i=1}^n Y_i\right) = \frac{1}{n^2} \sum_{i=1}^n \sum_{m=1}^n \Cov(Y_i, Y_m) = \frac{1}{n^2} \left[ \sum_{i=1}^n \Var(Y_i) + 2 \sum_{1 \le i < m \le n} \Cov(Y_i, Y_m) \right].
+\]
+En posant $j = m - i \in \{1, \dots, n-1\}$, il existe exactement $(n - j)$ paires d'indices $(i, m)$ telles que $m - i = j$. Par stationnarité, $\Cov(Y_i, Y_{i+j}) = \sigma^2 \rho_j$, d'où :
+\[
+    \Var(\bar{Y}_n) = \frac{1}{n^2} \left[ n \sigma^2 + 2 \sum_{j=1}^{n-1} (n - j) \sigma^2 \rho_j \right] = \frac{\sigma^2}{n} \left[ 1 + 2 \sum_{j=1}^{n-1} \left(1 - \frac{j}{n}\right) \rho_j \right].
+\]
+Le passage à la limite $n \to \infty$ résulte du théorème de convergence dominée (lemme de Cesàro).
+\end{proof}
+
+\begin{remarque}[Sous-estimation dramatique de l'erreur par l'estimateur naïf]
+Dans une file d'attente où $\rho_j > 0$, le facteur amplificateur $1 + 2\sum_{j=1}^\infty \rho_j$ dépasse couramment $20$, $50$ voire $200$ lorsque $\rho \ge 0{,}85$. De plus, on peut montrer que l'espérance de la variance empirique naïve $S^2 = \frac{1}{n-1}\sum_{i=1}^n (Y_i - \bar{Y}_n)^2$ vérifie :
+\[
+    \E\left[\frac{S^2}{n}\right] = \frac{\sigma^2}{n} \left[ 1 - \frac{2}{n-1} \sum_{j=1}^{n-1} \left(1 - \frac{j}{n}\right) \rho_j \right] < \frac{\sigma^2}{n} \ll \Var(\bar{Y}_n).
+\]
+Ainsi, calculer un intervalle de confiance naïf $\bar{Y}_n \pm 1{,}96 \, S / \sqrt{n}$ sur les clients d'une seule réplication produit un intervalle beaucoup trop étroit, dont le taux de couverture réel peut chuter à $15\,\%$ ou $20\,\%$ au lieu des $95\,\%$ annoncés !
+\end{remarque}
+
+Pour analyser correctement les sorties d'un simulateur, il faut d'abord distinguer la nature de l'horizon étudié : \textbf{simulation à horizon fini} (\emph{terminating simulation}) ou \textbf{simulation en régime stationnaire} (\emph{steady-state simulation}).
+
+\section{Simulations à horizon fini (\emph{Terminating Simulations})}
+
+\begin{definition}[Simulation à horizon fini]
+Une simulation est dite \emph{à horizon fini} lorsque l'objectif de l'étude concerne le comportement du système sur un intervalle borné $[0, T_{\text{fin}}]$, où l'instant d'arrêt $T_{\text{fin}}$ (déterministe ou temps d'arrêt aléatoire) et la condition initiale $I_0$ font partie intégrante de la définition physique du système modélisé.
+\end{definition}
+
+\begin{exemple}
+Une agence bancaire ou une clinique qui ouvre ses portes à $8\text{h}00$ à vide ($I_0 = 0$), ferme ses portes aux nouvelles arrivées à $17\text{h}00$, et termine sa journée lorsque le dernier client présent est servi ; l'estimation de la durée de réalisation d'un projet PERT ; ou l'analyse d'une campagne militaire sur 72~heures.
+\end{exemple}
+
+\subsection{Méthode des $R$ réplications indépendantes}
+
+Dans une simulation à horizon fini, le biais d'initialisation n'est pas un artefact à supprimer : la phase de démarrage à $8\text{h}00$ reflète la réalité opérationnelle. Pour contourner l'autocorrélation interne à une journée, on exécute $R$ réplications \textbf{indépendantes} du modèle complet, en initialisant chaque réplication $r \in \{1, \dots, R\}$ avec la même condition initiale $I_0$, mais avec un flux pseudo-aléatoire indépendant (par exemple \texttt{Xoshiro(seed\_base + r)}).
+
+De chaque réplication $r$, on extrait \textbf{un unique résumé scalaire} $Z_r$ (par exemple le temps d'attente moyen des clients de la $r$-ème journée, ou la longueur moyenne temporelle $\bar{Q}_r(T)$ sur la $r$-ème journée).
+
+\begin{proposition}[Propriétés de l'échantillon inter-réplications]
+Les variables aléatoires $Z_1, Z_2, \dots, Z_R$ issues de $R$ réplications indépendantes sont \textbf{indépendantes et identiquement distribuées (i.i.d.)}, d'espérance $\mu = \E[Z_r]$ et de variance $\sigma_Z^2 = \Var(Z_r)$. L'estimateur ponctuel sans biais de $\mu$ et la variance empirique inter-réplications sans biais sont :
+\begin{equation}
+    \bar{Z}_R = \frac{1}{R} \sum_{r=1}^R Z_r, \qquad S_Z^2(R) = \frac{1}{R - 1} \sum_{r=1}^R (Z_r - \bar{Z}_R)^2.
+    \label{eq:rep_mean_var}
+\end{equation}
+L'intervalle de confiance de niveau $1 - \alpha$ pour $\mu = \E[Z]$ est donné par la loi de Student à $R - 1$ degrés de liberté :
+\begin{equation}
+    \mathrm{IC}_{1-\alpha}(\mu) = \left[ \bar{Z}_R - t_{R-1,\, 1-\alpha/2} \frac{S_Z(R)}{\sqrt{R}}, \; \bar{Z}_R + t_{R-1,\, 1-\alpha/2} \frac{S_Z(R)}{\sqrt{R}} \right],
+    \label{eq:ic_student}
+\end{equation}
+où la demi-largeur est notée $d(R, \alpha) = t_{R-1,\, 1-\alpha/2} \frac{S_Z(R)}{\sqrt{R}}$.
+\end{proposition}
+
+\subsection{Détermination séquentielle du nombre de réplications}
+
+En pratique, le décideur fixe une précision cible avant l'étude. Soit $d(R, \alpha)$ la demi-largeur de l'intervalle de confiance~\eqref{eq:ic_student} :
+\begin{itemize}
+    \item \textbf{Critère d'erreur absolue $\varepsilon > 0$ :} On souhaite $\Prob(|\bar{Z}_R - \mu| \le \varepsilon) \ge 1 - \alpha$, soit $d(R, \alpha) \le \varepsilon$. Après une étude pilote de $R_0$ réplications (typiquement $R_0 \in [10, 30]$), si $d(R_0, \alpha) > \varepsilon$, une première estimation du nombre total de réplications requis est :
+    \begin{equation}
+        R^* \approx \left\lceil \left( \frac{t_{R_0-1,\, 1-\alpha/2} \, S_Z(R_0)}{\varepsilon} \right)^2 \right\rceil = \left\lceil R_0 \left( \frac{d(R_0, \alpha)}{\varepsilon} \right)^2 \right\rceil.
+        \label{eq:seq_abs}
+    \end{equation}
+    \item \textbf{Critère d'erreur relative $\gamma \in ]0, 1[$ :} On souhaite que l'erreur vraie $|\bar{Z}_R - \mu| / |\mu|$ soit bornée par $\gamma$ avec probabilité $1 - \alpha$. Comme $\mu$ est inconnu et remplacé par $\bar{Z}_R$, Law et Kelton montrent par l'inégalité triangulaire que la condition d'arrêt séquentielle correcte est :
+    \begin{equation}
+        \frac{d(R, \alpha)}{|\bar{Z}_R|} \le \frac{\gamma}{1 + \gamma}.
+        \label{eq:seq_rel}
+    \end{equation}
+\end{itemize}
+Dans une procédure purement séquentielle, on ajoute des réplications une par une (ou par petits blocs) en mettant à jour $\bar{Z}_R$, $S_Z(R)$ et $d(R, \alpha)$ jusqu'à satisfaction de la condition d'arrêt.
+
+\subsection{Estimation de probabilités et de quantiles}
+
+Outre la moyenne $\E[Z]$, l'analyse des risques requiert souvent deux autres indicateurs :
+\begin{enumerate}[label=\arabic*.]
+    \item \textbf{Estimation d'une probabilité $p = \Prob(Z \in A)$ :} On pose $I_r = \ind\{Z_r \in A\} \sim \mathrm{Bernoulli}(p)$. Alors $\hat{p}_R = \frac{1}{R}\sum_{r=1}^R I_r$ et l'intervalle de confiance asymptotique de Wald s'écrit $\hat{p}_R \pm z_{1-\alpha/2} \sqrt{\hat{p}_R(1-\hat{p}_R)/R}$ (ou l'intervalle d'Agresti-Coull lorsque $p$ est proche de $0$ ou $1$).
+    \item \textbf{Estimation d'un quantile $q_\beta = F_Z^{-1}(\beta)$ (ex.\ le $95^{\text{e}}$ centile) :} Si $Z_{(1)} \le Z_{(2)} \le \dots \le Z_{(R)}$ désignent les statistiques d'ordre des $R$ réplications, l'estimateur empirique est $\hat{q}_\beta = Z_{(\lceil R\beta \rceil)}$. Pour construire un intervalle de confiance libre de distribution ou à variance réduite sans stocker des millions de valeurs, on peut également grouper les $R$ réplications en $G$ sous-groupes indépendants, calculer le quantile empirique $\hat{q}_{\beta,g}$ sur chaque groupe $g = 1, \dots, G$, puis appliquer la loi de Student $t_{G-1}$ aux $G$ estimations $\{\hat{q}_{\beta,1}, \dots, \hat{q}_{\beta,G}\}$.
+\end{enumerate}
+
+\section{Simulations en régime stationnaire (\emph{Steady-State Simulations})}
+
+\begin{definition}[Simulation en régime stationnaire]
+Une simulation vise le \emph{régime stationnaire} lorsque l'objectif est d'estimer une caractéristique limite d'un système supposé fonctionner indéfiniment sous des paramètres invariants dans le temps :
+\begin{equation}
+    \mu = \lim_{i \to \infty} \E[Y_i] \quad \text{(temps discret)} \qquad \text{ou} \qquad \mu = \lim_{T \to \infty} \frac{1}{T}\int_0^T Q(t)\dd t \quad \text{(temps continu)}.
+\end{equation}
+\end{definition}
+
+Deux obstacles majeurs doivent alors être surmontés :
+\begin{enumerate}[label=\arabic*.]
+    \item \textbf{Le biais d'initialisation :} L'état initial $I_0$ choisi pour démarrer le simulateur (souvent $I_0 = 0$, système vide) est atypique du régime stationnaire. Les premières observations polluent la moyenne empirique.
+    \item \textbf{L'estimation de la variance asymptotique $\sigma_\infty^2$ :} Si l'on réalise une seule très longue réplication pour amortir le coût de chauffe, comment estimer $\Var(\bar{Y})$ malgré l'autocorrélation ?
+\end{enumerate}
+
+\subsection{Suppression de la période de chauffe et procédure graphique de Welch}
+
+La méthode universelle pour éliminer le biais d'initialisation consiste à découper l'horizon de simulation en deux phases : une \textbf{période de chauffe} (\emph{warm-up period}) $[0, T_0]$ (ou les $l$ premières observations $Y_1, \dots, Y_l$) pendant laquelle le système évolue normalement mais les statistiques sont ignorées ou réinitialisées en $T_0$, suivie d'une \textbf{période de collecte} $[T_0, T]$ (observations $Y_{l+1}, \dots, Y_n$).
+
+\begin{equation}
+    \bar{Y}(n, l) = \frac{1}{n - l} \sum_{i=l+1}^n Y_i \qquad \text{ou} \qquad \bar{Q}(T, T_0) = \frac{1}{T - T_0} \int_{T_0}^T Q(t) \dd t.
+    \label{eq:warmup_deletion}
+\end{equation}
+
+\begin{remarque}[Compromis biais-variance dans le choix de $l$]
+Choisir $l$ trop petit laisse subsister un biais systématique ($\E[\bar{Y}(n, l)] \neq \mu$). Choisir $l$ trop grand gaspille une fraction importante des données stationnaires et augmente la variance $\Var(\bar{Y}(n, l)) \propto \frac{1}{n-l}$. En règle générale, la longueur totale $n$ doit être au moins $5$ à $10$ fois supérieure à la période de chauffe $l$.
+\end{remarque}
+
+Pour déterminer $l$ de manière méthodique, Welch (1983) a proposé une procédure graphique fondée sur $R$ réplications pilotes indépendantes.
+
+\begin{algorithme}[Procédure graphique de Welch pour déterminer la période de chauffe $l$]
+\label{algo:welch}
+\begin{enumerate}[label=\textbf{Étape \arabic* :}, leftmargin=2.2cm]
+    \item Exécuter $R$ réplications pilotes indépendantes ($R \ge 5$, idéalement $10$ à $20$), chacune de longueur $m$ suffisamment grande. Soit $Y_{r,i}$ la $i$-ème observation de la $r$-ème réplication ($r=1,\dots,R$, $i=1,\dots,m$). (Pour un processus à temps continu $Q(t)$, discrétiser au préalable l'horizon en $m$ petits intervalles de pas $\Delta t$.)
+    \item Calculer le processus moyenné à travers les réplications (\emph{ensemble average}) :
+    \begin{equation}
+        \bar{Y}_{\cdot i} = \frac{1}{R} \sum_{r=1}^R Y_{r,i}, \qquad i = 1, 2, \dots, m.
+    \end{equation}
+    Ce moyennage divise la variance haute fréquence par $R$ tout en conservant intacte la courbe d'espérance transitoire $\E[\bar{Y}_{\cdot i}] = \E[Y_i]$.
+    \item Choisir une fenêtre de lissage entière $w \le m/4$ et calculer la moyenne mobile centrée $\bar{Y}_{\cdot i}(w)$ pour filtrer les oscillations résiduelles :
+    \begin{equation}
+        \bar{Y}_{\cdot i}(w) = \begin{cases}
+            \dfrac{1}{2w + 1} \displaystyle\sum_{s = -w}^{w} \bar{Y}_{\cdot, i+s} & \text{si } i \in \{w+1, \dots, m-w\}, \\[12pt]
+            \dfrac{1}{2i - 1} \displaystyle\sum_{s = -(i-1)}^{i-1} \bar{Y}_{\cdot, i+s} & \text{si } i \in \{1, \dots, w\}.
+        \end{cases}
+        \label{eq:welch_ma}
+    \end{equation}
+    \item Tracer $\bar{Y}_{\cdot i}(w)$ en fonction de $i$ et sélectionner pour $l$ l'abscisse à partir de laquelle la courbe lissée se stabilise sur un plateau horizontal (Figure~\ref{fig:welch_warmup}).
+\end{enumerate}
+\end{algorithme}
+
+\begin{figure}[htbp]
+\centering
+\begin{tikzpicture}[scale=1.0]
+    \draw[-{Stealth[length=2.5mm]}, thick] (0,0) -- (10.5,0) node[right] {Indice d'observation $i$ (ou temps $t$)};
+    \draw[-{Stealth[length=2.5mm]}, thick] (0,0) -- (0,3.8) node[above] {Attente moyenne $\bar{Y}_{\cdot i}$};
+
+    % Zone de chauffe grisée
+    \fill[briqueChaine!10] (0,0) rectangle (3.5,3.5);
+    \fill[vertCode!8] (3.5,0) rectangle (10.0,3.5);
+
+    % Ligne stationnaire théorique mu
+    \draw[dashed, thick, gray!80!black] (0, 2.6) -- (10.2, 2.6) node[right, font=\footnotesize] {$\mu$ (régime stationnaire)};
+
+    % Ligne verticale coupure l
+    \draw[very thick, briqueChaine, dashed] (3.5, 0) -- (3.5, 3.5);
+    \node[below, briqueChaine, font=\bfseries\small] at (3.5, 0) {$l$ (fin de chauffe)};
+
+    % Courbe bruitée (ensemble average brut)
+    \draw[thin, bleuUni!40] plot[smooth] coordinates {
+        (0.1,0.1) (0.4,0.7) (0.7,0.9) (1.0,1.5) (1.3,1.3) (1.6,1.9) (1.9,1.8)
+        (2.2,2.3) (2.5,2.1) (2.8,2.5) (3.1,2.3) (3.4,2.6) (3.7,2.4) (4.0,2.8)
+        (4.3,2.5) (4.6,2.7) (4.9,2.4) (5.2,2.8) (5.5,2.5) (5.8,2.7) (6.1,2.4)
+        (6.4,2.8) (6.7,2.5) (7.0,2.6) (7.3,2.4) (7.6,2.8) (7.9,2.5) (8.2,2.7)
+        (8.5,2.5) (8.8,2.7) (9.1,2.4) (9.4,2.8) (9.7,2.5) (10.0,2.6)
+    };
+
+    % Courbe lissée de Welch
+    \draw[very thick, bleuUni] plot[smooth] coordinates {
+        (0.1,0.1) (0.6,0.8) (1.2,1.4) (1.8,1.85) (2.4,2.2) (3.0,2.45)
+        (3.5,2.56) (4.2,2.61) (5.0,2.59) (6.0,2.62) (7.0,2.58) (8.0,2.61) (9.0,2.60) (10.0,2.60)
+    };
+
+    \node[font=\footnotesize\bfseries, text=briqueChaine, align=center] at (1.75, 3.1) {Période transitoire\\(données supprimées)};
+    \node[font=\footnotesize\bfseries, text=vertCode!80!black, align=center] at (6.75, 3.1) {Régime stationnaire atteint\\(collecte des données)};
+\end{tikzpicture}
+\caption{Illustration de la procédure de Welch : évolution de la moyenne mobile $\bar{Y}_{\cdot i}(w)$ et identification du point de troncature $l$.}
+\label{fig:welch_warmup}
+\end{figure}
+
+\subsection{Deux stratégies d'estimation en régime stationnaire}
+
+Une fois le point de troncature $l$ (ou $T_0$) déterminé, deux grandes approches s'offrent à l'analyste :
+
+\subsubsection{Approche 1 : Réplications indépendantes avec troncature (\emph{Replication/Deletion})}
+On lance $R$ réplications indépendantes de longueur $n > l$ (avec $n \ge 5l$). Dans chaque réplication $r$, on supprime les $l$ premières observations et on calcule la moyenne tronquée $Z_r = \frac{1}{n-l}\sum_{i=l+1}^n Y_{r,i}$. Comme les $Z_1, \dots, Z_R$ sont i.i.d., on leur applique directement l'intervalle de confiance de Student~\eqref{eq:ic_student}.
+\begin{itemize}
+    \item \emph{Avantage :} Simplicité statistique absolue et parallélisation triviale sur $R$ c\oe{}urs CPU.
+    \item \emph{Inconvénient :} On paie $R$ fois le coût de calcul à fonds perdus de la période de chauffe $l$. Si le système met très longtemps à atteindre l'équilibre, ce gaspillage $R \times l$ devient prohibitif.
+\end{itemize}
+
+\subsubsection{Approche 2 : Une seule longue trajectoire et la méthode des moyennes par lots (\emph{Batch Means})}
+Pour ne payer la période de chauffe $l$ \textbf{qu'une seule fois}, on réalise une unique réplication très longue de $n$ observations, on supprime les $l$ premières, et on découpe les $m = n - l$ observations stationnaires restantes en $k$ \textbf{lots adjacents} (\emph{batches}) de taille $b = \lfloor m / k \rfloor$ (Figure~\ref{fig:batch_means}).
+
+\begin{figure}[htbp]
+\centering
+\begin{tikzpicture}[scale=0.95]
+    % Barre totale
+    \fill[briqueChaine!20] (0,0) rectangle (2.4, 1.0);
+    \draw[thick] (0,0) rectangle (2.4, 1.0);
+    \node[font=\footnotesize\bfseries, align=center] at (1.2, 0.5) {Chauffe\\$l$ obs.};
+
+    \foreach \idx/\xstart/\labeltxt in {1/2.4/$B_1(b)$, 2/4.4/$B_2(b)$, 3/6.4/$\dots$, 4/8.4/$B_k(b)$} {
+        \fill[bleuUni!15] (\xstart, 0) rectangle (\xstart+2.0, 1.0);
+        \draw[thick, bleuUni] (\xstart, 0) rectangle (\xstart+2.0, 1.0);
+        \node[font=\small\bfseries] at (\xstart+1.0, 0.5) {\labeltxt};
+    }
+
+    \draw[{Stealth[length=2mm]}-{Stealth[length=2mm]}, thick] (2.4, -0.35) -- (4.4, -0.35) node[midway, below, font=\footnotesize] {Taille $b$};
+    \draw[{Stealth[length=2mm]}-{Stealth[length=2mm]}, thick] (2.4, 1.35) -- (10.4, 1.35) node[midway, above, font=\footnotesize] {$m = k \times b$ observations stationnaires conservées};
+\end{tikzpicture}
+\caption{Découpage d'une longue trajectoire unique dans la méthode des moyennes par lots (\emph{Batch Means}).}
+\label{fig:batch_means}
+\end{figure}
+
+Soit $B_j(b)$ la moyenne du $j$-ème lot ($j = 1, \dots, k$) :
+\begin{equation}
+    B_j(b) = \frac{1}{b} \sum_{i=1}^b Y_{l + (j-1)b + i}, \qquad j = 1, \dots, k.
+    \label{eq:batch_mean_def}
+\end{equation}
+Pour un processus à temps continu $Q(t)$ sur $[T_0, T]$, on divise de même $[T_0, T]$ en $k$ sous-intervalles de durée $\Delta = (T - T_0)/k$ et on pose $B_j(\Delta) = \frac{1}{\Delta} \int_{T_0 + (j-1)\Delta}^{T_0 + j\Delta} Q(t)\dd t$.
+
+La moyenne globale est $\bar{Y} = \frac{1}{k} \sum_{j=1}^k B_j(b)$, et la variance empirique entre les moyennes de lots est :
+\begin{equation}
+    S_B^2(k, b) = \frac{1}{k - 1} \sum_{j=1}^k \big(B_j(b) - \bar{Y}\big)^2.
+\end{equation}
+
+\begin{theoreme}[Convergence des moyennes par lots]
+\label{thm:batch_means}
+Si le processus $\{Y_i\}$ est stationnaire et vérifie un principe d'invariance fonctionnel (mouvement brownien) de variance asymptotique $\sigma_\infty^2 > 0$, alors lorsque la taille des lots $b \to \infty$ (pour $k \ge 2$ fixé) :
+\begin{enumerate}[label=\arabic*.]
+    \item La corrélation entre deux lots adjacents tend vers zéro : $\Corr\big(B_j(b), B_{j+1}(b)\big) = \mathcal{O}(1/b) \to 0$.
+    \item Les variables normalisées $\sqrt{b}\big(B_1(b) - \mu\big), \dots, \sqrt{b}\big(B_k(b) - \mu\big)$ convergent en loi vers $k$ variables normales indépendantes $\mathcal{N}(0, \sigma_\infty^2)$.
+    \item L'estimateur $b \, S_B^2(k, b)$ converge en loi vers $\sigma_\infty^2 \frac{\chi_{k-1}^2}{k-1}$, et la statistique :
+    \[
+        T_{k,b} = \frac{\bar{Y} - \mu}{S_B(k, b) / \sqrt{k}} \xrightarrow[b \to \infty]{\mathcal{L}} t_{k-1}.
+    \]
+\end{enumerate}
+\end{theoreme}
+
+Ainsi, pour $b$ suffisamment grand, les moyennes de lots $B_1(b), \dots, B_k(b)$ se comportent comme $k$ observations i.i.d.\ normales, et l'intervalle de confiance à $1-\alpha$ s'écrit :
+\begin{equation}
+    \mathrm{IC}_{1-\alpha}(\mu) = \left[ \bar{Y} - t_{k-1,\, 1-\alpha/2} \frac{S_B(k, b)}{\sqrt{k}}, \; \bar{Y} + t_{k-1,\, 1-\alpha/2} \frac{S_B(k, b)}{\sqrt{k}} \right].
+    \label{eq:ic_batch_means}
+\end{equation}
+
+\begin{remarque}[Choix pratique de $k$ et de $b$ (règle de Schmeiser)]
+Pour un budget total de $m = k b$ observations stationnaires :
+\begin{itemize}
+    \item Si $k$ est trop grand, $b = m/k$ devient trop petit : les lots restent fortement corrélés positivement entre eux, ce qui biaise $S_B^2/k$ vers le bas.
+    \item Si $k$ est trop petit ($k < 10$), le quantile de Student $t_{k-1,\, 1-\alpha/2}$ est pénalisant et la variance de l'estimateur de variance $S_B^2$ est élevée.
+    \item \textbf{Règle d'or (Schmeiser, 1982) :} Fixer un nombre de lots modéré, typiquement \textbf{$k \in [20, 40]$} (souvent $k = 30$), et consacrer tout l'effort de simulation à rendre la taille $b$ de chaque lot aussi grande que possible, jusqu'à ce que l'autocorrélation de décalage~1 entre les lots, $\hat{\rho}_1(B) = \frac{\sum_{j=1}^{k-1}(B_j - \bar{Y})(B_{j+1}-\bar{Y})}{\sum_{j=1}^k (B_j - \bar{Y})^2}$, devienne négligeable (typiquement $|\hat{\rho}_1(B)| < 0{,}10$).
+\end{itemize}
+\end{remarque}
+
+\subsection{Aperçu des méthodes spectrale et régénérative}
+
+Deux autres méthodes classiques permettent d'estimer $\Var(\bar{Y}_n)$ sur une longue trajectoire :
+\begin{enumerate}[label=\arabic*.]
+    \item \textbf{Estimation spectrale (et fenêtres de Bartlet / Parzen) :} D'après la formule~\eqref{eq:asymptotic_variance}, $\sigma_\infty^2 = \gamma_0 + 2\sum_{j=1}^\infty \gamma_j$, où $\gamma_j = \Cov(Y_1, Y_{1+j})$ est l'autocovariance de décalage $j$. Comme $\sigma_\infty^2 = 2\pi f(0)$ où $f(\omega)$ est la densité spectrale de puissance du processus en fréquence nulle $\omega = 0$, l'approche spectrale estime directement $\sigma_\infty^2$ par une somme tronquée et pondérée des autocovariances empiriques $\hat{\gamma}_j$ :
+    \begin{equation}
+        \hat{\sigma}_\infty^2 = \hat{\gamma}_0 + 2 \sum_{j=1}^{M} w_M(j) \hat{\gamma}_j, \qquad \text{avec } w_M(j) = 1 - \frac{j}{M+1} \text{ (noyau de Bartlett)}.
+    \end{equation}
+    \item \textbf{Méthode régénérative (Crane et Iglehart) :} Beaucoup de processus de simulation possèdent des \emph{instants de régénération} $0 \le \tau_1 < \tau_2 < \dots$ où le système retrouve probabilistement le même état et oublie son passé (par exemple, chaque instant où un client arrive dans une file $G/G/1$ et la trouve complètement vide : $N(\tau_c^-) = 0$). Les cycles successifs $[\tau_c, \tau_{c+1}[$, de durée $\Delta_c = \tau_{c+1} - \tau_c$ et d'aire accumulée $R_c = \int_{\tau_c}^{\tau_{c+1}} Q(t)\dd t$, forment alors des vecteurs $(R_c, \Delta_c)$ \textbf{strictement i.i.d.} ! Le problème du biais d'initialisation disparaît complètement, et la moyenne stationnaire s'exprime comme le rapport de deux espérances :
+    \begin{equation}
+        \mu = \frac{\E[R_1]}{\E[\Delta_1]}, \qquad \text{estimé par } \hat{\mu} = \frac{\bar{R}_C}{\bar{\Delta}_C} \text{ sur } C \text{ cycles régénératifs}.
+    \end{equation}
+    En posant $V_c = R_c - \mu \Delta_c$, on a $\E[V_c] = 0$ et l'intervalle de confiance asymptotique découle du théorème central limite appliqué aux variables i.i.d.\ $V_c$, avec la variance empirique $S_V^2 = S_R^2 - 2\hat{\mu} S_{R\Delta} + \hat{\mu}^2 S_\Delta^2$. La limite principale de cette méthode est que dans un système complexe ou très chargé ($\rho \to 1$), le temps moyen de retour à l'état vide $\E[\Delta_1]$ peut devenir astronomique.
+\end{enumerate}
+
+\section{Implémentation Julia : réplications séquentielles, Welch et \emph{Batch Means}}
+
+Le code suivant rassemble les outils statistiques d'analyse des sorties en Julia et les applique à l'étude d'une file $M/M/1$ fortement chargée ($\rho = 0{,}85$).
+
+\begin{lstlisting}[caption={Outils d'analyse des sorties : procédure séquentielle, lissage de Welch et \emph{Batch Means}.}]
+using ConcurrentSim, ResumableFunctions, Distributions, Random, Statistics
+
+# Simulation M/M/1 retournant les temps d'attente successifs des clients
+@resumable function client_wait(sim::Simulation, srv::Resource,
+                                mu::Float64, rng::AbstractRNG, waits::Vector{Float64})
+    t_arr = now(sim)
+    @yield request(srv)
+    push!(waits, now(sim) - t_arr)
+    @yield timeout(sim, rand(rng, Exponential(1.0 / mu)))
+    @yield release(srv)
+end
+
+@resumable function source_mm1(sim::Simulation, srv::Resource,
+                               lambda::Float64, mu::Float64,
+                               n_cust::Int, rng::AbstractRNG, waits::Vector{Float64})
+    for _ in 1:n_cust
+        @yield timeout(sim, rand(rng, Exponential(1.0 / lambda)))
+        @process client_wait(sim, srv, mu, rng, waits)
+    end
+end
+
+function simulate_mm1_waits(lambda::Float64, mu::Float64, n_cust::Int, seed::Int)
+    rng = Xoshiro(seed)
+    sim = Simulation()
+    srv = Resource(sim, 1)
+    waits = Float64[]
+    sizehint!(waits, n_cust)
+    @process source_mm1(sim, srv, lambda, mu, n_cust, rng, waits)
+    run(sim)
+    return waits
+end
+
+# 1. Moyenne mobile de Welch sur une matrice (R replications x m observations)
+function welch_moving_average(Y::Matrix{Float64}, w::Int)
+    R, m = size(Y)
+    y_bar = vec(mean(Y, dims = 1))
+    smoothed = zeros(Float64, m - w)
+    for i in 1:(m - w)
+        if i <= w
+            smoothed[i] = mean(@view y_bar[1:(2*i - 1)])
+        else
+            smoothed[i] = mean(@view y_bar[(i - w):(i + w)])
+        end
+    end
+    return y_bar, smoothed
+end
+
+# 2. Methode des moyennes par lots (Batch Means) apres troncature de l observations
+function batch_means_ci(y::Vector{Float64}, l::Int, k::Int = 30; alpha::Float64 = 0.05)
+    y_stat = @view y[(l + 1):end]
+    m = length(y_stat)
+    b = div(m, k)
+    @assert b >= 10 "La taille des lots b est trop faible."
+
+    batches = [mean(@view y_stat[((j - 1)*b + 1):(j * b)]) for j in 1:k]
+    grand_mean = mean(batches)
+    s_b = std(batches; corrected = true)
+    t_crit = quantile(TDist(k - 1), 1.0 - alpha / 2.0)
+    half_width = t_crit * s_b / sqrt(k)
+
+    # Autocorrelation de decalage 1 entre les lots
+    num = sum((batches[j] - grand_mean) * (batches[j+1] - grand_mean) for j in 1:(k-1))
+    den = sum((batches[j] - grand_mean)^2 for j in 1:k)
+    lag1_corr = num / den
+
+    return (mean = grand_mean, half_width = half_width,
+            ci = (grand_mean - half_width, grand_mean + half_width),
+            batch_size = b, lag1_corr = lag1_corr)
+end
+
+# 3. Procedure sequentielle sur erreur relative gamma
+function sequential_replications(run_one_rep::Function, gamma::Float64;
+                                 r0::Int = 15, alpha::Float64 = 0.05, r_max::Int = 2000)
+    z = [run_one_rep(r) for r in 1:r0]
+    r = r0
+    target_ratio = gamma / (1.0 + gamma)
+    while r < r_max
+        zbar = mean(z)
+        sz = std(z; corrected = true)
+        t_crit = quantile(TDist(r - 1), 1.0 - alpha / 2.0)
+        hw = t_crit * sz / sqrt(r)
+        if hw / abs(zbar) <= target_ratio
+            return (R = r, mean = zbar, half_width = hw,
+                    ci = (zbar - hw, zbar + hw))
+        end
+        r += 1
+        push!(z, run_one_rep(r))
+    end
+    error("Nombre maximal de replications atteint sans convergence.")
+end
+\end{lstlisting}
+
+\section{Exercices}
+
+\begin{exercice}[Sous-couverture de l'intervalle de confiance naïf intra-réplication]
+Considérons une file $M/M/1$ avec $\lambda = 0{,}9$ et $\mu = 1{,}0$ ($\rho = 0{,}9$), pour laquelle le temps d'attente moyen stationnaire théorique est $W_q = \frac{\rho}{\mu - \lambda} = 9{,}0$.
+\begin{enumerate}[label=\arabic*.]
+    \item Simulez $M = 200$ trajectoires indépendantes de $n = 5\,000$ clients (après une période de chauffe de $l = 2\,000$ clients pour démarrer en régime stationnaire).
+    \item Pour chacune des $200$ trajectoires, calculez :
+    \begin{enumerate}[label=(\alph*)]
+        \item L'intervalle de confiance \emph{naïf} à $95\,\%$ qui suppose à tort les $5\,000$ attentes i.i.d.\ : $\bar{W}_q \pm 1{,}96 \, S_W / \sqrt{5000}$.
+        \item L'intervalle de confiance par \emph{Batch Means} à $95\,\%$ avec $k = 25$ lots de taille $b = 200$.
+    \end{enumerate}
+    \item Comptez sur les $200$ expériences la proportion d'intervalles naïfs qui contiennent effectivement la vraie valeur $W_q = 9{,}0$, et comparez-la au taux de couverture obtenu avec les moyennes par lots. Expliquez l'écart observé à l'aide de la Proposition~\ref{prop:var_correlated}.
+\end{enumerate}
+\end{exercice}
+
+\begin{exercice}[Dimensionnement séquentiel d'une simulation à horizon fini]
+Une clinique de vaccination ouvre de $t = 0$ à $t = 480$~minutes avec $c = 3$ infirmiers. Les patients arrivent selon un processus de Poisson de taux $\lambda = 0{,}55$ patient/minute et la durée de vaccination suit une loi $\mathrm{Gamma}(4, 1{,}25)$ (moyenne $5$~minutes). La clinique commence vide à $t = 0$.
+\begin{enumerate}[label=\arabic*.]
+    \item Effectuez $R_0 = 20$ réplications pilotes indépendantes et estimez le temps d'attente moyen $Z_r$ sur une journée, ainsi que l'intervalle de confiance à $95\,\%$.
+    \item À l'aide de la formule~\eqref{eq:seq_abs}, estimez le nombre de réplications $R^*$ nécessaire pour estimer l'attente moyenne avec une erreur absolue d'au plus $\varepsilon = 0{,}25$~minute au niveau $95\,\%$.
+    \item Implémentez la boucle séquentielle complète jusqu'à satisfaction de $d(R, 0{,}05) \le 0{,}25$ et estimez également le quantile à $90\,\%$ du temps d'attente moyen journalier.
+\end{enumerate}
+\end{exercice}
+
+\begin{exercice}[Procédure de Welch et biais d'initialisation]
+On étudie une file $M/M/1$ très chargée ($\lambda = 0{,}95$, $\mu = 1{,}0$, $W_q = 19{,}0$) démarrant à vide ($N(0) = 0$).
+\begin{enumerate}[label=\arabic*.]
+    \item Exécutez $R = 20$ réplications pilotes de $m = 10\,000$ clients chacune.
+    \item Calculez la courbe moyenne $\bar{W}_{\cdot i}$ et les courbes lissées de Welch $\bar{W}_{\cdot i}(w)$ pour $w \in \{50, 200, 500\}$.
+    \item Déterminez graphiquement le point de coupure $l$ approprié, puis comparez le biais de l'estimateur sans troncature ($l=0$) à celui de l'estimateur tronqué sur $n = 25\,000$ clients.
+\end{enumerate}
+\end{exercice}
+
+\begin{exercice}[Méthode régénérative pour la file $M/G/1$]
+Dans une file $M/G/1$ avec $\lambda = 0{,}7$ et $S \sim \mathrm{Uniform}(0{,}5, 1{,}5)$ ($\E[S] = 1{,}0$), un cycle régénératif commence chaque fois qu'un client arrive et trouve le système totalement vide ($N(t^-) = 0$).
+\begin{enumerate}[label=\arabic*.]
+    \item Calculez la valeur exacte de $W_q$ par la formule de Pollaczek-Khinchine.
+    \item Modifiez le simulateur \texttt{ConcurrentSim.jl} pour détecter les instants de régénération et enregistrer, pour chacun des $C = 2\,000$ premiers cycles régénératifs complets, le nombre de clients servis $N_c$ dans le cycle et la somme de leurs temps d'attente $R_c = \sum_{i \in \text{cycle } c} W_{q,i}$.
+    \item Construisez l'estimateur régénératif $\hat{W}_q = \bar{R}_C / \bar{N}_C$ et son intervalle de confiance à $95\,\%$ basé sur les variables i.i.d.\ $V_c = R_c - \hat{W}_q N_c$. Vérifiez que $W_q$ appartient bien à l'intervalle obtenu.
+\end{enumerate}
+\end{exercice}

@@ -1,0 +1,432 @@
+\documentclass[aspectratio=169,10pt]{beamer}
+\input{preamble_beamer.tex}
+
+\title[Semaine 7 : Modélisation des entrées]{Simulation stochastique et à événements discrets}
+\subtitle{Semaine 7 : Modélisation des entrées (\emph{Input Modeling}) et tests d'adéquation}
+\author{Département d'informatique et de recherche opérationnelle}
+\date{Automne 2026}
+
+\begin{document}
+
+%------------------------------------------------------------------------------
+% Diapositive 1 : Page de titre
+%------------------------------------------------------------------------------
+\begin{frame}
+    \titlepage
+\end{frame}
+
+%------------------------------------------------------------------------------
+% Diapositive 2 : Plan de la séance
+%------------------------------------------------------------------------------
+\begin{frame}{Plan de la séance}
+    \tableofcontents
+\end{frame}
+
+%==============================================================================
+\section{Le principe \emph{Garbage In, Garbage Out} et la collecte de données}
+%==============================================================================
+
+%------------------------------------------------------------------------------
+% Diapositive 3 : Garbage In, Garbage Out et incertitude d'entrée
+%------------------------------------------------------------------------------
+\begin{frame}{Le principe \emph{Garbage In, Garbage Out} (GIGO) en simulation}
+    \begin{alertblock}{Un simulateur parfait alimenté par de mauvaises lois donne de fausses conclusions}
+        L'erreur totale sur un indicateur de performance $\mu = \E[Y]$ se décompose en :
+        \begin{enumerate}
+            \item \textbf{Incertitude stochastique interne (Monte-Carlo)} : en $\mathcal{O}(1/\sqrt{R})$, réduite en augmentant le nombre de réplications $R$ du simulateur ;
+            \item \textbf{Incertitude d'entrée (\emph{Input Uncertainty})} : en $\mathcal{O}(1/\sqrt{n})$, due à la taille finie $n$ de l'échantillon réel et au choix du modèle d'entrée. \textbf{Elle ne diminue jamais quand $R \to \infty$ !}
+        \end{enumerate}
+    \end{alertblock}
+
+    \vspace{0.15cm}
+    \centering
+    \begin{tikzpicture}[
+        >=Stealth, node distance=0.6cm,
+        etape/.style={rectangle, rounded corners=3pt, draw=bleuUni, thick, fill=grisFond, text width=2.9cm, align=center, minimum height=1.1cm, font=\scriptsize}
+    ]
+        \node[etape] (e1) {\textbf{1. Collecte \& audit}\\Censure, stationnarité, indépendance};
+        \node[etape, right=of e1] (e2) {\textbf{2. Exploration}\\Histogramme, $\widehat{\mathrm{CV}}$, Cullen-Frey};
+        \node[etape, right=of e2] (e3) {\textbf{3. Estimation ($\hat{\bm{\theta}}$)}\\Moments (MoM), Vraisemblance (MLE)};
+        \node[etape, right=of e3] (e4) {\textbf{4. Validation}\\Q-Q plot, $\chi^2$, KS, Anderson-Darling, AIC};
+
+        \draw[->, thick, bleuUni] (e1) -- (e2);
+        \draw[->, thick, bleuUni] (e2) -- (e3);
+        \draw[->, thick, bleuUni] (e3) -- (e4);
+    \end{tikzpicture}
+\end{frame}
+
+%------------------------------------------------------------------------------
+% Diapositive 4 : Pièges lors de la collecte de données
+%------------------------------------------------------------------------------
+\begin{frame}{Les pièges critiques lors de la collecte de données sur le terrain}
+    Avant d'ajuster une loi supposée i.i.d., il faut auditer la provenance des observations $x_1, \dots, x_n$ :
+
+    \vspace{0.15cm}
+    \begin{columns}[T]
+        \begin{column}{0.48\textwidth}
+            \begin{block}{1. Biais de censure (\emph{Censoring})}
+                \begin{itemize}
+                    \item \textbf{Fiabilité} : les machines non encore tombées en panne à la fin de l'étude donnent des durées censurées à droite ($T_i > t_{\max}$).
+                    \item \textbf{Demande vs Ventes} : ne jamais confondre les ventes observées (plafonnées par les ruptures de stock) avec la demande réelle !
+                \end{itemize}
+            \end{block}
+            \begin{block}{2. Discrétisation et zéros artificiels}
+                Des durées arrondies à la minute produisent des $x_i = 0$ qui font diverger le MLE des lois Gamma, Weibull ou log-normale ($\ln 0 = -\infty$).
+            \end{block}
+        \end{column}
+        \begin{column}{0.48\textwidth}
+            \begin{block}{3. Non-stationnarité temporelle}
+                Regrouper dans un même histogramme les temps inter-arrivées d'heures de pointe et d'heures creuses crée une fausse distribution surdispersée ($\widehat{\mathrm{CV}} \gg 1$).
+                \begin{itemize}
+                    \item Solution : découper par tranches horaires ou modéliser un NHPP (Semaine 6).
+                \end{itemize}
+            \end{block}
+            \begin{block}{4. Dépendance sérielle}
+                Toujours tracer le chronogramme $x_i$ et l'autocorrélation $\hat{\rho}_\ell$ avant de supposer l'indépendance.
+            \end{block}
+        \end{column}
+    \end{columns}
+\end{frame}
+
+%==============================================================================
+\section{Analyse exploratoire et sélection d'une famille de lois}
+%==============================================================================
+
+%------------------------------------------------------------------------------
+% Diapositive 5 : Coefficient de variation et moments d'ordre 3 et 4
+%------------------------------------------------------------------------------
+\begin{frame}{Indicateurs exploratoires : coefficient de variation et asymétrie}
+    Soit un échantillon positif $x_1, \dots, x_n$ de moyenne $\bar{x}$ et d'écart-type corrigé $s$.
+
+    \begin{exampleblock}{Le repère fondamental : le coefficient de variation $\widehat{\mathrm{CV}} = s / \bar{x}$}
+        \begin{itemize}
+            \item \textbf{$\widehat{\mathrm{CV}} \approx 1$} : comportement sans mémoire $\longrightarrow$ \textbf{Loi exponentielle} $\mathrm{Exp}(\lambda)$.
+            \item \textbf{$\widehat{\mathrm{CV}} < 1$} (faible dispersion, tâches régulières) $\longrightarrow$ \textbf{Gamma / Erlang} ou \textbf{Weibull} avec paramètre de forme $\alpha > 1$ ($\mathrm{CV}_{\mathrm{Gamma}} = 1/\sqrt{\alpha}$).
+            \item \textbf{$\widehat{\mathrm{CV}} > 1$} (forte variabilité, queues lourdes) $\longrightarrow$ \textbf{Log-normale}, \textbf{Weibull/Gamma} ($\alpha < 1$), \textbf{Hyper-exponentielle} ou \textbf{Pareto}.
+        \end{itemize}
+    \end{exampleblock}
+
+    \begin{block}{Asymétrie (\emph{Skewness} $\gamma_1$) et Aplatissement (\emph{Kurtosis} $\beta_2$)}
+        \[
+        \hat{\gamma}_1 = \frac{1}{n} \sum_{i=1}^n \left(\frac{x_i - \bar{x}}{s}\right)^3, \qquad \hat{\beta}_2 = \frac{1}{n} \sum_{i=1}^n \left(\frac{x_i - \bar{x}}{s}\right)^4 \quad (\text{normale : } \gamma_1 = 0, \beta_2 = 3).
+        \]
+    \end{block}
+\end{frame}
+
+%------------------------------------------------------------------------------
+% Diapositive 6 : Le diagramme de Cullen-Frey
+%------------------------------------------------------------------------------
+\begin{frame}{Le diagramme de Cullen-Frey dans le plan $(\gamma_1^2,\, \beta_2)$}
+    Chaque famille de distributions occupe un lieu géométrique précis dans le plan $(\text{asymétrie}^2, \text{aplatissement})$ :
+    \begin{columns}[c]
+        \begin{column}{0.54\textwidth}
+            \begin{itemize}
+                \item \textbf{Points fixes} (forme indépendante des paramètres) :
+                \begin{itemize}
+                    \item Normale : $(\gamma_1^2, \beta_2) = (0,\, 3)$
+                    \item Uniforme : $(0,\, 1{,}8)$
+                    \item Exponentielle : $(4,\, 9)$
+                    \item Logistique : $(0,\, 4{,}2)$
+                \end{itemize}
+                \item \textbf{Droite des lois Gamma} ($\gamma_1 = 2/\sqrt{\alpha}$, $\beta_2 = 3 + 6/\alpha$) :
+                \[
+                \beta_2 = 3 + \frac{3}{2} \gamma_1^2.
+                \]
+                \item \textbf{Courbe Log-normale} : située au-dessus de la droite Gamma (queues plus lourdes à asymétrie égale).
+                \item \textbf{Zone Bêta} : région bornée sous la droite Gamma.
+            \end{itemize}
+        \end{column}
+        \begin{column}{0.43\textwidth}
+            \centering
+            \begin{tikzpicture}[>=Stealth, scale=0.68]
+                \draw[->, thick] (0,0) -- (5.5,0) node[right, font=\scriptsize] {$\gamma_1^2$ (Asymétrie$^2$)};
+                \draw[->, thick] (0,0) -- (0,5.2) node[above, font=\scriptsize] {$\beta_2$ (Kurtosis)};
+
+                % Zone Beta
+                \fill[bleuUni!12] (0,0.9) -- (4.5,3.8) -- (4.5,1.5) -- cycle;
+                \node[bleuUni!70!black, font=\scriptsize] at (2.6, 1.6) {Région Bêta};
+
+                % Droite Gamma
+                \draw[very thick, bleuUni] (0,1.5) -- (4.5,4.5) node[right, font=\scriptsize] {Gamma};
+
+                % Courbe Log-normale
+                \draw[very thick, dashed, briqueChaine, domain=0:4.2, samples=40]
+                    plot (\x, {1.5 + 0.72*\x + 0.08*\x*\x}) node[above, font=\scriptsize] {Log-normale};
+
+                % Points fixes
+                \fill[black] (0,0.9) circle (2.5pt) node[left, font=\scriptsize] {Uniforme $(0, 1.8)$};
+                \fill[vertCode] (0,1.5) circle (2.8pt) node[left, font=\scriptsize] {Normale $(0, 3)$};
+                \fill[violetMotCle] (3.0,3.5) circle (2.8pt) node[below right, font=\scriptsize] {Exp $(4, 9)$};
+            \end{tikzpicture}
+        \end{column}
+    \end{columns}
+\end{frame}
+
+%==============================================================================
+\section{Estimation des paramètres : moments et maximum de vraisemblance}
+%==============================================================================
+
+%------------------------------------------------------------------------------
+% Diapositive 7 : Méthode des moments vs Maximum de vraisemblance
+%------------------------------------------------------------------------------
+\begin{frame}{Méthode des moments (MoM) et Maximum de vraisemblance (MLE)}
+    Pour une famille paramétrique $f(x; \bm{\theta})$ avec $\bm{\theta} \in \Theta \subseteq \R^p$ :
+
+    \begin{columns}[T]
+        \begin{column}{0.46\textwidth}
+            \begin{block}{Méthode des moments (MoM)}
+                Égaler les $p$ premiers moments théoriques et empiriques :
+                \[
+                \E_{\bm{\theta}}[X] = \bar{x}, \qquad \Var_{\bm{\theta}}(X) = s^2.
+                \]
+                \begin{itemize}
+                    \item Calcul souvent explicite et immédiat ;
+                    \item Moins précis statistiquement lorsque la loi est très asymétrique.
+                \end{itemize}
+            \end{block}
+        \end{column}
+        \begin{column}{0.50\textwidth}
+            \begin{exampleblock}{Maximum de vraisemblance (MLE)}
+                Maximiser la log-vraisemblance de l'échantillon :
+                \[
+                \hat{\bm{\theta}}_{\text{MLE}} = \arg\max_{\bm{\theta} \in \Theta} \ell(\bm{\theta}) = \sum_{i=1}^n \ln f(x_i; \bm{\theta}).
+                \]
+                \begin{itemize}
+                    \item \textbf{Consistant}, \textbf{invariant} par reparamétrisation et \textbf{asymptotiquement efficace} (atteint la borne de Cramér-Rao $\bm{I}(\bm{\theta})^{-1}$).
+                \end{itemize}
+            \end{block}
+        \end{column}
+    \end{columns}
+\end{frame}
+
+%------------------------------------------------------------------------------
+% Diapositive 8 : Dérivations MLE pour les lois Exponentielle, Normale et Log-normale
+%------------------------------------------------------------------------------
+\begin{frame}{Estimateurs MLE explicites : Exponentielle, Normale et Log-normale}
+    \begin{block}{1. Loi exponentielle $\mathrm{Exp}(\lambda)$ ($f(x;\lambda) = \lambda e^{-\lambda x}$)}
+        \[
+        \ell(\lambda) = n \ln\lambda - \lambda \sum_{i=1}^n x_i \implies \frac{\dd \ell}{\dd \lambda} = \frac{n}{\lambda} - n\bar{x} = 0 \implies \hat{\lambda}_{\text{MLE}} = \frac{1}{\bar{x}} \quad (\hat{\theta}_{\text{échelle}} = \bar{x}).
+        \]
+    \end{block}
+
+    \begin{block}{2. Loi normale $\mathcal{N}(\mu, \sigma^2)$}
+        \[
+        \hat{\mu}_{\text{MLE}} = \bar{x} = \frac{1}{n}\sum_{i=1}^n x_i, \qquad \hat{\sigma}^2_{\text{MLE}} = \frac{1}{n}\sum_{i=1}^n (x_i - \bar{x})^2.
+        \]
+    \end{block}
+
+    \begin{alertblock}{3. Loi log-normale $\mathrm{LogNormal}(\mu, \sigma)$ ($Y = \ln X \sim \mathcal{N}(\mu, \sigma^2)$)}
+        Par changement de variable $y_i = \ln x_i$, le MLE opère sur les \textbf{logarithmes} des observations :
+        \[
+        \hat{\mu}_{\text{MLE}} = \frac{1}{n} \sum_{i=1}^n \ln x_i, \qquad \hat{\sigma}_{\text{MLE}} = \sqrt{\frac{1}{n} \sum_{i=1}^n \bigl(\ln x_i - \hat{\mu}_{\text{MLE}}\bigr)^2}.
+        \]
+    \end{alertblock}
+\end{frame}
+
+%------------------------------------------------------------------------------
+% Diapositive 9 : Dérivations MLE pour les lois Gamma et Weibull
+%------------------------------------------------------------------------------
+\begin{frame}{Estimateurs MoM et MLE pour les lois Gamma et Weibull}
+    \begin{block}{4. Loi Gamma $\mathrm{Gamma}(\alpha, \theta)$ de moyenne $\alpha\theta$ et variance $\alpha\theta^2$}
+        \begin{itemize}
+            \item \textbf{Méthode des moments} : $\tilde{\alpha}_{\text{MoM}} = \dfrac{\bar{x}^2}{s^2} = \dfrac{1}{\widehat{\mathrm{CV}}^2}$ et $\tilde{\theta}_{\text{MoM}} = \dfrac{s^2}{\bar{x}}$.
+            \item \textbf{Maximum de vraisemblance} : $\hat{\theta}_{\text{MLE}} = \bar{x} / \hat{\alpha}_{\text{MLE}}$, où $\hat{\alpha}_{\text{MLE}}$ résout l'équation transcendante (avec $\psi = \Gamma'/\Gamma$ la fonction digamma) :
+            \[
+            \ln \alpha - \psi(\alpha) = \ln \bar{x} - \frac{1}{n} \sum_{i=1}^n \ln x_i.
+            \]
+        \end{itemize}
+    \end{block}
+
+    \begin{block}{5. Loi de Weibull $\mathrm{Weibull}(\alpha, \beta)$ ($f(x) = \frac{\alpha}{\beta}(x/\beta)^{\alpha-1} e^{-(x/\beta)^\alpha}$)}
+        L'annulation du gradient $\nabla \ell(\alpha, \beta) = \bm{0}$ donne $\hat{\beta} = \left(\frac{1}{n}\sum_{i=1}^n x_i^{\hat{\alpha}}\right)^{1/\hat{\alpha}}$ où $\hat{\alpha}$ résout :
+        \[
+        \frac{1}{\alpha} + \frac{1}{n} \sum_{i=1}^n \ln x_i - \frac{\sum_{i=1}^n x_i^\alpha \ln x_i}{\sum_{i=1}^n x_i^\alpha} = 0 \qquad (\text{résolu par Newton-Raphson dans \texttt{fit\_mle}}).
+        \]
+    \end{block}
+\end{frame}
+
+%==============================================================================
+\section{Tests d'adéquation (\emph{Goodness-of-Fit}) et sélection de modèle}
+%==============================================================================
+
+%------------------------------------------------------------------------------
+% Diapositive 10 : Diagnostics visuels : Q-Q plot et P-P plot
+%------------------------------------------------------------------------------
+\begin{frame}{Diagnostics graphiques d'adéquation : Q-Q plot vs P-P plot}
+    Pour l'échantillon trié $x_{(1)} \le \dots \le x_{(n)}$ et les niveaux empiriques $p_i = \dfrac{i - 0{,}5}{n}$ :
+
+    \begin{columns}[T]
+        \begin{column}{0.48\textwidth}
+            \begin{exampleblock}{Diagramme Quantile-Quantile (Q-Q plot)}
+                Trace les points $\Bigl(F^{-1}(p_i; \hat{\bm{\theta}}),\, x_{(i)}\Bigr)$.
+                \begin{itemize}
+                    \item Compare directement les quantiles dans l'unité physique des données.
+                    \item \textbf{Amplifie les écarts dans les queues de distribution} ($i \approx 1$ ou $i \approx n$).
+                    \item Crucial en simulation de files d'attente où les événements extrêmes gouvernent la congestion !
+                \end{itemize}
+            \end{exampleblock}
+        \end{column}
+        \begin{column}{0.48\textwidth}
+            \begin{block}{Diagramme Probabilité-Probabilité (P-P plot)}
+                Trace les points $\Bigl(p_i,\, F(x_{(i)}; \hat{\bm{\theta}})\Bigr)$ sur $[0,1]^2$.
+                \begin{itemize}
+                    \item Écrase les deux queues vers $(0,0)$ et $(1,1)$.
+                    \item \textbf{Très sensible aux écarts au centre} (médiane, mode) de la distribution.
+                    \item Complémentaire du Q-Q plot pour valider le cœur de la loi.
+                \end{itemize}
+            \end{block}
+        \end{column}
+    \end{columns}
+\end{frame}
+
+%------------------------------------------------------------------------------
+% Diapositive 11 : Test du Chi2 de Pearson avec paramètres estimés
+%------------------------------------------------------------------------------
+\begin{frame}{Test d'adéquation du $\chi^2$ de Pearson et degrés de liberté}
+    On partitionne le support en $k$ classes disjointes $I_1, \dots, I_k$ de probabilités théoriques $p_j(\hat{\bm{\theta}}) = \Prob_{\hat{\bm{\theta}}}(X \in I_j)$.
+
+    \begin{alertblock}{Théorème (Statistique de Pearson avec $p$ paramètres estimés)}
+        Sous $H_0$, si l'on a estimé $p = \dim(\bm{\theta})$ paramètres à partir de l'échantillon, la statistique :
+        \[
+        X^2 = \sum_{j=1}^k \frac{\bigl(O_j - n\, p_j(\hat{\bm{\theta}})\bigr)^2}{n\, p_j(\hat{\bm{\theta}})} \underset{n\to\infty}{\stackrel{d}{\longrightarrow}} \chi^2_{k - p - 1}
+        \]
+        suit asymptotiquement une loi du $\chi^2$ à $\nu = k - p - 1$ degrés de liberté.
+    \end{alertblock}
+
+    \begin{itemize}
+        \item \textbf{Bonne pratique pour les lois continues} : choisir des \textbf{classes équiprobables} de bornes $a_j = F^{-1}(j/k; \hat{\bm{\theta}})$ afin que $E_j = n/k \ge 5$ partout.
+        \item \textbf{Pour les lois discrètes} (ex.\ Poisson) : regrouper les classes de queue droite jusqu'à ce que chaque effectif attendu vérifie $E_j \ge 5$.
+    \end{itemize}
+\end{frame}
+
+%------------------------------------------------------------------------------
+% Diapositive 12 : Tests KS, Anderson-Darling et critères AIC / BIC
+%------------------------------------------------------------------------------
+\begin{frame}{Tests de Kolmogorov-Smirnov, Anderson-Darling et critères AIC/BIC}
+    Soit $\hat{u}_i = F(x_{(i)}; \hat{\bm{\theta}})$ les probabilités cumulées théoriques aux points triés :
+
+    \begin{block}{1. Kolmogorov-Smirnov ($D_n$) vs Anderson-Darling ($A_n^2$)}
+        \begin{itemize}
+            \item \textbf{KS} : $D_n = \max_{1 \le i \le n} \max\!\left(\frac{i}{n} - \hat{u}_i,\, \hat{u}_i - \frac{i-1}{n}\right)$ (poids uniforme sur $[0,1]$ ; attention : seuils critiques plus petits quand $\hat{\bm{\theta}}$ est estimé $\to$ tables de Lilliefors/Stephens ou bootstrap).
+            \item \textbf{Anderson-Darling (AD)} : pondère l'écart quadratique par $\bigl[F(x)(1-F(x))\bigr]^{-1}$ pour \textbf{pénaliser fortement les erreurs dans les queues} :
+            \[
+            A_n^2 = -n - \frac{1}{n} \sum_{i=1}^n (2i - 1) \Bigl[ \ln \hat{u}_i + \ln(1 - \hat{u}_{n + 1 - i}) \Bigr].
+            \]
+        \end{itemize}
+    \end{block}
+
+    \begin{block}{2. Sélection de modèle sur grands échantillons : AIC et BIC}
+        Quand $n \ge 10\,000$, tous les tests rejettent $H_0$. On classe alors les modèles en minimisant :
+        \[
+        \mathrm{AIC} = -2 \ell(\hat{\bm{\theta}}_{\text{MLE}}) + 2p, \qquad \mathrm{BIC} = -2 \ell(\hat{\bm{\theta}}_{\text{MLE}}) + p \ln n.
+        \]
+    \end{block}
+\end{frame}
+
+%==============================================================================
+\section{Absence de données, lois empiriques et \emph{bootstrap}}
+%==============================================================================
+
+%------------------------------------------------------------------------------
+% Diapositive 13 : Modélisation sans données et distributions empiriques
+%------------------------------------------------------------------------------
+\begin{frame}{Modélisation sans données (avis d'experts) et lois empiriques}
+    \begin{columns}[T]
+        \begin{column}{0.48\textwidth}
+            \begin{block}{1. En l'absence de données historiques}
+                On recueille auprès des experts métier le minimum $a$, le mode $m$ et le maximum $b$ ($a < m < b$) :
+                \begin{itemize}
+                    \item \textbf{Loi uniforme} $\mathcal{U}(a, b)$ si seuls $[a, b]$ sont connus ;
+                    \item \textbf{Loi triangulaire} $\mathrm{TriangularDist}(a, b, m)$ de moyenne $\frac{a + m + b}{3}$ ;
+                    \item \textbf{Loi Bêta-PERT} sur $[a, b]$ de moyenne pondérée $\mu = \frac{a + 4m + b}{6}$ (profil lisse plus réaliste que le triangle).
+                \end{itemize}
+            \end{block}
+        \end{column}
+        \begin{column}{0.48\textwidth}
+            \begin{exampleblock}{2. Rééchantillonnage et loi empirique}
+                Quand aucune famille paramétrique ne convient (ex.\ loi bimodale) :
+                \begin{itemize}
+                    \item \textbf{Bootstrap discret} : tirer avec remise dans $\{x_1, \dots, x_n\}$ via \texttt{rand(rng, donnees)}.
+                    \item \textbf{Loi empirique continue par morceaux} : interpoler linéairement entre les statistiques d'ordre $x_{(i)}$ et $x_{(i+1)}$ :
+                    \[
+                    X = (1 - \gamma)\, x_{(i)} + \gamma\, x_{(i+1)}.
+                    \]
+                \end{itemize}
+            \end{exampleblock}
+        \end{column}
+    \end{columns}
+\end{frame}
+
+%------------------------------------------------------------------------------
+% Diapositive 14 : Ajustement MLE et sélection par AIC/AD en Julia (fragile)
+%------------------------------------------------------------------------------
+\begin{frame}[fragile]{Ajustement MLE et sélection de modèle avec \texttt{Distributions.jl}}
+\begin{lstlisting}
+using Distributions, Random, Printf
+
+function stats_ks_ad(ech::Vector{Float64}, loi::ContinuousUnivariateDistribution)
+    x = sort(ech)
+    n = length(x)
+    u = clamp.(cdf.(Ref(loi), x), 1e-15, 1.0 - 1e-15)
+    ks = max(maximum((i / n) - u[i] for i in 1:n),
+             maximum(u[i] - ((i - 1) / n) for i in 1:n))
+    ad = -n - sum((2*i - 1) * (log(u[i]) + log(1.0 - u[n + 1 - i])) for i in 1:n) / n
+    return ks, ad
+end
+
+donnees = rand(Xoshiro(2026), Weibull(1.8, 12.5), 400)
+for (nom, Famille, p) in [("Exp", Exponential, 1), ("Gamma", Gamma, 2),
+                          ("Weibull", Weibull, 2), ("LogNormal", LogNormal, 2)]
+    loi = fit_mle(Famille, donnees)
+    aic = -2.0 * loglikelihood(loi, donnees) + 2.0 * p
+    ks, ad = stats_ks_ad(donnees, loi)
+    @printf("%-10s | AIC = %8.2f | KS = %.4f | AD = %.4f\n", nom, aic, ks, ad)
+end
+\end{lstlisting}
+\end{frame}
+
+%------------------------------------------------------------------------------
+% Diapositive 15 : Impact du modèle d'entrée dans ConcurrentSim.jl (fragile)
+%------------------------------------------------------------------------------
+\begin{frame}[fragile]{Impact du choix de la loi d'entrée dans \texttt{ConcurrentSim.jl}}
+    Formule de Pollaczek-Khinchine ($M/G/1$) : $W_q = \dfrac{\rho\,\E[S]}{2(1-\rho)}(1 + \mathrm{CV}_S^2)$. Ignorer $\mathrm{CV}_S$ fausse $W_q$ !
+\begin{lstlisting}
+using ConcurrentSim, ResumableFunctions, Random, Distributions, Printf
+
+@resumable function client_mg1(sim::Simulation, srv::Resource, rng::AbstractRNG,
+                               loi_s::Distribution, att::Vector{Float64})
+    t0 = now(sim)
+    @yield request(srv)
+    push!(att, now(sim) - t0)
+    @yield timeout(sim, rand(rng, loi_s))
+    @yield release(srv)
+end
+
+@resumable function source_mg1(sim::Simulation, srv::Resource, rng_a::AbstractRNG,
+                               rng_s::AbstractRNG, lambda::Float64, loi_s::Distribution,
+                               att::Vector{Float64})
+    while true
+        @yield timeout(sim, rand(rng_a, Exponential(1.0 / lambda)))
+        @process client_mg1(sim, srv, rng_s, loi_s, att)
+    end
+end
+# Même moyenne E[S] = 4.0 min, mais CV^2 = 1.0 (Exp) vs CV^2 = 0.25 (Gamma(4, 1))
+\end{lstlisting}
+\end{frame}
+
+%------------------------------------------------------------------------------
+% Diapositive 16 : Synthèse de la Semaine 7
+%------------------------------------------------------------------------------
+\begin{frame}{Synthèse de la Semaine 7 : ce qu'il faut retenir}
+    \begin{enumerate}
+        \item \textbf{Méthodologie en 4 étapes} : audit des données (censure, stationnarité, indépendance) $\to$ analyse exploratoire ($\widehat{\mathrm{CV}}$, Cullen-Frey) $\to$ estimation MLE (\texttt{fit\_mle}) $\to$ validation graphique et statistique.
+        \vspace{0.15cm}
+        \item \textbf{Importance de la variance et des queues} : comme le montre la formule de Pollaczek-Khinchine, deux lois de même moyenne mais de coefficients de variation différents donnent des temps d'attente en file radicalement différents.
+        \vspace{0.15cm}
+        \item \textbf{Outils de validation complémentaires} : le \textbf{Q-Q plot} et le test d'\textbf{Anderson-Darling} scrutent la fidélité des queues de distribution, le test du $\chi^2$ vérifie l'adéquation globale ($\nu = k - p - 1$ degrés de liberté), et l'\textbf{AIC/BIC} départage les modèles candidats.
+        \vspace{0.15cm}
+        \item \textbf{Solutions de repli} : loi Bêta-PERT ou triangulaire en l'absence de données ; distribution empirique continue par morceaux ou \emph{bootstrap} lorsque les lois paramétriques échouent.
+    \end{enumerate}
+\end{frame}
+
+\end{document}

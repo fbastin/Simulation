@@ -1,0 +1,415 @@
+\documentclass[aspectratio=169,10pt]{beamer}
+\input{preamble_beamer.tex}
+
+\title[Semaine 8 : Architecture logicielle]{Simulation stochastique et à événements discrets}
+\subtitle{Semaine 8 : Architecture logicielle et ingénierie d'un simulateur en Julia}
+\author{Département d'informatique et de recherche opérationnelle}
+\date{Automne 2026}
+
+\begin{document}
+
+%------------------------------------------------------------------------------
+% Diapositive 1 : Page de titre
+%------------------------------------------------------------------------------
+\begin{frame}
+    \titlepage
+\end{frame}
+
+%------------------------------------------------------------------------------
+% Diapositive 2 : Plan de la séance
+%------------------------------------------------------------------------------
+\begin{frame}{Plan de la séance}
+    \tableofcontents
+\end{frame}
+
+%==============================================================================
+\section{Défis d'ingénierie des grands modèles à événements discrets}
+%==============================================================================
+
+%------------------------------------------------------------------------------
+% Diapositive 3 : Pourquoi l'architecture logicielle est critique en SED
+%------------------------------------------------------------------------------
+\begin{frame}{Du script académique au simulateur industriel}
+    Un modèle de file $M/M/1$ tient en 30 lignes. Mais le jumeau numérique d'un hôpital, d'une usine ou d'un centre d'appels comporte des dizaines de ressources et de règles métier.
+
+    \vspace{0.2cm}
+    \begin{columns}[T]
+        \begin{column}{0.48\textwidth}
+            \begin{alertblock}{Les 4 symptômes du code « spaghetti »}
+                \begin{enumerate}
+                    \item Paramètres codés en dur au milieu des fonctions \texttt{@resumable} ;
+                    \item Variables globales mutables partagées ;
+                    \item Collecte statistique par grands vecteurs alloués dynamiquement ;
+                    \item Impossibilité d'exécuter $R$ réplications en parallèle (\texttt{@threads}).
+                \end{enumerate}
+            \end{alertblock}
+        \end{column}
+        \begin{column}{0.48\textwidth}
+            \begin{exampleblock}{Les 4 exigences d'ingénierie}
+                \begin{enumerate}
+                    \item \textbf{Modularité \& Lisibilité} : séparation stricte des responsabilités ;
+                    \item \textbf{Maintenabilité} : modifier une règle métier sans toucher au reste ;
+                    \item \textbf{Haute performance Julia} : zéro allocation inutile dans la boucle d'événements ;
+                    \item \textbf{Reproductibilité scientifique}.
+                \end{enumerate}
+            \end{exampleblock}
+        \end{column}
+    \end{columns}
+\end{frame}
+
+%==============================================================================
+\section{Architecture modulaire en 4 couches sous \texttt{ConcurrentSim.jl}}
+%==============================================================================
+
+%------------------------------------------------------------------------------
+% Diapositive 4 : Vue d'ensemble des 4 couches
+%------------------------------------------------------------------------------
+\begin{frame}{Architecture de référence en 4 couches découplées}
+    \centering
+    \begin{tikzpicture}[
+        >=Stealth,
+        couche/.style={rectangle, rounded corners=3pt, draw=bleuUni, thick, fill=grisFond, minimum width=11.0cm, minimum height=0.95cm, align=center, font=\footnotesize}
+    ]
+        \node[couche] (c1) at (0, 3.3) {\textbf{Couche 1 : Configuration \& Paramètres immuables (\texttt{struct ConfigSysteme})}\\Capacités, lois paramétriques \texttt{Distributions.jl}, seuils métier, horizon $T$};
+
+        \node[couche] (c2) at (0, 2.0) {\textbf{Couche 2 : Contexte dynamique, Ressources \& Flux (\texttt{struct ContexteSimulation})}\\Ordonnanceur \texttt{sim::Simulation}, \texttt{Resource}/\texttt{PriorityResource}, flux dédiés \texttt{Xoshiro}};
+
+        \node[couche] (c3) at (0, 0.7) {\textbf{Couche 3 : Logique comportementale des processus (\texttt{@resumable function})}\\Sources d'arrivées, parcours des entités, pannes, routage et abandons};
+
+        \node[couche] (c4) at (0, -0.6) {\textbf{Couche 4 : Collecteurs statistiques \& Observateurs (\texttt{mutable struct Moniteur})}\\Accumulateurs discrets (Welford) et intégrateurs continus en $\mathcal{O}(1)$ mémoire};
+
+        \draw[->, very thick, bleuUni] (c1.south) -- (c2.north);
+        \draw[<->, very thick, violetMotCle] (c2.south) -- (c3.north);
+        \draw[->, very thick, vertCode] (c3.south) -- (c4.north);
+    \end{tikzpicture}
+\end{frame}
+
+%------------------------------------------------------------------------------
+% Diapositive 5 : Couches 1 et 2 : Configuration et Contexte
+%------------------------------------------------------------------------------
+\begin{frame}[fragile]{Couches 1 et 2 : Configuration immuable et Contexte d'exécution}
+\begin{lstlisting}
+using ConcurrentSim, Random, Distributions
+
+# COUCHE 1 : Configuration immuable et paramétrique (partageable entre threads)
+struct ConfigCentre{DA1<:ContinuousUnivariateDistribution,
+                    DA2<:ContinuousUnivariateDistribution,
+                    DS<:ContinuousUnivariateDistribution,
+                    DP<:ContinuousUnivariateDistribution}
+    nb_agents::Int
+    horizon::Float64
+    loi_inter_vip::DA1
+    loi_inter_std::DA2
+    loi_service::DS
+    loi_patience::DP
+end
+
+# COUCHE 2 : État dynamique et flux aléatoires isolés pour UNE réplication
+struct ContexteCentre
+    sim::Simulation
+    agents::PriorityResource
+    rng_arr_vip::Xoshiro
+    rng_arr_std::Xoshiro
+    rng_service::Xoshiro
+    rng_patience::Xoshiro
+end
+\end{lstlisting}
+\end{frame}
+
+%------------------------------------------------------------------------------
+% Diapositive 6 : Couche 4 : Statistiques discrètes (Welford) vs continues
+%------------------------------------------------------------------------------
+\begin{frame}{Couche 4 : Collecteurs en temps discret vs temps continu}
+    Pourquoi éviter \texttt{push!(vecteur, x)} sur des millions d'événements ? Pour économiser la mémoire (en $\mathcal{O}(1)$) et éviter les pauses du ramasse-miettes (\emph{Garbage Collector}) !
+
+    \begin{columns}[T]
+        \begin{column}{0.48\textwidth}
+            \begin{block}{1. Statistique discrète (\emph{Tally} de Welford)}
+                Moyenne et variance d'observations $Y_1, \dots, Y_n$ (ex.\ attente du $i$-ième client) en une seule passe stable :
+                \begin{align*}
+                    \delta &= Y_n - \bar{Y}_{n-1}, \\
+                    \bar{Y}_n &= \bar{Y}_{n-1} + \frac{\delta}{n}, \\
+                    M_{2,n} &= M_{2,n-1} + \delta(Y_n - \bar{Y}_n), \\
+                    S_Y^2 &= \frac{M_{2,n}}{n - 1}.
+                \end{align*}
+            \end{block}
+        \end{column}
+        \begin{column}{0.48\textwidth}
+            \begin{exampleblock}{2. Intégrateur en temps continu}
+                Pour une variable d'état $Q(t)$ constante par morceaux (ex.\ taille de file $L_q(t)$) :
+                \[
+                \bar{Q}(T) = \frac{1}{T} \int_0^T Q(t) \dd t = \frac{1}{T} \sum_{k=1}^m Q(t_{k-1})(t_k - t_{k-1}).
+                \]
+                À chaque changement d'état en $t = \mathrm{now}(sim)$ :
+                \[
+                \text{aire} \mathrel{+}= q_{\text{courant}} \times (t - t_{\text{dernier}}).
+                \]
+                Exact et sans sondage périodique !
+            \end{exampleblock}
+        \end{column}
+    \end{columns}
+\end{frame}
+
+%------------------------------------------------------------------------------
+% Diapositive 7 : Code des collecteurs statistiques (fragile)
+%------------------------------------------------------------------------------
+\begin{frame}[fragile]{Implémentation des collecteurs $\mathcal{O}(1)$ en Julia}
+\begin{lstlisting}
+mutable struct TallyWelford
+    n::Int
+    moyenne::Float64
+    m2::Float64
+    TallyWelford() = new(0, 0.0, 0.0)
+end
+
+function enregistrer!(t::TallyWelford, x::Float64)
+    t.n += 1
+    delta = x - t.moyenne
+    t.moyenne += delta / t.n
+    t.m2 += delta * (x - t.moyenne)
+    return nothing
+end
+
+mutable struct IntegrateurTemporel
+    val::Float64
+    t_dernier::Float64
+    aire::Float64
+    IntegrateurTemporel(v0::Float64=0.0, t0::Float64=0.0) = new(v0, t0, 0.0)
+end
+
+function actualiser!(integ::IntegrateurTemporel, t::Float64, nouv_val::Float64)
+    integ.aire += integ.val * (t - integ.t_dernier)
+    integ.t_dernier = t
+    integ.val = nouv_val
+    return nothing
+end
+\end{lstlisting}
+\end{frame}
+
+%==============================================================================
+\section{Performance en Julia et mécanique de \texttt{ResumableFunctions.jl}}
+%==============================================================================
+
+%------------------------------------------------------------------------------
+% Diapositive 8 : Stabilité de type (Type Stability) en Julia
+%------------------------------------------------------------------------------
+\begin{frame}[fragile]{Performance en Julia : stabilité de type (\emph{Type Stability})}
+    Le compilateur JIT de Julia génère du code machine ultra-rapide \textbf{uniquement si le type concret de chaque variable est déductible à la compilation}.
+
+    \begin{columns}[T]
+        \begin{column}{0.48\textwidth}
+            \begin{alertblock}{Anti-patron : champ de type abstrait}
+\begin{lstlisting}
+struct ConfigLente
+    # Distribution est abstrait !
+    loi::Distribution
+end
+\end{lstlisting}
+                Chaque appel \texttt{rand(rng, cfg.loi)} déclenche un \emph{dynamic dispatch} et une allocation sur le tas (\emph{boxing}).
+            \end{alertblock}
+        \end{column}
+        \begin{column}{0.48\textwidth}
+            \begin{exampleblock}{Bon patron : type paramétrique}
+\begin{lstlisting}
+struct ConfigRapide{D<:Distribution}
+    # D est concret (ex. Gamma{Float64})
+    loi::D
+end
+\end{lstlisting}
+                Le compilateur spécialise la structure : \textbf{zéro allocation} et vitesse équivalente au C.
+            \end{exampleblock}
+        \end{column}
+    \end{columns}
+
+    \vspace{0.15cm}
+    \begin{itemize}
+        \item \textbf{Outil de diagnostic} : utiliser \texttt{@code\_warntype ma\_fonction(args...)} pour traquer toute variable inférée comme \texttt{Any} ou \texttt{Union} (affichée en rouge).
+    \end{itemize}
+\end{frame}
+
+%------------------------------------------------------------------------------
+% Diapositive 9 : Fonctionnement interne de @resumable et boxing
+%------------------------------------------------------------------------------
+\begin{frame}{Sous le capot de \texttt{ResumableFunctions.jl} : la machine à états}
+    Comment la macro \texttt{@resumable} suspend-elle et reprend-elle une fonction à chaque \texttt{@yield} ?
+
+    \begin{block}{Transformation par métaprogrammation en automate à états finis (FSM)}
+        \begin{enumerate}
+            \item La macro génère automatiquement une \textbf{\texttt{mutable struct}} contenant un champ \texttt{\_state::UInt8} et \textbf{un champ par variable locale} survivant à un \texttt{@yield} ;
+            \item Chaque \texttt{@yield} est remplacé par un point de retour suivi d'une étiquette \texttt{@goto \_state\_k}.
+        \end{enumerate}
+    \end{block}
+
+    \begin{alertblock}{Comment éviter le \emph{boxing} (\texttt{::Any}) des champs de la FSM ?}
+        \begin{itemize}
+            \item \textbf{Règle 1} : annoter systématiquement le type de \textbf{tous les arguments} dans la signature de la fonction \texttt{@resumable} (\texttt{sim::Simulation}, \texttt{cfg::ConfigCentre}, etc.).
+            \item \textbf{Règle 2} : ne jamais changer le type d'une variable locale avant et après un \texttt{@yield} (ex.\ initialiser \texttt{t\_attente = 0.0} en \texttt{Float64}, jamais \texttt{0} en \texttt{Int}).
+            \item \textbf{Règle 3} : ne jamais accéder à une variable globale non déclarée \texttt{const}.
+        \end{itemize}
+    \end{alertblock}
+\end{frame}
+
+%==============================================================================
+\section{Reproductibilité et étude de cas : centre d'appels multi-compétences}
+%==============================================================================
+
+%------------------------------------------------------------------------------
+% Diapositive 10 : Reproductibilité logicielle et scientifique
+%------------------------------------------------------------------------------
+\begin{frame}{Garantir la reproductibilité scientifique d'une étude de simulation}
+    Une étude de simulation rigoureuse doit être \textbf{100\,\% reproductible} par un tiers :
+
+    \vspace{0.15cm}
+    \begin{columns}[T]
+        \begin{column}{0.48\textwidth}
+            \begin{block}{1. Environnement logiciel (\texttt{Pkg})}
+                \begin{itemize}
+                    \item \textbf{\texttt{Project.toml}} : déclare les paquets directs et les contraintes \texttt{[compat]}.
+                    \item \textbf{\texttt{Manifest.toml}} : fige les versions exactes et les empreintes SHA-1 de tout l'arbre de dépendances.
+                    \item Commande : \texttt{Pkg.instantiate()} restaure l'environnement exact.
+                \end{itemize}
+            \end{block}
+        \end{column}
+        \begin{column}{0.48\textwidth}
+            \begin{block}{2. Hiérarchie des germes aléatoires}
+                \begin{itemize}
+                    \item Aucun appel au RNG global implicite.
+                    \item Génération déterministe des germes par \texttt{(germe\_maitre, id\_rep, id\_flux)}.
+                    \item Indépendance du nombre de \emph{threads} : la réplication $r$ utilise toujours exactement les mêmes flux \texttt{Xoshiro}, qu'elle tourne en séquentiel ou en parallèle !
+                \end{itemize}
+            \end{block}
+        \end{column}
+    \end{columns}
+\end{frame}
+
+%------------------------------------------------------------------------------
+% Diapositive 11 : Étude de cas : Centre d'appels avec priorité et abandon
+%------------------------------------------------------------------------------
+\begin{frame}{Étude de cas : Centre d'appels avec priorité et abandon (\emph{reneging})}
+    \textbf{Description du système modélisé :}
+    \begin{itemize}
+        \item $c$ agents polyvalents modélisés par une ressource à priorité \texttt{PriorityResource(sim, c)}.
+        \item Deux flux d'appels entrants indépendants :
+        \begin{enumerate}
+            \item \textbf{Appels VIP / Urgents} (priorité haute $p = 1$, taux $\lambda_{\text{VIP}}$) ;
+            \item \textbf{Appels Standard} (priorité basse $p = 2$, taux $\lambda_{\text{Std}}$).
+        \end{enumerate}
+        \item \textbf{Impatience (\emph{reneging})} : chaque appelant attend au maximum une durée aléatoire $P \sim F_{\text{patience}}$ via l'événement composite \texttt{@yield req | timeout(sim, patience)}. S'il n'est pas pris en charge à temps, il annule sa requête (\texttt{cancel(agents, req)}) et est comptabilisé comme abandon.
+        \item \textbf{Objectif d'ingénierie} : mesurer le temps d'attente moyen par classe, le taux d'abandon et le taux d'utilisation des agents sur $R$ réplications parallèles.
+    \end{itemize}
+\end{frame}
+
+%------------------------------------------------------------------------------
+% Diapositive 12 : Couche 3 de l'étude de cas : Processus d'appel (fragile)
+%------------------------------------------------------------------------------
+\begin{frame}[fragile]{Étude de cas --- Couche 3 : Processus \texttt{@resumable} d'un appel}
+\begin{lstlisting}
+@resumable function parcours_appel(sim::Simulation, est_vip::Bool,
+                                   cfg::ConfigCentre, ctx::ContexteCentre,
+                                   mon::MoniteurCentre)
+    t_arr = now(sim)
+    duree_srv = rand(ctx.rng_service, cfg.loi_service)
+    patience  = rand(ctx.rng_patience, cfg.loi_patience)
+    prio = est_vip ? 1 : 2
+
+    actualiser!(mon.taille_file, t_arr, mon.taille_file.val + 1.0)
+    req = request(ctx.agents, priority=prio)
+    res = @yield req | timeout(sim, patience)
+
+    t_dec = now(sim)
+    actualiser!(mon.taille_file, t_dec, mon.taille_file.val - 1.0)
+
+    if haskey(res, req)
+        attente = t_dec - t_arr
+        est_vip ? enregistrer!(mon.attente_vip, attente) : enregistrer!(mon.attente_std, attente)
+        actualiser!(mon.agents_occupes, t_dec, mon.agents_occupes.val + 1.0)
+        @yield timeout(sim, duree_srv)
+        actualiser!(mon.agents_occupes, now(sim), mon.agents_occupes.val - 1.0)
+        @yield release(ctx.agents)
+    else
+        cancel(ctx.agents, req)
+        est_vip ? (mon.abandons_vip += 1) : (mon.abandons_std += 1)
+    end
+end
+\end{lstlisting}
+\end{frame}
+
+%------------------------------------------------------------------------------
+% Diapositive 13 : Exécution multi-réplications parallélisable (fragile)
+%------------------------------------------------------------------------------
+\begin{frame}[fragile]{Exécution d'une campagne de $R$ réplications indépendantes}
+\begin{lstlisting}
+function executer_replication(cfg::ConfigCentre, germe_maitre::Int, rep::Int)
+    ctx = ContexteCentre(cfg, germe_maitre, rep)
+    mon = MoniteurCentre()
+    @process generateur_appels(ctx.sim, true,  cfg, ctx, mon)
+    @process generateur_appels(ctx.sim, false, cfg, ctx, mon)
+    run(ctx.sim, cfg.horizon)
+    return mon
+end
+
+function campagne_simulation(cfg::ConfigCentre, R::Int; germe::Int=2026)
+    resultats = Vector{MoniteurCentre}(undef, R)
+    Threads.@threads for rep in 1:R
+        # Chaque réplication possède son propre Simulation() et ses propres Xoshiro !
+        resultats[rep] = executer_replication(cfg, germe, rep)
+    end
+    return resultats
+end
+\end{lstlisting}
+    \begin{itemize}
+        \item Grâce à l'absence totale d'état global partagé, \texttt{Threads.@threads} parallélise les $R$ réplications sur tous les cœurs CPU tout en donnant un résultat \textbf{100\,\% déterministe et identique} à l'exécution séquentielle !
+    \end{itemize}
+\end{frame}
+
+%------------------------------------------------------------------------------
+% Diapositive 14 : Bonnes pratiques de structuration des fichiers Julia
+%------------------------------------------------------------------------------
+\begin{frame}{Organisation recommandée d'un dépôt de projet de simulation}
+    Pour le projet de synthèse et les applications industrielles, structurez votre code en un module Julia propre :
+    \begin{block}{Arborescence standard d'un projet \texttt{ConcurrentSim.jl}}
+        \begin{itemize}
+            \item \texttt{Project.toml} \& \texttt{Manifest.toml} : environnement logiciel verrouillé ;
+            \item \texttt{src/Configuration.jl} : structures immuables paramétriques (Couche 1) ;
+            \item \texttt{src/Moniteurs.jl} : \texttt{TallyWelford}, \texttt{IntegrateurTemporel} et observateurs (Couche 4) ;
+            \item \texttt{src/Contexte.jl} : ressources et initialisation des flux \texttt{Xoshiro} (Couche 2) ;
+            \item \texttt{src/Processus.jl} : coroutines \texttt{@resumable} métier (Couche 3) ;
+            \item \texttt{test/runtests.jl} : tests unitaires déterministes et validation sur cas limites ($M/M/1$, etc.) ;
+            \item \texttt{scripts/experiences.jl} : lancement des campagnes de simulation et génération des graphiques.
+        \end{itemize}
+    \end{block}
+\end{frame}
+
+%------------------------------------------------------------------------------
+% Diapositive 15 : Liste de contrôle (Checklist) avant de lancer 10 000 réplications
+%------------------------------------------------------------------------------
+\begin{frame}{Checklist de performance et de qualité avant une campagne massive}
+    \begin{enumerate}
+        \item \textbf{Aucune variable globale non-\texttt{const}} n'est lue ou modifiée dans une fonction \texttt{@resumable}.
+        \vspace{0.12cm}
+        \item \textbf{Tous les champs de lois (\texttt{Distribution})} dans les structures de configuration utilisent des paramètres de type \texttt{\{D<:Distribution\}}.
+        \vspace{0.12cm}
+        \item \textbf{Toutes les signatures \texttt{@resumable}} ont leurs arguments explicitement typés et les variables locales gardent un type constant de part et d'autre des \texttt{@yield}.
+        \vspace{0.12cm}
+        \item \textbf{Collecte statistique en $\mathcal{O}(1)$ mémoire} via Welford et intégration temporelle au fil des événements (pas d'accumulation de millions de flottants si seuls moyenne/variance suffisent).
+        \vspace{0.12cm}
+        \item \textbf{Isolation des flux aléatoires} : chaque réplication $r$ et chaque source d'aléa $s$ possède son instance dédiée de \texttt{Xoshiro}.
+    \end{enumerate}
+\end{frame}
+
+%------------------------------------------------------------------------------
+% Diapositive 16 : Synthèse de la Semaine 8
+%------------------------------------------------------------------------------
+\begin{frame}{Synthèse de la Semaine 8 : ce qu'il faut retenir}
+    \begin{enumerate}
+        \item \textbf{Architecture en 4 couches} : découpler systématiquement (1) la configuration immuable, (2) le contexte dynamique et les flux RNG, (3) la logique \texttt{@resumable} des processus, et (4) les collecteurs statistiques.
+        \vspace{0.15cm}
+        \item \textbf{Deux types de statistiques en SED} : statistiques à indice discret (\emph{tally}, algorithme de Welford) et statistiques intégrées en temps continu ($\frac{1}{T}\int_0^T Q(t)\dd t$ par mise à jour d'aire aux événements).
+        \vspace{0.15cm}
+        \item \textbf{Performance Julia et \texttt{ResumableFunctions.jl}} : la stabilité de type (types paramétriques, annotations d'arguments) évite le \emph{boxing} dans la machine à états générée par \texttt{@resumable} et accélère la simulation d'un ordre de grandeur.
+        \vspace{0.15cm}
+        \item \textbf{Parallélisme reproductible} : l'isolation complète du contexte par réplication permet une parallélisation immédiate et déterministe via \texttt{Threads.@threads}.
+    \end{enumerate}
+\end{frame}
+
+\end{document}

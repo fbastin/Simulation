@@ -1,0 +1,395 @@
+\chapter{Modélisation des entrées (\emph{Input Modeling})}
+\label{chap:input_modeling}
+
+Les chapitres~\ref{chap:rng} et~\ref{chap:variables_processus} nous ont appris à générer des variables et des processus aléatoires selon n'importe quelle loi de probabilité spécifiée. Mais une question fondamentale précède toujours l'écriture du code de simulation : \textbf{quelles lois de probabilité et quels paramètres faut-il choisir pour représenter fidèlement le système réel ?}
+
+Cette discipline, appelée \emph{modélisation des entrées} (\emph{input modeling}), constitue l'interface critique entre les données du monde réel et le modèle mathématique exécuté par \texttt{ConcurrentSim.jl}. Dans ce chapitre, nous étudions la méthodologie complète permettant de passer d'un jeu de données brutes (ou d'avis d'experts) à un modèle probabiliste validé statistiquement.
+
+%==============================================================================
+\section{Le principe \emph{Garbage In, Garbage Out} et la collecte de données}
+%==============================================================================
+
+\subsection{Incertitude aléatoire et incertitude d'entrée}
+
+En simulation stochastique, l'adage informatique \emph{Garbage In, Garbage Out} (GIGO) revêt une importance particulière : même si la logique des processus \texttt{@resumable} est programmée sans la moindre erreur et que l'on exécute des millions de réplications pour réduire l'intervalle de confiance Monte-Carlo à zéro, les résultats seront entièrement biaisés si l'on a modélisé les durées de réparation par une loi normale symétrique au lieu d'une loi asymétrique à queue lourde (comme la loi log-normale ou de Weibull).
+
+Plus précisément, l'erreur totale d'un estimateur de simulation se décompose en deux sources distinctes :
+\begin{enumerate}[label=\textbf{\arabic*.}]
+    \item \textbf{L'incertitude stochastique interne (bruit de simulation)} : due au nombre fini $R$ de réplications générées par l'ordinateur, elle décroît en $\mathcal{O}(1/\sqrt{R})$ lorsque l'on augmente le budget de calcul ;
+    \item \textbf{L'incertitude sur les lois d'entrée (\emph{input uncertainty})} : due au fait que la vraie loi $F_0$ du système réel est inconnue et a été estimée à partir d'un échantillon historique de taille finie $n$. Cette erreur en $\mathcal{O}(1/\sqrt{n})$ \emph{ne diminue jamais} lorsque l'on augmente le nombre de réplications $R$ du simulateur !
+\end{enumerate}
+
+La démarche rigoureuse de modélisation des entrées s'articule en quatre étapes séquentielles résumées à la figure~\ref{fig:flux_input_modeling}.
+
+\begin{figure}[htbp]
+\centering
+\begin{tikzpicture}[
+    >=Stealth,
+    node distance=0.8cm and 1.1cm,
+    etape/.style={rectangle, rounded corners=4pt, draw=bleuUni, thick, fill=grisFond, text width=3.1cm, align=center, minimum height=1.35cm, font=\small}
+]
+    \node[etape] (e1) {\textbf{1. Collecte \& audit}\\Nettoyage, stationnarité, indépendance, censure};
+    \node[etape, right=of e1] (e2) {\textbf{2. Exploration}\\Histogramme, $\widehat{\mathrm{CV}}$, asymétrie, Cullen-Frey};
+    \node[etape, right=of e2] (e3) {\textbf{3. Estimation ($\hat{\bm{\theta}}$)}\\Méthode des moments, Maximum de vraisemblance};
+    \node[etape, right=of e3] (e4) {\textbf{4. Validation}\\Q-Q plot, tests $\chi^2$, KS, Anderson-Darling, AIC};
+
+    \draw[->, very thick, bleuUni] (e1) -- (e2);
+    \draw[->, very thick, bleuUni] (e2) -- (e3);
+    \draw[->, very thick, bleuUni] (e3) -- (e4);
+    \draw[->, dashed, thick, briqueChaine] (e4.south) to[out=-155, in=-25] node[below, font=\footnotesize] {Rejet de l'adéquation : choisir une autre famille ou un modèle empirique} (e2.south);
+\end{tikzpicture}
+\caption{Les quatre étapes méthodologiques de la modélisation des entrées en simulation.}
+\label{fig:flux_input_modeling}
+\end{figure}
+
+\subsection{Pièges classiques lors de la collecte de données}
+
+Avant même de tracer un histogramme, l'ingénieur en simulation doit auditer la manière dont les données $x_1, \dots, x_n$ ont été recueillies sur le terrain :
+\begin{itemize}
+    \item \textbf{Biais de censure (\emph{censoring bias})} : si l'on mesure la fiabilité d'une machine sur une fenêtre d'observation de 6 mois, les équipements qui n'ont pas encore connu de panne à la fin de l'étude fournissent des observations \emph{censurées à droite} ($T_i > 180$ jours). Ignorer ces données ou les traiter comme des pannes survenues exactement à 180 jours sous-estime gravement la durée de vie moyenne ! De même, dans un magasin ou un centre d'appels, il ne faut jamais confondre les \emph{ventes servies} avec la \emph{demande réelle} (qui inclut les demandes perdues lors des ruptures de stock ou les abandons en file d'attente).
+    \item \textbf{Données groupées, tronquées ou arrondies} : les bases de données industrielles arrondissent parfois les durées à la minute entière la plus proche, créant artificiellement des valeurs nulles ($x_i = 0$) qui font échouer l'ajustement par maximum de vraisemblance des lois log-normale, Gamma ou de Weibull (car $\ln(0) = -\infty$).
+    \item \textbf{Non-stationnarité et dépendance sérielle} : les méthodes standard d'ajustement supposent un échantillon i.i.d. Or, regrouper dans un même échantillon les temps inter-arrivées de $8\text{h}$ à $20\text{h}$ alors que le taux $\lambda(t)$ varie au cours de la journée produit un mélange trompeur à forte variance. Il faut toujours vérifier au préalable l'absence de dérive temporelle (chronogramme $x_i$ en fonction de $i$) et l'absence d'autocorrélation sérielle (corrélogramme au délai $\ell = 1, 2, \dots$).
+\end{itemize}
+
+%==============================================================================
+\section{Analyse exploratoire et sélection d'une famille de distributions}
+%==============================================================================
+
+Soit $x_1, x_2, \dots, x_n$ un échantillon d'observations supposées i.i.d.\ issues d'une variable aléatoire $X$. La première décision structurelle consiste à identifier le support ($X \in \N$ discret, $X \in (0, \infty)$ positif continu, ou $X \in [a,b]$ borné) et l'allure de la distribution grâce aux moments empiriques.
+
+\subsection{Moments empiriques, coefficient de variation, asymétrie et aplatissement}
+
+On définit la moyenne empirique $\bar{x}$ et la variance empirique corrigée $s^2$ par :
+\[
+\bar{x} = \frac{1}{n} \sum_{i=1}^n x_i, \qquad s^2 = \frac{1}{n-1} \sum_{i=1}^n (x_i - \bar{x})^2.
+\]
+Trois indicateurs sans dimension guident immédiatement le choix d'une famille paramétrique :
+\begin{enumerate}[label=\textbf{\arabic*.}]
+    \item \textbf{Le coefficient de variation ($\mathrm{CV}$)} (pour une variable positive $X > 0$) :
+    \begin{equation}
+    \label{eq:cv_empirique}
+    \mathrm{CV} = \frac{\sqrt{\Var(X)}}{\E[X]}, \qquad \widehat{\mathrm{CV}} = \frac{s}{\bar{x}}.
+    \end{equation}
+    Pour la loi exponentielle $\mathrm{Exp}(\lambda)$, on a exactement $\mathrm{CV} = 1$ quel que soit $\lambda$. Si $\widehat{\mathrm{CV}} \approx 1$, la loi exponentielle est un candidat naturel. Si $\widehat{\mathrm{CV}} < 1$ (variabilité plus faible que l'exponentielle, typique de tâches standardisées composées de plusieurs étapes), on s'oriente vers une loi Gamma ou de Weibull de paramètre de forme $\alpha > 1$ ($\mathrm{CV}_{\mathrm{Gamma}} = 1/\sqrt{\alpha}$). Si $\widehat{\mathrm{CV}} > 1$ (forte variabilité, présence de valeurs très longues), on privilégie une loi log-normale, une loi Gamma/Weibull avec $\alpha < 1$, une loi hyper-exponentielle ou une loi de Pareto.
+    \item \textbf{Le coefficient d'asymétrie (\emph{skewness} $\gamma_1$)} et \textbf{le coefficient d'aplatissement (\emph{kurtosis} $\beta_2$)} :
+    \begin{equation}
+    \label{eq:skew_kurt}
+    \gamma_1 = \frac{\E\bigl[(X - \mu)^3\bigr]}{\sigma^3}, \qquad \beta_2 = \frac{\E\bigl[(X - \mu)^4\bigr]}{\sigma^4},
+    \end{equation}
+    estimés par $\hat{\gamma}_1 = \frac{1}{n} \sum_{i=1}^n \left(\frac{x_i - \bar{x}}{s}\right)^3$ et $\hat{\beta}_2 = \frac{1}{n} \sum_{i=1}^n \left(\frac{x_i - \bar{x}}{s}\right)^4$ (le kurtosis en excès étant $\gamma_2 = \beta_2 - 3$).
+\end{enumerate}
+
+\subsection{Le diagramme de Cullen-Frey}
+
+Proposé par Cullen et Frey (1999) dans le prolongement des travaux de Karl Pearson, le \textbf{diagramme de Cullen-Frey} représente chaque famille de lois dans le plan $(\gamma_1^2,\, \beta_2)$ (carré de l'asymétrie en abscisse, aplatissement en ordonnée, souvent tracé avec l'axe vertical orienté vers le bas) :
+\begin{itemize}
+    \item Les lois dont la forme ne dépend d'aucun paramètre (à une transformation affine près) sont représentées par un \textbf{point unique} : la loi normale en $(0,\, 3)$, la loi uniforme en $(0,\, 9/5 = 1{,}8)$, la loi exponentielle en $(4,\, 9)$ et la loi logistique en $(0,\, 4{,}2)$.
+    \item La famille des lois $\mathrm{Gamma}(\alpha, \theta)$ vérifie $\gamma_1 = 2/\sqrt{\alpha}$ et $\beta_2 = 3 + 6/\alpha$, ce qui trace exactement la \textbf{demi-droite affine} $\beta_2 = 3 + \frac{3}{2} \gamma_1^2$ reliant la loi normale ($\alpha \to \infty$) à la loi exponentielle ($\alpha = 1$) et au-delà ($\alpha < 1$).
+    \item La famille des lois $\mathrm{LogNormal}(\mu, \sigma)$ décrit une courbe paramétrée située strictement au-dessus de la droite Gamma (queues plus lourdes à asymétrie égale), tandis que la famille des lois $\mathrm{Beta}(\alpha, \beta)$ occupe toute une région bidimensionnelle sous la droite Gamma.
+\end{itemize}
+En projetant le point empirique $(\hat{\gamma}_1^2, \hat{\beta}_2)$ (accompagné d'un nuage de points obtenu par rééchantillonnage *bootstrap* pour visualiser la forte variance d'estimation des moments d'ordre 3 et 4), le modélisateur repère d'un coup d'œil les familles plausibles.
+
+%==============================================================================
+\section{Estimation des paramètres : moments et maximum de vraisemblance}
+%==============================================================================
+
+Une fois une famille paramétrique de densité (ou de masse) $\{f(x; \bm{\theta}),\, \bm{\theta} \in \Theta \subseteq \R^p\}$ sélectionnée, il faut estimer le vecteur de paramètres $\bm{\theta} = (\theta_1, \dots, \theta_p)^\top$ à partir de l'échantillon i.i.d.\ $(x_1, \dots, x_n)$.
+
+\subsection{Méthode des moments (MoM) et méthode du maximum de vraisemblance (MLE)}
+
+\begin{definition}[Méthode des moments -- MoM]
+La méthode des moments consiste à égaler les $p$ premiers moments théoriques $\mu'_k(\bm{\theta}) = \E_{\bm{\theta}}[X^k]$ aux moments empiriques correspondants $m_k = \frac{1}{n} \sum_{i=1}^n x_i^k$ pour $k = 1, \dots, p$ (ou de manière équivalente, la moyenne $\E_{\bm{\theta}}[X] = \bar{x}$ et la variance $\Var_{\bm{\theta}}(X) = s^2$ lorsque $p = 2$), puis à résoudre ce système d'équations en $\bm{\theta}$.
+\end{definition}
+
+Bien que simple et rapide (souvent utilisée pour fournir un point de départ aux algorithmes numériques), la méthode des moments est statistiquement moins efficace que le maximum de vraisemblance, surtout pour les lois asymétriques.
+
+\begin{definition}[Estimateur du maximum de vraisemblance -- MLE]
+Pour un échantillon i.i.d.\ $\bm{x} = (x_1, \dots, x_n)$, la \emph{fonction de vraisemblance} $L(\bm{\theta})$ et la \emph{log-vraisemblance} $\ell(\bm{\theta})$ sont définies par :
+\begin{equation}
+\label{eq:log_vraisemblance}
+L(\bm{\theta}) = \prod_{i=1}^n f(x_i; \bm{\theta}), \qquad \ell(\bm{\theta}) = \ln L(\bm{\theta}) = \sum_{i=1}^n \ln f(x_i; \bm{\theta}).
+\end{equation}
+L'estimateur du maximum de vraisemblance est $\hat{\bm{\theta}}_{\text{MLE}} = \arg\max_{\bm{\theta} \in \Theta} \ell(\bm{\theta})$, obtenu en résolvant l'\emph{équation de score} $\nabla_{\bm{\theta}} \ell(\bm{\theta}) = \bm{0}$.
+\end{definition}
+
+Sous des conditions de régularité standard (support indépendant de $\bm{\theta}$, dérivabilité trois fois sous le signe intégral), l'estimateur $\hat{\bm{\theta}}_{\text{MLE}}$ possède quatre propriétés fondamentales :
+\begin{enumerate}[label=(\roman*)]
+    \item \textbf{Consistance} : $\hat{\bm{\theta}}_{\text{MLE}} \xrightarrow{\Prob} \bm{\theta}_0$ lorsque $n \to \infty$ ;
+    \item \textbf{Normalité asymptotique et efficacité (Cramér-Rao)} : $\sqrt{n}(\hat{\bm{\theta}}_{\text{MLE}} - \bm{\theta}_0) \xrightarrow{d} \mathcal{N}_p\bigl(\bm{0}, \bm{I}_1(\bm{\theta}_0)^{-1}\bigr)$, où $\bm{I}_1(\bm{\theta}) = -\E_{\bm{\theta}}[\nabla^2_{\bm{\theta}} \ln f(X; \bm{\theta})]$ est la matrice d'information de Fisher d'une observation ;
+    \item \textbf{Invariance fonctionnelle} : pour toute bijection $g$, le MLE de $\bm{\eta} = g(\bm{\theta})$ est simplement $\hat{\bm{\eta}}_{\text{MLE}} = g(\hat{\bm{\theta}}_{\text{MLE}})$.
+\end{enumerate}
+
+\subsection{Dérivations explicites pour les lois usuelles de la simulation}
+
+Établissons les estimateurs pour les cinq lois continues les plus importantes en simulation (en notant qu'en Julia, le paquet \texttt{Distributions.jl} paramètre les lois par leur paramètre d'échelle $\theta = 1/\lambda$ plutôt que par leur taux).
+
+\paragraph{1. Loi exponentielle $\mathrm{Exp}(\lambda)$ ($f(x;\lambda) = \lambda e^{-\lambda x}$ pour $x \ge 0$).}
+La log-vraisemblance s'écrit :
+\[
+\ell(\lambda) = \sum_{i=1}^n (\ln\lambda - \lambda x_i) = n \ln\lambda - \lambda \sum_{i=1}^n x_i.
+\]
+En annulant la dérivée $\frac{\dd \ell}{\dd \lambda} = \frac{n}{\lambda} - \sum_{i=1}^n x_i = 0$ (avec $\frac{\dd^2 \ell}{\dd \lambda^2} = -\frac{n}{\lambda^2} < 0$), on obtient :
+\begin{equation}
+\label{eq:mle_exp}
+\hat{\lambda}_{\text{MLE}} = \hat{\lambda}_{\text{MoM}} = \frac{1}{\bar{x}}, \qquad \text{soit en paramètre d'échelle : } \hat{\theta}_{\text{MLE}} = \bar{x}.
+\end{equation}
+
+\paragraph{2. Loi normale $\mathcal{N}(\mu, \sigma^2)$ ($x \in \R$).}
+On a $\ell(\mu, \sigma^2) = -\frac{n}{2} \ln(2\pi) - \frac{n}{2} \ln(\sigma^2) - \frac{1}{2\sigma^2} \sum_{i=1}^n (x_i - \mu)^2$. L'annulation des dérivées partielles par rapport à $\mu$ et $\sigma^2$ donne :
+\begin{equation}
+\label{eq:mle_normal}
+\hat{\mu}_{\text{MLE}} = \bar{x}, \qquad \hat{\sigma}^2_{\text{MLE}} = \frac{1}{n} \sum_{i=1}^n (x_i - \bar{x})^2 = \frac{n-1}{n} s^2.
+\end{equation}
+
+\paragraph{3. Loi log-normale $\mathrm{LogNormal}(\mu, \sigma)$ ($x > 0$).}
+Par définition, $X \sim \mathrm{LogNormal}(\mu, \sigma) \iff Y = \ln X \sim \mathcal{N}(\mu, \sigma^2)$. Sa densité est $f(x; \mu, \sigma) = \frac{1}{x \sigma \sqrt{2\pi}} \exp\!\left(-\frac{(\ln x - \mu)^2}{2\sigma^2}\right)$, de sorte que $\ell(\mu, \sigma^2) = -\sum_{i=1}^n \ln x_i + \ell_{\mathcal{N}}(\mu, \sigma^2; y_1, \dots, y_n)$. Le terme $-\sum \ln x_i$ ne dépendant pas des paramètres, la maximisation donne immédiatement :
+\begin{equation}
+\label{eq:mle_lognormal}
+\hat{\mu}_{\text{MLE}} = \frac{1}{n} \sum_{i=1}^n \ln x_i, \qquad \hat{\sigma}_{\text{MLE}} = \sqrt{\frac{1}{n} \sum_{i=1}^n (\ln x_i - \hat{\mu}_{\text{MLE}})^2}.
+\end{equation}
+\emph{Attention :} $\hat{\mu}_{\text{MLE}}$ et $\hat{\sigma}_{\text{MLE}}$ sont la moyenne et l'écart-type \textbf{des logarithmes} $\ln x_i$, et non ceux des données brutes $x_i$ ! Par la méthode des moments sur $X$ (sachant que $\E[X] = e^{\mu + \sigma^2/2}$ et $\Var(X) = \E[X]^2 (e^{\sigma^2} - 1)$), on obtiendrait $\tilde{\sigma}^2_{\text{MoM}} = \ln(1 + s^2/\bar{x}^2)$ et $\tilde{\mu}_{\text{MoM}} = \ln\bar{x} - \frac{1}{2}\tilde{\sigma}^2_{\text{MoM}}$, mais le MLE~\eqref{eq:mle_lognormal} a une variance asymptotique nettement plus faible.
+
+\paragraph{4. Loi Gamma $\mathrm{Gamma}(\alpha, \theta)$ ($f(x; \alpha, \theta) = \frac{1}{\Gamma(\alpha)\theta^\alpha} x^{\alpha-1} e^{-x/\theta}$ pour $x > 0$).}
+Comme $\E[X] = \alpha\theta$ et $\Var(X) = \alpha\theta^2$, la \textbf{méthode des moments} fournit des estimateurs explicites immédiats :
+\begin{equation}
+\label{eq:mom_gamma}
+\tilde{\alpha}_{\text{MoM}} = \frac{\bar{x}^2}{s^2} = \frac{1}{\widehat{\mathrm{CV}}^2}, \qquad \tilde{\theta}_{\text{MoM}} = \frac{s^2}{\bar{x}}.
+\end{equation}
+Pour le \textbf{maximum de vraisemblance}, la log-vraisemblance vaut :
+\[
+\ell(\alpha, \theta) = -n \ln \Gamma(\alpha) - n \alpha \ln \theta + (\alpha - 1) \sum_{i=1}^n \ln x_i - \frac{1}{\theta} \sum_{i=1}^n x_i.
+\]
+L'équation $\frac{\partial \ell}{\partial \theta} = -\frac{n\alpha}{\theta} + \frac{n\bar{x}}{\theta^2} = 0$ impose $\hat{\theta} = \frac{\bar{x}}{\hat{\alpha}}$. En substituant $\theta = \bar{x}/\alpha$ dans $\frac{\partial \ell}{\partial \alpha} = 0$, on obtient que $\hat{\alpha}_{\text{MLE}}$ est l'unique racine positive de l'équation transcendante :
+\begin{equation}
+\label{eq:mle_gamma}
+\ln \alpha - \psi(\alpha) = \ln \bar{x} - \frac{1}{n} \sum_{i=1}^n \ln x_i,
+\end{equation}
+où $\psi(\alpha) = \frac{\dd}{\dd \alpha} \ln \Gamma(\alpha) = \frac{\Gamma'(\alpha)}{\Gamma(\alpha)}$ est la fonction digamma (le membre de droite étant strictement positif dès que les $x_i$ ne sont pas tous égaux, par l'inégalité de Jensen entre moyenne arithmétique et moyenne géométrique). On résout~\eqref{eq:mle_gamma} en quelques itérations de Newton-Raphson initialisées à $\tilde{\alpha}_{\text{MoM}}$.
+
+\paragraph{5. Loi de Weibull $\mathrm{Weibull}(\alpha, \beta)$ ($f(x; \alpha, \beta) = \frac{\alpha}{\beta}\left(\frac{x}{\beta}\right)^{\alpha-1} e^{-(x/\beta)^\alpha}$ pour $x > 0$).}
+La log-vraisemblance s'écrit $\ell(\alpha, \beta) = n \ln\alpha - n \alpha \ln\beta + (\alpha - 1) \sum_{i=1}^n \ln x_i - \beta^{-\alpha} \sum_{i=1}^n x_i^\alpha$. L'annulation de $\frac{\partial \ell}{\partial \beta}$ donne explicitement le paramètre d'échelle en fonction de $\alpha$ :
+\[
+\hat{\beta}(\alpha) = \left( \frac{1}{n} \sum_{i=1}^n x_i^\alpha \right)^{1/\alpha},
+\]
+et l'annulation de $\frac{\partial \ell}{\partial \alpha}$ conduit à l'équation scalaire en $\alpha > 0$, résolue numériquement :
+\begin{equation}
+\label{eq:mle_weibull}
+\frac{1}{\alpha} + \frac{1}{n} \sum_{i=1}^n \ln x_i - \frac{\sum_{i=1}^n x_i^\alpha \ln x_i}{\sum_{i=1}^n x_i^\alpha} = 0.
+\end{equation}
+
+%==============================================================================
+\section{Tests d'adéquation (\emph{Goodness-of-Fit}) et sélection de modèle}
+%==============================================================================
+
+Ajuster les paramètres d'une loi ne garantit aucunement que cette famille de lois soit adaptée aux données ! Il est indispensable d'évaluer l'adéquation entre la distribution empirique de l'échantillon et la loi ajustée $F(\cdot\,; \hat{\bm{\theta}})$.
+
+\subsection{Diagnostics graphiques : diagrammes Q-Q et P-P}
+
+Notons $x_{(1)} \le x_{(2)} \le \dots \le x_{(n)}$ l'échantillon trié par ordre croissant et associons à chaque rang $i$ le niveau de probabilité empirique corrigé de Hazen $p_i = \frac{i - 0{,}5}{n} \in (0,1)$ (qui évite $0$ et $1$).
+\begin{itemize}
+    \item \textbf{Diagramme Quantile-Quantile (Q-Q plot)} : on trace le nuage des $n$ points $\Bigl( F^{-1}(p_i; \hat{\bm{\theta}}),\, x_{(i)} \Bigr)$ pour $i = 1, \dots, n$. Si le modèle $F(\cdot\,;\hat{\bm{\theta}})$ est adéquat, les points s'alignent le long de la première bissectrice $y = x$. Le Q-Q plot est l'outil graphique le plus précieux en simulation car il \textbf{amplifie visuellement les écarts dans les queues de distribution} ($i$ proche de $1$ ou de $n$). Par exemple, si les points d'extrême droite s'incurvent nettement au-dessus de la droite $y = x$, la queue empirique est plus lourde que celle du modèle théorique.
+    \item \textbf{Diagramme Probabilité-Probabilité (P-P plot)} : on trace les points $\Bigl( p_i,\, F(x_{(i)}; \hat{\bm{\theta}}) \Bigr)$ dans le carré $[0,1]^2$. Comme toute fonction de répartition s'écrase vers $0$ en $-\infty$ et vers $1$ en $+\infty$, le P-P plot compresse les queues et met surtout en évidence les écarts au **voisinage du centre et du mode** de la distribution.
+\end{itemize}
+
+\begin{figure}[htbp]
+\centering
+\begin{tikzpicture}[>=Stealth, scale=0.95]
+    % --- Sous-figure gauche : Q-Q plot ---
+    \begin{scope}[xshift=0cm]
+        \draw[->, thick] (0,0) -- (5.2,0) node[right, font=\small] {Quantile théorique $F^{-1}(p_i)$};
+        \draw[->, thick] (0,0) -- (0,4.5) node[above, font=\small] {Quantile observé $x_{(i)}$};
+        \draw[dashed, briqueChaine, thick] (0,0) -- (4.2,4.2) node[above right, font=\footnotesize] {$y = x$};
+
+        % Points alignés au début puis qui décollent vers le haut (queue lourde)
+        \foreach \x/\y in {
+            0.3/0.28, 0.6/0.62, 0.9/0.88, 1.2/1.23, 1.5/1.48,
+            1.8/1.82, 2.1/2.15, 2.4/2.50, 2.7/2.95, 3.0/3.45, 3.3/4.10
+        } {
+            \fill[bleuUni] (\x, \y) circle (2.2pt);
+        }
+        \draw[->, thin, vertCode] (3.9, 3.3) node[right, font=\footnotesize, align=left] {Queue empirique\\plus lourde} -- (3.25, 3.85);
+        \node[below, font=\small\bfseries] at (2.6,-0.55) {(a) Q-Q plot (sensible aux queues)};
+    \end{scope}
+
+    % --- Sous-figure droite : P-P plot ---
+    \begin{scope}[xshift=8.0cm]
+        \draw[thick] (0,0) rectangle (4.2,4.2);
+        \node[below, font=\small] at (2.1,-0.1) {Probabilité empirique $p_i$};
+        \node[left, font=\small, rotate=90] at (-0.45,3.2) {$F(x_{(i)}; \hat{\bm{\theta}})$};
+        \draw[dashed, briqueChaine, thick] (0,0) -- (4.2,4.2);
+
+        \foreach \x/\y in {
+            0.2/0.18, 0.6/0.55, 1.0/0.92, 1.4/1.38, 1.8/1.85,
+            2.2/2.30, 2.6/2.68, 3.0/3.05, 3.4/3.42, 3.8/3.81, 4.05/4.06
+        } {
+            \fill[bleuUni] (\x, \y) circle (2.2pt);
+        }
+        \node[below, font=\small\bfseries] at (2.1,-0.55) {(b) P-P plot (sensible au centre)};
+    \end{scope}
+\end{tikzpicture}
+\caption{Comparaison d'un diagramme Q-Q (qui révèle clairement une queue empirique plus lourde à droite) et d'un diagramme P-P sur $[0,1]^2$.}
+\label{fig:qq_pp_plots}
+\end{figure}
+
+\subsection{Tests formels d'adéquation : $\chi^2$, Kolmogorov-Smirnov et Anderson-Darling}
+
+Pour tester formellement $H_0 : \text{« } X \text{ appartient à la famille } F(\cdot\,; \bm{\theta}) \text{ »}$, on dispose de trois tests complémentaires :
+
+\begin{enumerate}[label=\textbf{\arabic*.}]
+    \item \textbf{Test du $\chi^2$ de Pearson (universel : lois discrètes et continues)} : on partitionne le support en $k$ intervalles disjoints $I_1, \dots, I_k$. Pour une loi continue, la meilleure pratique consiste à choisir des \textbf{classes équiprobables} sous la loi ajustée, en fixant les bornes aux quantiles théoriques $a_j = F^{-1}(j/k; \hat{\bm{\theta}})$ de sorte que $p_j(\hat{\bm{\theta}}) = 1/k$ et $E_j = n/k \ge 5$. Si $p = \dim(\bm{\theta})$ paramètres ont été estimés à partir des données, le nombre de degrés de liberté asymptotique est réduit de $p$ :
+    \begin{equation}
+    \label{eq:chi2_gof}
+    X^2 = \sum_{j=1}^k \frac{\bigl(O_j - n p_j(\hat{\bm{\theta}})\bigr)^2}{n p_j(\hat{\bm{\theta}})} \underset{n\to\infty}{\stackrel{d}{\longrightarrow}} \chi^2_{k - p - 1}.
+    \end{equation}
+    \emph{Condition d'application :} il faut impérativement $k \ge p + 2$ et chaque effectif espéré $E_j \ge 5$ (quitte à fusionner les classes extrêmes pour les lois discrètes comme la loi de Poisson).
+
+    \item \textbf{Test de Kolmogorov-Smirnov (KS) sur données continues} : en posant $\hat{u}_i = F(x_{(i)}; \hat{\bm{\theta}})$, on calcule :
+    \[
+    D_n = \max(D_n^+, D_n^-), \qquad D_n^+ = \max_{1 \le i \le n} \left(\frac{i}{n} - \hat{u}_i\right), \quad D_n^- = \max_{1 \le i \le n} \left(\hat{u}_i - \frac{i-1}{n}\right).
+    \]
+    \textbf{Avertissement méthodologique :} lorsque $\hat{\bm{\theta}}$ est estimé sur l'échantillon lui-même, la courbe théorique $F(\cdot\,;\hat{\bm{\theta}})$ est « tirée » vers la fonction empirique $F_n$, ce qui rend la statistique $D_n$ \emph{plus petite} que lorsque $\bm{\theta}$ est connu a priori ! Utiliser le seuil tabulé standard ($1{,}358/\sqrt{n}$ à $5\,\%$) donne alors un test conservateur (valeur-$p$ surestimée). Il faut utiliser les seuils corrigés de Lilliefors (loi normale) ou de Stephens (pour la loi exponentielle au seuil $\alpha = 0{,}05$, on rejette si $(\sqrt{n} + 0{,}26 + 0{,}5/\sqrt{n})(D_n - 0{,}2/n) > 1{,}094$), ou estimer la valeur-$p$ par \textbf{bootstrap paramétrique}.
+
+    \item \textbf{Test d'Anderson-Darling (AD)} : la statistique KS attribue le même poids à tous les points de $[0,1]$, alors que la variance de $F_n(x)$ vaut $F(x)(1 - F(x))/n$ et s'annule dans les queues. Pour accorder beaucoup plus de poids aux queues de distribution, Anderson et Darling (1952) définissent :
+    \begin{equation}
+    \label{eq:anderson_darling}
+    A_n^2 = n \int_{-\infty}^{+\infty} \frac{\bigl(F_n(x) - F(x;\hat{\bm{\theta}})\bigr)^2}{F(x;\hat{\bm{\theta}})\bigl(1 - F(x;\hat{\bm{\theta}})\bigr)} f(x;\hat{\bm{\theta}}) \dd x = -n - \frac{1}{n} \sum_{i=1}^n (2i - 1) \Bigl[ \ln \hat{u}_i + \ln(1 - \hat{u}_{n + 1 - i}) \Bigr].
+    \end{equation}
+    En simulation de files d'attente ou de fiabilité, le test d'Anderson-Darling est nettement plus puissant que KS pour détecter une mauvaise modélisation des événements rares extrêmes.
+\end{enumerate}
+
+\subsection{Critères d'information AIC et BIC pour la sélection de modèles}
+
+Lorsque l'échantillon est massif ($n = 50\,000$ transactions issues d'un système d'information), les tests d'hypothèses deviennent hyper-sensibles et rejettent systématiquement \emph{toutes} les lois paramétriques ($p\text{-value} < 10^{-6}$) à cause de micro-irrégularités sans impact pratique sur la simulation. Pour classer objectivement plusieurs familles candidates $M_1, \dots, M_m$ en pénalisant le nombre de paramètres $p$, on utilise le \textbf{critère d'Akaike (AIC)} et le \textbf{critère bayésien de Schwarz (BIC)} :
+\begin{equation}
+\label{eq:aic_bic}
+\mathrm{AIC} = -2 \ell(\hat{\bm{\theta}}_{\text{MLE}}) + 2p, \qquad \mathrm{BIC} = -2 \ell(\hat{\bm{\theta}}_{\text{MLE}}) + p \ln n.
+\end{equation}
+On sélectionne le modèle qui **minimise** l'AIC (ou le BIC), tout en vérifiant sur le Q-Q plot que l'ajustement des queues est physiquement satisfaisant.
+
+%==============================================================================
+\section{Absence de données, lois empiriques et \emph{bootstrap} dans \texttt{ConcurrentSim.jl}}
+%==============================================================================
+
+\subsection{Modélisation en l'absence de données historiques : avis d'experts}
+
+Lorsqu'on conçoit une nouvelle usine ou un nouveau service hospitalier, aucune donnée historique n'existe. On interroge alors les ingénieurs métier pour obtenir trois valeurs : une borne minimale $a$, une valeur modale (la plus fréquente) $m$, et une borne maximale $b$ ($a < m < b$). Deux modèles bornés sont alors utilisés :
+\begin{enumerate}[label=\textbf{\arabic*.}]
+    \item \textbf{La loi triangulaire $\mathrm{TriangularDist}(a, b, m)$} : densité affine par morceaux sur $[a, b]$ culminant en $m$, de moyenne $\mu = \frac{a + m + b}{3}$. Simple à expliquer, elle présente toutefois un angle vif en $m$ et accorde un poids important aux queues lorsque la loi est très asymétrique.
+    \item \textbf{La loi Bêta-PERT} (utilisée en gestion de projet) : elle impose la moyenne pondérée $\mu = \frac{a + 4m + b}{6}$ et adapte une loi $\mathrm{Beta}(\alpha, \beta)$ mise à l'échelle sur $[a, b]$ :
+    \[
+    X = a + (b - a) B, \qquad B \sim \mathrm{Beta}(\alpha, \beta) \quad \text{avec} \quad \alpha = 1 + 4\frac{m - a}{b - a}, \quad \beta = 1 + 4\frac{b - m}{b - a}.
+    \]
+\end{enumerate}
+
+\subsection{Distributions empiriques et rééchantillonnage (\emph{bootstrap})}
+
+Si aucune loi paramétrique standard ne s'ajuste correctement (par exemple en présence d'une distribution multimodale complexe), deux approches non paramétriques s'offrent au modélisateur dans \texttt{ConcurrentSim.jl} :
+\begin{itemize}
+    \item \textbf{Le rééchantillonnage direct (\emph{bootstrap} discret)} : on tire uniformément avec remise parmi les observations historiques $x_1, \dots, x_n$ via \texttt{rand(rng, donnees)}. C'est très simple, mais cela présente deux limites : seules les valeurs déjà vues dans le passé peuvent être générées (trous entre observations), et aucune valeur ne peut jamais dépasser $\max_i x_i$.
+    \item \textbf{La distribution empirique continue par morceaux} : à partir des statistiques d'ordre $x_{(1)} \le \dots \le x_{(n)}$, on définit une fonction de répartition continue et affine sur chaque intervalle $[x_{(i)}, x_{(i+1)}]$ en posant $F_{\text{emp}}(x_{(i)}) = \frac{i - 1}{n - 1}$. Pour générer une réalisation à partir de $U \sim \mathcal{U}(0,1)$, on pose $v = (n - 1)U$, $i = \lfloor v \rfloor + 1$ et $\gamma = v - (i - 1) \in [0,1)$, puis par interpolation linéaire :
+    \begin{equation}
+    \label{eq:empirique_continue}
+    X = (1 - \gamma)\, x_{(i)} + \gamma\, x_{(i+1)}.
+    \end{equation}
+\end{itemize}
+
+Le listing~\ref{lst:input_modeling_julia} illustre le flux complet en Julia : ajustement par maximum de vraisemblance (\texttt{fit\_mle}), sélection par AIC, calcul des statistiques KS et Anderson-Darling, et intégration d'une loi empirique continue dans \texttt{ConcurrentSim.jl}.
+
+\begin{lstlisting}[caption={Ajustement MLE, sélection de modèle par AIC/AD et loi empirique continue en Julia.}, label={lst:input_modeling_julia}]
+using Distributions, Random, ConcurrentSim, ResumableFunctions, Printf
+
+# 1. Statistiques de Kolmogorov-Smirnov et Anderson-Darling pour une loi ajustée
+function tests_adequation(echantillon::Vector{Float64}, loi::ContinuousUnivariateDistribution)
+    x_trie = sort(echantillon)
+    n = length(x_trie)
+    u = clamp.(cdf.(Ref(loi), x_trie), 1e-15, 1.0 - 1e-15)
+
+    # Statistique de Kolmogorov-Smirnov D_n
+    d_plus  = maximum((i / n) - u[i] for i in 1:n)
+    d_moins = maximum(u[i] - ((i - 1) / n) for i in 1:n)
+    ks_stat = max(d_plus, d_moins)
+
+    # Statistique d'Anderson-Darling A_n^2
+    somme_ad = sum((2 * i - 1) * (log(u[i]) + log(1.0 - u[n + 1 - i])) for i in 1:n)
+    ad_stat = -n - somme_ad / n
+    return ks_stat, ad_stat
+end
+
+# 2. Comparaison de familles candidates par MLE et AIC sur des données de service
+rng_data = Xoshiro(2026)
+donnees = rand(rng_data, Weibull(1.8, 12.5), 400) # Vraie loi sous-jacente
+
+familles = [("Exponentielle", Exponential, 1),
+            ("Gamma",         Gamma,       2),
+            ("Weibull",       Weibull,     2),
+            ("LogNormale",    LogNormal,   2)]
+
+println("Famille       | LogLik     | AIC       | KS D_n  | AD A_n^2")
+println("------------------------------------------------------------")
+for (nom, TypeLoi, p) in familles
+    loi_ajustee = fit_mle(TypeLoi, donnees)
+    ll  = loglikelihood(loi_ajustee, donnees)
+    aic = -2.0 * ll + 2.0 * p
+    ks, ad = tests_adequation(donnees, loi_ajustee)
+    @printf("%-13s | %10.2f | %9.2f | %7.4f | %8.4f\n", nom, ll, aic, ks, ad)
+end
+
+# 3. Générateur par distribution empirique continue affine par morceaux
+struct LoiEmpiriqueContinue
+    x_trie::Vector{Float64}
+    LoiEmpiriqueContinue(x::Vector{Float64}) = new(sort(x))
+end
+
+function tirage_empirique(rng::AbstractRNG, emp::LoiEmpiriqueContinue)
+    n = length(emp.x_trie)
+    v = (n - 1) * rand(rng)
+    i = min(n - 1, floor(Int, v) + 1)
+    gamma = v - (i - 1)
+    return (1.0 - gamma) * emp.x_trie[i] + gamma * emp.x_trie[i + 1]
+end
+\end{lstlisting}
+
+%==============================================================================
+\section{Exercices}
+%==============================================================================
+
+\begin{exercice}[Maximum de vraisemblance pour une loi de Pareto et une loi exponentielle décalée]
+\begin{enumerate}[label=\alph*)]
+    \item Soit $(x_1, \dots, x_n)$ un échantillon i.i.d.\ issu d'une loi de Pareto de densité $f(x; \alpha, x_m) = \frac{\alpha x_m^\alpha}{x^{\alpha+1}} \ind_{[x_m, \infty)}(x)$, où $\alpha > 0$ et $x_m > 0$. Montrez que la vraisemblance $L(\alpha, x_m)$ est nulle dès que $x_m > \min_{1 \le i \le n} x_i$, et déduisez-en les estimateurs du maximum de vraisemblance explicites $\hat{x}_{m,\text{MLE}} = x_{(1)} = \min_i x_i$ et $\hat{\alpha}_{\text{MLE}}$.
+    \item On considère la loi exponentielle décalée de densité $f(x; \tau, \lambda) = \lambda e^{-\lambda(x - \tau)} \ind_{[\tau, \infty)}(x)$ (modélisant un temps de service incompressible $\tau > 0$ suivi d'un aléa exponentiel). Déterminez les estimateurs du maximum de vraisemblance $(\hat{\tau}_{\text{MLE}}, \hat{\lambda}_{\text{MLE}})$ ainsi que les estimateurs par la méthode des moments $(\tilde{\tau}_{\text{MoM}}, \tilde{\lambda}_{\text{MoM}})$.
+\end{enumerate}
+\end{exercice}
+
+\begin{exercice}[Degrés de liberté du test du $\chi^2$ pour une loi de Poisson]
+Dans un centre d'appels, on a relevé pendant $n = 200$ intervalles d'une minute le nombre d'appels reçus :
+\[
+\begin{array}{c|cccccc}
+\text{Nombre d'appels } k & 0 & 1 & 2 & 3 & 4 & \ge 5 \\
+\hline
+\text{Effectif observé } O_k & 22 & 53 & 58 & 39 & 19 & 9
+\end{array}
+\]
+La somme totale des appels observés sur les $200$ minutes est $\sum_{i=1}^{200} x_i = 420$.
+\begin{enumerate}[label=\alph*)]
+    \item Calculez l'estimateur du maximum de vraisemblance $\hat{\lambda}$ sous l'hypothèse d'une loi de Poisson $\mathcal{P}(\lambda)$.
+    \item Calculez les probabilités théoriques $p_k(\hat{\lambda})$ et les effectifs espérés $E_k = 200\, p_k(\hat{\lambda})$ pour chacune des 6 classes. Toutes les classes respectent-elles la condition $E_k \ge 5$ ?
+    \item Calculez la statistique $X^2$, précisez le nombre exact de degrés de liberté $\nu = k - p - 1$, et concluez au seuil de signification $\alpha = 5\,\%$ ($\chi^2_{4, 0.95} = 9{,}488$).
+\end{enumerate}
+\end{exercice}
+
+\begin{exercice}[Sensibilité de la file d'attente au choix de la loi d'entrée (formule de Pollaczek-Khinchine)]
+On dispose d'un échantillon de durées de service de moyenne $\bar{x} = 4{,}0$ minutes et d'écart-type $s = 2{,}0$ minutes ($\widehat{\mathrm{CV}} = 0{,}5$). Un analyste négligent décide de modéliser les durées de service par une loi exponentielle $\mathrm{Exp}(1/4)$ en ne regardant que la moyenne $\bar{x} = 4$, tandis qu'un second analyste ajuste une loi Gamma $\mathrm{Gamma}(\alpha, \theta)$ respectant à la fois $\bar{x}$ et $s$.
+\begin{enumerate}[label=\alph*)]
+    \item Déterminez les paramètres $(\alpha, \theta)$ de la loi Gamma ajustée.
+    \item Pour une file $M/G/1$ avec un taux d'arrivée $\lambda = 0{,}20$ client/minute (taux d'occupation $\rho = \lambda \E[S] = 0{,}80$), la formule exacte de Pollaczek-Khinchine donne le temps d'attente moyen en file :
+    \[
+    W_q = \frac{\lambda \E[S^2]}{2(1 - \rho)} = \frac{\rho\, \E[S]}{2(1 - \rho)} \bigl(1 + \mathrm{CV}_S^2\bigr).
+    \]
+    Calculez le temps d'attente moyen prédit par le premier analyste ($\mathrm{CV}_S = 1$) et par le second analyste ($\mathrm{CV}_S = 0{,}5$). Quel est le pourcentage d'erreur commis en ignorant la variance des entrées ?
+    \item Vérifiez ce résultat expérimentalement en écrivant une simulation \texttt{ConcurrentSim.jl} des deux modèles sur un horizon de $T = 100\,000$ minutes.
+\end{enumerate}
+\end{exercice}
+
+\begin{exercice}[Bootstrap paramétrique pour le test de Kolmogorov-Smirnov]
+Expliquez pourquoi la distribution de la statistique $D_n = \sup_x |F_n(x) - F(x; \hat{\lambda}_{\text{MLE}})|$ pour une loi exponentielle $\mathrm{Exp}(\lambda)$ avec $\hat{\lambda}_{\text{MLE}} = 1/\bar{X}$ ne dépend pas de la vraie valeur inconnue de $\lambda > 0$ (propriété de pivot par changement d'échelle). Écrivez une fonction Julia qui estime par Monte-Carlo ($B = 10\,000$ échantillons synthétiques de taille $n = 50$) le quantile critique à $95\,\%$ de $D_{50}$ lorsque $\lambda$ est estimé, et comparez-le au quantile classique de Kolmogorov-Smirnov lorsque $\lambda$ est connu.
+\end{exercice}

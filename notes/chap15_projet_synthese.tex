@@ -1,0 +1,427 @@
+\chapter{Synthèse méthodologique, études de cas intégrées et guide du projet}
+\label{chap:projet_synthese}
+
+Ce dernier chapitre réalise la synthèse de l'ensemble des concepts probabilistes, algorithmiques, logiciels et statistiques développés tout au long du cours. Alors que chaque chapitre précédent étudiait un maillon spécifique de la chaîne de modélisation, une étude de simulation industrielle ou scientifique réussie exige d'articuler ces briques de manière cohérente, depuis la formulation initiale du problème jusqu'à la recommandation décisionnelle finale.
+
+Nous présentons dans un premier temps le cycle de vie complet d'une étude de simulation de bout en bout. Nous développons ensuite deux études de cas intégrées sous \texttt{ConcurrentSim.jl} : la gestion et l'optimisation des horaires d'un service d'urgences hospitalières soumis à des arrivées non stationnaires, puis la régulation d'un réseau de vélos en libre-service à capacités finies. Enfin, nous détaillons le cahier des charges du projet de session ainsi que les énoncés complets des trois travaux pratiques du cours.
+
+% ==============================================================================
+\section{Méthodologie complète d'une étude de simulation de bout en bout}
+\label{sec:methodologie_bout_en_bout}
+
+Une étude de simulation rigoureuse ne commence jamais par l'écriture immédiate de code Julia : elle suit une démarche structurée et itérative en dix étapes, illustrée par la figure~\ref{fig:cycle_vie_simulation}, où la vérification et la validation agissent comme des boucles de contrôle qualité permanentes.
+
+\begin{figure}[htbp]
+\centering
+\begin{tikzpicture}[
+    node distance=0.8cm and 1.4cm,
+    etape/.style={rectangle, rounded corners=3pt, draw=bleuUni, fill=bleuUni!8, thick,
+                  text width=3.6cm, align=center, font=\footnotesize\bfseries, minimum height=0.9cm},
+    fleche/.style={->, >=Stealth, thick, bleuUni}
+]
+    \node[etape] (e1) {1. Formulation \& KPI};
+    \node[etape, right=of e1] (e2) {2. Données \& Lois d'entrée (Chap.\ 5--7)};
+    \node[etape, right=of e2] (e3) {3. Modèle conceptuel (Chap.\ 2)};
+
+    \node[etape, below=of e3] (e4) {4. Architecture \texttt{ConcurrentSim.jl} (Chap.\ 3--4, 8)};
+    \node[etape, left=of e4] (e5) {5. Vérification \& Validation (Chap.\ 9)};
+    \node[etape, left=of e5] (e6) {6. Régime \& Réduction de variance (Chap.\ 10--12)};
+
+    \node[etape, below=of e6] (e7) {7. Plans d'expériences \& R\&S (Chap.\ 13)};
+    \node[etape, right=of e7] (e8) {8. Optimisation SAA / SA / IPA (Chap.\ 14)};
+    \node[etape, right=of e8] (e9) {9. Décision \& Analyse de sensibilité};
+
+    \draw[fleche] (e1) -- (e2);
+    \draw[fleche] (e2) -- (e3);
+    \draw[fleche] (e3) -- (e4);
+    \draw[fleche] (e4) -- (e5);
+    \draw[fleche] (e5) -- (e6);
+    \draw[fleche] (e6) -- (e7);
+    \draw[fleche] (e7) -- (e8);
+    \draw[fleche] (e8) -- (e9);
+
+    % Boucles de retroaction
+    \draw[fleche, dashed, briqueChaine] (e5.north) to[bend left=25] node[above, font=\scriptsize] {Recalibrage} (e3.south west);
+    \draw[fleche, dashed, briqueChaine] (e5.south) to[bend right=25] node[below, font=\scriptsize] {Correction bogues} (e4.south west);
+\end{tikzpicture}
+\caption{Cycle méthodologique intégré d'une étude de simulation stochastique de bout en bout.}
+\label{fig:cycle_vie_simulation}
+\end{figure}
+
+Récapitulons les points de vigilance essentiels associés à chacune de ces étapes :
+\begin{enumerate}
+    \item \textbf{Formulation du problème et indicateurs (KPI) :} définir sans ambiguïté le périmètre du système, les variables de décision contrôlables $x \in \mathcal{X}$, et les métriques d'évaluation. Un décideur ne se contente presque jamais d'une simple moyenne $\E[W]$ : il importe de suivre également des quantiles (ex.\ le $90^{\text{e}}$ centile du temps d'attente) et des probabilités de dépassement de seuil $\Prob(W > \tau)$.
+    \item \textbf{Collecte des données et modélisation des entrées (Chapitres~5 à~7) :} identifier les sources d'aléa indépendantes, ajuster des lois paramétriques par maximum de vraisemblance (\texttt{fit\_mle} de \texttt{Distributions.jl}), valider l'ajustement par des graphiques Q-Q et des tests de Kolmogorov-Smirnov, et modéliser explicitement la non-stationnarité temporelle des arrivées par des processus de Poisson non homogènes (NHPP).
+    \item \textbf{Modèle conceptuel (Chapitre~2) :} choisir le bon niveau de granularité. Un modèle inutilement détaillé rallonge le temps d'exécution et complique la validation sans améliorer la décision.
+    \item \textbf{Architecture logicielle sous \texttt{ConcurrentSim.jl} (Chapitres~3, 4 et~8) :} isoler strictement les structures immuables de paramètres, l'état dynamique du simulateur et les collecteurs statistiques (moyennes pondérées dans le temps $\int_0^T Q(t)\dd t / T$ vs moyennes discrètes par client). Attribuer un flux de nombres aléatoires \texttt{Xoshiro} dédié à chaque source d'aléa physique (arrivées, services, pannes, routage).
+    \item \textbf{Vérification et validation (Chapitre~9) :} vérifier le programme par des cas limites déterministes, par la loi de conservation de Little ($L = \lambda_{\text{eff}} W$) et par comparaison avec les formules exactes des files $M/M/c$ lorsque les lois sont exponentielles ; valider le modèle face aux données historiques du système existant.
+    \item \textbf{Analyse des sorties et réduction de la variance (Chapitres~10 à~12) :} distinguer clairement les simulations à horizon fini (réplications indépendantes) des simulations en régime stationnaire (élimination du biais d'initialisation par la procédure graphique de Welch et méthode des moyennes par lots). Exploiter systématiquement les nombres aléatoires communs (CRN) lors de la comparaison de configurations et les variables de contrôle (comme la charge empirique des tirages d'entrée) pour resserrer les intervalles de confiance.
+    \item \textbf{Comparaison, sélection et optimisation (Chapitres~13 et~14) :} appliquer la correction de Bonferroni ou les procédures de sélection (Rinott, Kim-Nelson) pour un petit nombre d'alternatives, les plans factoriels $2^k$ pour quantifier les effets principaux et les interactions, et les méthodes SAA ou d'approximation stochastique (Robbins-Monro avec IPA ou fonction de score) pour optimiser les paramètres continus ou discrets.
+\end{enumerate}
+
+% ==============================================================================
+\section{Étude de cas intégrée n°1 : Service d'urgences hospitalières}
+\label{sec:etude_cas_urgences}
+
+\subsection{Description du système et enjeux de modélisation}
+
+Un hôpital universitaire souhaite réorganiser la planification des quarts de travail de ses médecins urgentistes sur un cycle journalier de $24$~heures ($T = 1440$~minutes). Le flux de patients suit un processus de Poisson non homogène (NHPP) dont le taux d'arrivée instantané $\lambda(t)$ (en patients par heure) présente une forte saisonnalité journalière :
+\begin{equation}
+    \lambda(t) = \lambda_0 + A_1 \sin\!\left(\frac{2\pi (t - 360)}{1440}\right) + A_2 \cos\!\left(\frac{4\pi (t - 600)}{1440}\right), \qquad t \in [0, 1440],
+    \label{eq:nhpp_urgences}
+\end{equation}
+avec $\lambda_0 = 12{,}0$~patients/h, $A_1 = 6{,}0$~patients/h et $A_2 = 2{,}5$~patients/h, majoré sur la journée par $\lambda_{\max} = \lambda_0 + |A_1| + |A_2| = 20{,}5$~patients/h.
+
+À son arrivée à l'instant $t$, chaque patient est classé selon trois niveaux de gravité clinique inspirés de l'Échelle canadienne de triage et de gravité (ETG) :
+\begin{itemize}
+    \item \textbf{Niveau 1 (Critique, probabilité $p_1 = 0{,}08$) :} urgence vitale immédiate. Le patient contourne l'étape d'accueil infirmier et requiert immédiatement un médecin urgentiste avec la priorité la plus haute (\texttt{priority = 1}), pour une durée de stabilisation suivant une loi Gamma de moyenne $45$~min.
+    \item \textbf{Niveau 2 (Urgent, probabilité $p_2 = 0{,}37$) :} le patient passe d'abord par un infirmier de triage (\texttt{Resource} de capacité $c_{\text{inf}} = 2$, durée uniforme sur $[5, 10]$~min), puis attend un médecin avec la priorité intermédiaire (\texttt{priority = 2}, durée log-normale ou Gamma de moyenne $25$~min). L'objectif de qualité clinique stipule que le temps d'attente médical $W_2$ ne doit pas dépasser $\tau_2 = 30$~minutes.
+    \item \textbf{Niveau 3 (Non-urgent, probabilité $p_3 = 0{,}55$) :} après le triage infirmier, le patient attend un médecin avec la priorité basse (\texttt{priority = 3}, durée moyenne de consultation de $15$~min).
+\end{itemize}
+
+\paragraph{Analyse sur horizon de 24h et préchauffage journalier.}
+Comme le taux d'arrivée $\lambda(t)$ varie du simple au triple entre $4\text{h}00$ du matin et $14\text{h}00$, le système n'atteint jamais de régime stationnaire constant au cours d'une journée. Toutefois, initialiser le service d'urgences complètement vide à minuit ($t = 0$) sous-estimerait l'occupation nocturne. La bonne pratique méthodologique consiste à simuler une fenêtre de $48$~heures ($[0, 2880]$~minutes) constituée de deux cycles journaliers consécutifs identiques en loi, et à ne collecter les statistiques que sur les patients arrivant durant la seconde journée $t \in [1440, 2880]$.
+
+\subsection{Implémentation sous \texttt{ConcurrentSim.jl} et optimisation des horaires}
+
+Sous un budget total fixé de $M_{\text{quart}} = 12$~médecins-quarts par jour répartis sur trois quarts de $8$~heures (Nuit $0\text{h}$--$8\text{h}$, Jour $8\text{h}$--$16\text{h}$, Soir $16\text{h}$--$24\text{h}$), la direction hésite entre une dotation uniforme $(4, 4, 4)$ et des dotations modulées telles que $(2, 6, 4)$ ou $(2, 5, 5)$. Pour modéliser dynamiquement la variation de capacité d'une \texttt{PriorityResource} lors des changements de quart sans interrompre brutalement un médecin en pleine consultation, une technique élégante sous \texttt{ConcurrentSim.jl} consiste à créer la ressource avec la capacité maximale $c_{\max}$ et à utiliser des processus « fantômes » de priorité maximale (\texttt{priority = 0}) qui réquisitionnent les $c_{\max} - c(t)$ postes inactifs durant les quarts à effectif réduit. Le listing~\ref{lst:chap15_urgences} détaille cette architecture complète.
+
+\begin{lstlisting}[caption={Modèle intégré d'un service d'urgences hospitalières sous \texttt{ConcurrentSim.jl}.}, label={lst:chap15_urgences}]
+using ConcurrentSim, ResumableFunctions
+using Random, Distributions, Statistics
+
+struct ParamsUrgences
+    c_inf::Int
+    quarts_med::NTuple{3, Int} # (Nuit 0-8h, Jour 8-16h, Soir 16-24h)
+    c_max::Int
+    t_prechauffage::Float64
+    t_fin::Float64
+end
+
+mutable struct StatsUrgences
+    attentes_cat::NTuple{3, Vector{Float64}}
+    nb_depassements_cat2::Int
+end
+
+# Taux d'arrivee NHPP en patients par minute
+function lambda_urgences(t::Float64)
+    t_jour = mod(t, 1440.0)
+    taux_heure = 12.0 + 6.0 * sin(2 * pi * (t_jour - 360.0) / 1440.0) +
+                        2.5 * cos(4 * pi * (t_jour - 600.0) / 1440.0)
+    return max(0.5, taux_heure) / 60.0
+end
+
+@resumable function patient_urgence(sim::Simulation, infirmiers::Resource,
+                                    medecins::PriorityResource, cat::Int,
+                                    duree_triage::Float64, duree_med::Float64,
+                                    params::ParamsUrgences, stats::StatsUrgences)
+    t_arrivee = now(sim)
+    # Les patients de categorie 2 et 3 passent d'abord par le triage infirmier
+    if cat >= 2
+        @yield request(infirmiers)
+        @yield timeout(sim, duree_triage)
+        @yield release(infirmiers)
+    end
+
+    t_debut_attente_med = now(sim)
+    @yield request(medecins, priority=cat)
+    attente_med = now(sim) - t_debut_attente_med
+
+    if t_arrivee >= params.t_prechauffage
+        push!(stats.attentes_cat[cat], attente_med)
+        if cat == 2 && attente_med > 30.0
+            stats.nb_depassements_cat2 += 1
+        end
+    end
+
+    @yield timeout(sim, duree_med)
+    @yield release(medecins)
+end
+
+# Gestionnaire de quarts : bloque (c_max - c_actif) postes avec priorite 0
+@resumable function bloqueur_quart(sim::Simulation, medecins::PriorityResource,
+                                   duree::Float64)
+    @yield request(medecins, priority=0)
+    @yield timeout(sim, duree)
+    @yield release(medecins)
+end
+
+@resumable function planificateur_quarts(sim::Simulation,
+                                         medecins::PriorityResource,
+                                         params::ParamsUrgences)
+    num_quart = 1
+    while now(sim) < params.t_fin
+        c_actif = params.quarts_med[mod1(num_quart, 3)]
+        n_inactifs = params.c_max - c_actif
+        for _ in 1:n_inactifs
+            @process bloqueur_quart(sim, medecins, 480.0)
+        end
+        @yield timeout(sim, 480.0)
+        num_quart += 1
+    end
+end
+
+@resumable function generateur_nhpp_urgences(sim::Simulation,
+                                             infirmiers::Resource,
+                                             medecins::PriorityResource,
+                                             params::ParamsUrgences,
+                                             stats::StatsUrgences, seed::Int)
+    rng_arr = Xoshiro(seed)
+    rng_cat = Xoshiro(seed + 10_000)
+    rng_srv = Xoshiro(seed + 20_000)
+    lambda_max = 20.5 / 60.0
+    loi_cat = DiscreteNonParametric([1, 2, 3], [0.08, 0.37, 0.55])
+    lois_med = (Gamma(4.0, 45.0 / 4.0), Gamma(3.0, 25.0 / 3.0),
+                Gamma(2.0, 15.0 / 2.0))
+
+    while now(sim) < params.t_fin
+        @yield timeout(sim, rand(rng_arr, Exponential(1.0 / lambda_max)))
+        if now(sim) >= params.t_fin
+            break
+        end
+        # Amincissement (Thinning de Lewis-Shedler)
+        if rand(rng_arr) <= lambda_urgences(now(sim)) / lambda_max
+            cat = rand(rng_cat, loi_cat)
+            d_tri = rand(rng_srv, Uniform(5.0, 10.0))
+            d_med = rand(rng_srv, lois_med[cat])
+            @process patient_urgence(sim, infirmiers, medecins, cat,
+                                     d_tri, d_med, params, stats)
+        end
+    end
+end
+
+function simuler_urgences(quarts::NTuple{3, Int}; seed::Int=2026)
+    params = ParamsUrgences(2, quarts, maximum(quarts), 1440.0, 2880.0)
+    sim = Simulation()
+    infirmiers = Resource(sim, params.c_inf)
+    medecins = PriorityResource(sim, params.c_max)
+    stats = StatsUrgences((Float64[], Float64[], Float64[]), 0)
+
+    @process planificateur_quarts(sim, medecins, params)
+    @process generateur_nhpp_urgences(sim, infirmiers, medecins,
+                                      params, stats, seed)
+    run(sim, params.t_fin)
+
+    w2_moy = mean(stats.attentes_cat[2])
+    p_dep2 = stats.nb_depassements_cat2 / max(1, length(stats.attentes_cat[2]))
+    return (w1=mean(stats.attentes_cat[1]), w2=w2_moy,
+            w3=mean(stats.attentes_cat[3]), prob_dep2=p_dep2)
+end
+\end{lstlisting}
+
+% ==============================================================================
+\section{Étude de cas intégrée n°2 : Réseau de vélos en libre-service}
+\label{sec:etude_cas_velos}
+
+\subsection{Modélisation par conteneurs à capacité finie et rééquilibrage}
+
+Considérons un réseau urbain de vélos en libre-service comportant $S$ stations. Chaque station $s \in \{1, \dots, S\}$ dispose d'un nombre total de bornes d'ancrage $C_s$ et contient initialement $v_{s,0} \in \{0, \dots, C_s\}$ vélos disponibles. Dans \texttt{ConcurrentSim.jl}, chaque station est naturellement représentée par un conteneur \texttt{Container(sim, C\_s, level=v\_s0)}.
+
+Contrairement à une file d'attente classique où le client patiente indéfiniment, un usager de vélos en libre-service réagit immédiatement à l'état instantané de la station :
+\begin{enumerate}
+    \item \textbf{Échec d'emprunt (station vide) :} si un usager arrive à la station $s$ et constate que \texttt{stations[s].level == 0}, il abandonne immédiatement (\emph{balking}) et l'on incrémente le compteur d'insatisfaction au départ ; sinon, il retire un vélo via \texttt{@yield get(stations[s], 1)} et choisit une station de destination $d$ selon la matrice de transition stochastique $P = (P_{sd})$.
+    \item \textbf{Échec de restitution (station pleine) :} après un temps de trajet aléatoire $T_{sd}$, l'usager atteint la station $d$. Si \texttt{stations[d].level == stations[d].capacity}, la station est saturée : on comptabilise un échec de retour et l'usager est redirigé vers une station voisine non pleine au prix d'un détour supplémentaire.
+    \item \textbf{Politique de rééquilibrage par camionnette :} pour limiter ces deux sources d'insatisfaction, un camion de capacité $K_{\text{cam}}$ parcourt cycliquement le réseau toutes les $\Delta t_{\text{reb}}$ minutes. Lorsqu'il visite une station $s$, il ajuste le niveau de vélos vers une cible $\tau_s = \lfloor \gamma_s C_s \rfloor$ dans la limite des vélos présents dans la remorque et de l'espace libre du camion.
+\end{enumerate}
+
+Le listing~\ref{lst:chap15_velos} implémente ce système et permet d'optimiser la politique de rééquilibrage et la répartition initiale des vélos par moyenne empirique (SAA).
+
+\begin{lstlisting}[caption={Simulation d'un réseau de vélos en libre-service avec \texttt{Container} et camion de rééquilibrage.}, label={lst:chap15_velos}]
+using ConcurrentSim, ResumableFunctions
+using Random, Distributions, Statistics
+
+mutable struct StatsVelos
+    demandes_totales::Int
+    echecs_vide::Int
+    echecs_plein::Int
+    velos_deplaces::Int
+end
+
+@resumable function trajet_usager(sim::Simulation, stations::Vector{Container},
+                                  s_dep::Int, s_arr::Int, duree::Float64,
+                                  stats::StatsVelos)
+    stats.demandes_totales += 1
+    # Verification instantanee de disponibilite a la station de depart
+    if stations[s_dep].level == 0
+        stats.echecs_vide += 1
+        return
+    end
+    @yield get(stations[s_dep], 1)
+    @yield timeout(sim, duree)
+
+    # Tentative de restitution a la station d'arrivee
+    cible = s_arr
+    while stations[cible].level >= stations[cible].capacity
+        stats.echecs_plein += 1
+        cible = mod1(cible + 1, length(stations))
+        @yield timeout(sim, 4.0) # Temps de redirection vers station voisine
+    end
+    @yield put(stations[cible], 1)
+end
+
+@resumable function camion_reequilibrage(sim::Simulation,
+                                         stations::Vector{Container},
+                                         cibles::Vector{Int}, cap_camion::Int,
+                                         intervalle::Float64, horizon::Float64,
+                                         stats::StatsVelos)
+    charge_camion = div(cap_camion, 2)
+    while now(sim) < horizon
+        @yield timeout(sim, intervalle)
+        for s in eachindex(stations)
+            @yield timeout(sim, 3.0) # Temps de deplacement inter-stations
+            ecart = stations[s].level - cibles[s]
+            if ecart > 0 && charge_camion < cap_camion
+                # Station en surplus : le camion preleve des velos
+                qte = min(ecart, cap_camion - charge_camion, stations[s].level)
+                if qte > 0
+                    @yield get(stations[s], qte)
+                    charge_camion += qte
+                    stats.velos_deplaces += qte
+                end
+            elseif ecart < 0 && charge_camion > 0
+                # Station en deficit : le camion depose des velos
+                dispo = stations[s].capacity - stations[s].level
+                qte = min(-ecart, charge_camion, dispo)
+                if qte > 0
+                    @yield put(stations[s], qte)
+                    charge_camion -= qte
+                    stats.velos_deplaces += qte
+                end
+            end
+        end
+    end
+end
+
+@resumable function source_usagers_velos(sim::Simulation,
+                                         stations::Vector{Container},
+                                         taux_dep::Vector{Float64},
+                                         mat_P::Matrix{Float64},
+                                         horizon::Float64,
+                                         stats::StatsVelos, seed::Int)
+    rng = Xoshiro(seed)
+    lambda_tot = sum(taux_dep)
+    loi_dep = DiscreteNonParametric(collect(1:length(taux_dep)),
+                                    taux_dep ./ lambda_tot)
+    lois_dest = [ DiscreteNonParametric(collect(1:size(mat_P, 2)),
+                                        mat_P[s, :]) for s in 1:size(mat_P, 1) ]
+    while now(sim) < horizon
+        @yield timeout(sim, rand(rng, Exponential(1.0 / lambda_tot)))
+        if now(sim) >= horizon
+            break
+        end
+        s_dep = rand(rng, loi_dep)
+        s_arr = rand(rng, lois_dest[s_dep])
+        duree = rand(rng, Gamma(4.0, 3.5))
+        @process trajet_usager(sim, stations, s_dep, s_arr, duree, stats)
+    end
+end
+
+function simuler_reseau_velos(cibles::Vector{Int}; intervalle_reb::Float64=60.0,
+                              horizon::Float64=720.0, seed::Int=101)
+    sim = Simulation()
+    capacites = [20, 25, 20, 30]
+    niveaux_init = [10, 12, 10, 15]
+    stations = [ Container(sim, capacites[s], level=niveaux_init[s])
+                 for s in 1:4 ]
+    stats = StatsVelos(0, 0, 0, 0)
+    taux_dep = [0.45, 0.35, 0.25, 0.20]
+    mat_P = [0.05 0.15 0.40 0.40;
+             0.15 0.05 0.45 0.35;
+             0.45 0.35 0.05 0.15;
+             0.40 0.40 0.15 0.05]
+
+    @process source_usagers_velos(sim, stations, taux_dep, mat_P,
+                                  horizon, stats, seed)
+    @process camion_reequilibrage(sim, stations, cibles, 12,
+                                  intervalle_reb, horizon, stats)
+    run(sim, horizon)
+    taux_insat = (stats.echecs_vide + stats.echecs_plein) /
+                 max(1, stats.demandes_totales)
+    return (taux_insat=taux_insat, echecs_vide=stats.echecs_vide,
+            echecs_plein=stats.echecs_plein, deplaces=stats.velos_deplaces)
+end
+\end{lstlisting}
+
+% ==============================================================================
+\section{Cahier des charges du projet de session et grille d'évaluation}
+\label{sec:cahier_charges_projet}
+
+Le projet de session, réalisé en équipe de deux personnes, vise à appliquer l'intégralité de la démarche méthodologique à un système complexe réel ou réaliste (logistique portuaire, chaîne d'assemblage aéronautique, centre d'appels multicanal, bloc opératoire, réseau de recharge de véhicules électriques).
+
+\subsection{Exigences techniques et livrables}
+
+Chaque équipe doit remettre deux livrables complémentaires :
+\begin{enumerate}
+    \item \textbf{Un dépôt logiciel Julia reproductible} contenant un module structuré autour de \texttt{ConcurrentSim.jl}, un fichier \texttt{Project.toml}, une suite de tests unitaires de vérification (\texttt{runtests.jl}) et les scripts permettant de régénérer toutes les figures et tous les tableaux statistiques du rapport en utilisant des flux aléatoires dédiés (\texttt{Xoshiro}) et une parallélisation multi-fils (\texttt{Threads.@threads}).
+    \item \textbf{Un rapport scientifique en LaTeX} (12 à 15 pages) structuré selon le barème officiel présenté au tableau~\ref{tab:grille_evaluation_projet}.
+\end{enumerate}
+
+\begin{table}[htbp]
+\centering
+\caption{Grille d'évaluation officielle du projet de session (sur 100 points).}
+\label{tab:grille_evaluation_projet}
+\begin{tabularx}{\textwidth}{@{}lXc@{}}
+\toprule
+\textbf{Rubrique d'évaluation} & \textbf{Critères d'appréciation détaillés} & \textbf{Barème} \\
+\midrule
+1. Formulation et modélisation des entrées & Définition claire des KPI, justification ou ajustement statistique des lois d'entrée (dont au moins un processus NHPP ou une loi empirique ajustée). & 15 pts \\
+2. Architecture \texttt{ConcurrentSim.jl} & Qualité modulaire du code, utilisation idiomatique des processus/ressources/conteneurs, gestion stricte de l'indépendance des flux \texttt{Xoshiro}. & 20 pts \\
+3. Vérification et validation & Preuves formelles de vérification (cas limites analytiques, loi de Little, traçage) et validation statistique du modèle de référence. & 15 pts \\
+4. Analyse des sorties et réduction de variance & Détermination du régime (Welch / moyennes par lots ou horizon fini), intervalles de confiance et gain chiffré d'au moins deux techniques de réduction de variance (dont CRN). & 20 pts \\
+5. Plans d'expériences et optimisation & Comparaison rigoureuse de configurations (Rinott ou Kim-Nelson), plan factoriel $2^k$ et optimisation d'un paramètre par SAA ou Robbins-Monro. & 20 pts \\
+6. Qualité rédactionnelle et reproductibilité & Clarté des figures et tableaux LaTeX, rigueur mathématique et reproductibilité exacte des résultats en une commande. & 10 pts \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+% ==============================================================================
+\section{Recueil des énoncés des trois Travaux Pratiques}
+\label{sec:recueil_tps}
+
+\subsection*{Travail Pratique 1 : Processus, ressources et génération aléatoire (Semaines 1 à 5)}
+\begin{enumerate}[label=\textbf{Tâche 1.\arabic* :}]
+    \item \textbf{Simulation de Monte-Carlo et inversion :} implémentez un générateur par inversion pour la loi de Weibull et la loi triangulaire en utilisant un générateur \texttt{Xoshiro} explicite, et estimez la fiabilité d'un réseau série-parallèle à $8$ composants avec un intervalle de confiance à $95\%$.
+    \item \textbf{Atelier de fabrication sous \texttt{ConcurrentSim.jl} :} modélisez un atelier comportant deux postes de travail en série où le second poste possède un tampon d'entrée fini (\texttt{Container}) bloquant le premier poste en cas de saturation (\emph{blocking after service}).
+    \item \textbf{Pannes et préemption :} ajoutez au poste d'usinage un processus de défaillance aléatoire qui interrompt la pièce en cours de traitement (\texttt{interrupt} / \texttt{PriorityResource}) et comparez le temps de séjour moyen selon que l'opération interrompue reprend là où elle s'était arrêtée (\emph{preemptive-resume}) ou recommence depuis le début (\emph{preemptive-repeat}).
+\end{enumerate}
+
+\subsection*{Travail Pratique 2 : Modélisation des entrées, validation et analyse des sorties (Semaines 6 à 10)}
+\begin{enumerate}[label=\textbf{Tâche 2.\arabic* :}]
+    \item \textbf{Ajustement statistique des entrées :} à partir du jeu de données fourni de $2\,500$ horodatages d'arrivées et durées de transaction d'un serveur infonuagique, ajustez et testez par Kolmogorov-Smirnov les lois candidates pour les temps de service, et calibrez le taux $\lambda(t)$ par paliers horaires du processus NHPP d'arrivée.
+    \item \textbf{Architecture multi-flux et vérification :} structurez le simulateur du serveur infonuagique en séparant les structures de configuration, d'état et de collecte temporelle continue (aire sous la courbe $Q(t)$), et vérifiez numériquement la loi de Little $L = \lambda W$ à $10^{-3}$ près sur un horizon long.
+    \item \textbf{Régime transitoire vs régime stationnaire :} appliquez la procédure graphique de Welch sur $R = 20$ réplications pour déterminer la durée de préchauffage $T_0$, puis comparez les intervalles de confiance obtenus par la méthode de réplication/suppression et par la méthode des moyennes par lots (\emph{batch means}) sur une trajectoire unique.
+\end{enumerate}
+
+\subsection*{Travail Pratique 3 : Réduction de variance, sélection et optimisation (Semaines 11 à 14)}
+\begin{enumerate}[label=\textbf{Tâche 3.\arabic* :}]
+    \item \textbf{Variables antithétiques et variables de contrôle :} sur le simulateur du TP~2, implémentez le couplage par variables antithétiques $(U, 1-U)$ et une variable de contrôle basée sur la moyenne empirique des temps de service générés. Mesurez le facteur de réduction de variance obtenu par rapport à Monte-Carlo standard.
+    \item \textbf{Sélection du meilleur système avec Rinott et Kim-Nelson :} comparez $k = 6$ architectures d'allocation de serveurs sous contrainte budgétaire. Déterminez la meilleure architecture avec probabilité de sélection correcte $1 - \alpha = 0{,}95$ et zone d'indifférence $\delta^* = 0{,}2$~s par la procédure de Rinott, puis par la procédure séquentielle de Kim-Nelson couplée aux nombres aléatoires communs.
+    \item \textbf{Optimisation par SAA et gradient IPA :} déterminez la capacité optimale de traitement $\mu^*$ minimisant la somme du coût d'attente des requêtes et du coût énergétique des serveurs en comparant l'approche SAA (avec estimation de l'écart d'optimalité de Mak-Morton-Wood) et l'algorithme de Robbins-Monro guidé par l'estimateur de gradient IPA.
+\end{enumerate}
+
+% ==============================================================================
+\section{Exercices de synthèse}
+\label{sec:exercices_chap15}
+
+\begin{exercice}[Vérification croisée par la loi de Little dans un service d'urgences]
+\label{ex:chap15_ex1}
+Dans l'étude de cas du service d'urgences (Section~\ref{sec:etude_cas_urgences}), supposons que l'on fixe temporairement le taux d'arrivée à une valeur constante $\lambda = 15$~patients/heure et la dotation en médecins à $c = 6$ sur toute la journée, sans abandon.
+\begin{enumerate}
+    \item Sachant que les proportions des trois catégories sont $(p_1, p_2, p_3) = (0{,}08, \; 0{,}37, \; 0{,}55)$ et que les durées moyennes de consultation médicale sont respectivement $(45, 25, 15)$~minutes, calculez le temps moyen de service médical tous patients confondus $\E[S]$ et le taux d'occupation théorique $\rho = \frac{\lambda \E[S]}{c}$ des médecins.
+    \item Expliquez comment utiliser ce taux $\rho$ et la loi de conservation de Conservation du travail de Kleinrock pour vérifier que l'ordonnanceur à priorités (\texttt{PriorityResource}) de votre code \texttt{ConcurrentSim.jl} est exempt de bogue d'allocation.
+\end{enumerate}
+\end{exercice}
+
+\begin{exercice}[Synchronisation des nombres aléatoires communs avec amincissement NHPP]
+\label{ex:chap15_ex2}
+Dans le modèle du service d'urgences (Listing~\ref{lst:chap15_urgences}), expliquez pourquoi le générateur d'arrivées \texttt{generate\_nhpp\_urgences} utilise trois instances distinctes \texttt{rng\_arr}, \texttt{rng\_cat} et \texttt{rng\_srv} initialisées avec des semences décalées, et tire systématiquement les durées \texttt{d\_tri} et \texttt{d\_med} dès la création du patient à l'instant d'arrivée plutôt qu'au moment où le patient obtient effectivement la ressource infirmier ou médecin. Quel phénomène délétère observerait-on lors de la comparaison de deux grilles d'horaires $(4, 4, 4)$ et $(2, 6, 4)$ si un seul générateur global était appelé au moment de l'entrée en service ?
+\end{exercice}
+
+\begin{exercice}[Conception d'un plan d'expériences et optimisation pour le réseau de vélos]
+\label{ex:chap15_ex3}
+Pour le réseau de vélos en libre-service à $S = 4$ stations de la Section~\ref{sec:etude_cas_velos}, on souhaite étudier conjointement l'influence de la capacité du camion de rééquilibrage ($K_{\text{cam}} \in \{8, 16\}$), de la fréquence des tournées ($\Delta t_{\text{reb}} \in \{30, 90\}$~minutes) et de l'ajout de $5$ bornes supplémentaires à chacune des deux stations centrales ($s = 3, 4$).
+\begin{enumerate}
+    \item Formulez le plan factoriel complet $2^3$ correspondant et expliquez comment organiser les semences aléatoires pour estimer les effets principaux et les interactions avec une variance minimale.
+    \item Supposons que le stock total initial de vélos soit fixé à $\sum_{s=1}^4 v_{s,0} = 48$. Formulez le problème d'allocation optimale des niveaux cibles $(c_1, c_2, c_3, c_4) \in \N^4$ sous contrainte de budget par la méthode SAA et décrivez le protocole permettant d'encadrer l'écart d'optimalité de la solution retenue.
+\end{enumerate}
+\end{exercice}

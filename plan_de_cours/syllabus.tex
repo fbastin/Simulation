@@ -1,0 +1,99 @@
+\documentclass[11pt,a4paper]{article}
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage[french]{babel}
+\usepackage{geometry}
+\geometry{margin=2.5cm}
+\usepackage{amsmath,amssymb}
+\usepackage{booktabs}
+\usepackage{tabularx}
+\usepackage{enumitem}
+\usepackage{xcolor}
+\usepackage{hyperref}
+
+\definecolor{bleuUni}{RGB}{0,60,113}
+\hypersetup{
+    colorlinks=true,
+    linkcolor=bleuUni,
+    urlcolor=bleuUni,
+    citecolor=bleuUni
+}
+
+\title{\textbf{\textcolor{bleuUni}{Plan de cours}}\\
+\Large Simulation stochastique et à événements discrets avec Julia et \texttt{ConcurrentSim.jl}\\
+\large Cours de fin de baccalauréat (3\textsuperscript{e} année -- 3 crédits)}
+\author{Département d'informatique et de recherche opérationnelle}
+\date{Trimestre d'automne / hiver}
+
+\begin{document}
+\maketitle
+
+\section{Informations générales}
+\begin{itemize}[leftmargin=*]
+    \item \textbf{Niveau :} Fin de baccalauréat (3\textsuperscript{e} année -- 3 crédits)
+    \item \textbf{Charge hebdomadaire :} 3 heures de cours théorique + 2 heures de travaux pratiques (laboratoire) + 4 heures de travail personnel
+    \item \textbf{Prérequis :}
+    \begin{itemize}
+        \item Probabilités et statistique (variables aléatoires, théorème central limite, tests d'hypothèses, intervalles de confiance)
+        \item Programmation structurée et structures de données de base
+    \end{itemize}
+    \item \textbf{Environnement logiciel :} Langage \textbf{Julia} (1.10+), avec les librairies \texttt{ConcurrentSim.jl}, \texttt{ResumableFunctions.jl}, \texttt{Distributions.jl}, \texttt{Random}, \texttt{StatsBase.jl}, \texttt{HypothesisTests.jl}, \texttt{DataFrames.jl} et \texttt{Plots.jl}.
+\end{itemize}
+
+\section{Description et objectifs du cours}
+Ce cours présente les fondements mathématiques, algorithmiques et statistiques de la simulation stochastique, avec un accent particulier sur la \textbf{simulation à événements discrets (SED) orientée processus}. Les étudiant(e)s apprennent à concevoir, implémenter, vérifier, valider et analyser des modèles de systèmes complexes soumis à l'aléa (réseaux de files d'attente, chaînes logistiques, systèmes hospitaliers, centres d'appels, systèmes informatiques et télécommunications).
+
+\subsection*{Compétences visées}
+Au terme de ce cours, l'étudiant(e) sera en mesure de :
+\begin{enumerate}
+    \item \textbf{Modéliser} un système dynamique stochastique sous forme d'événements discrets ou de processus concurrents interagissant via des ressources partagées avec \texttt{ConcurrentSim.jl}.
+    \item \textbf{Comprendre et utiliser} des générateurs de nombres pseudo-aléatoires à flux multiples (\texttt{Xoshiro}, MRG32k3a) et générer des variables et processus aléatoires non uniformes (notamment les processus de Poisson non homogènes).
+    \item \textbf{Ajuster et valider} des lois de probabilité à partir de données d'observation (\emph{input modeling}).
+    \item \textbf{Analyser statistiquement} les sorties de simulation à horizon fini (\emph{terminating}) et en régime stationnaire (\emph{steady-state}, méthode de Welch, \emph{batch means}).
+    \item \textbf{Réduire la variance} des estimateurs par les variables antithétiques, les variables de contrôle, le conditionnement, les nombres aléatoires communs (CRN) et l'échantillonnage préférentiel.
+    \item \textbf{Comparer et optimiser} plusieurs configurations de systèmes par simulation stochastique.
+\end{enumerate}
+
+\section{Calendrier détaillé (15 semaines)}
+
+\renewcommand{\arraystretch}{1.35}
+\begin{tabularx}{\textwidth}{c >{\raggedright\arraybackslash}X >{\raggedright\arraybackslash}X}
+\toprule
+\textbf{Sem.} & \textbf{Cours théorique (3h)} & \textbf{Laboratoire / Notebook Julia (2h)} \\
+\midrule
+1 & Introduction à la simulation, typologie des modèles, méthode de Monte-Carlo et estimateurs statistiques. & Prise en main de Julia, \texttt{Pkg}, \texttt{Distributions.jl} et premières simulations de Monte-Carlo. \\
+2 & Simulation à événements discrets (SED) : état, horloge, liste d'événements futurs (FEL). Approche par événements vs approche par processus (semi-coroutines). & File $M/M/1$ par événements (\texttt{BinaryMinHeap}) et introduction à \texttt{ResumableFunctions.jl} (\texttt{@resumable}, \texttt{@yield}). \\
+3 & Fondements de \texttt{ConcurrentSim.jl} : environnement \texttt{Simulation}, processus (\texttt{@process}), délais (\texttt{timeout}), opérateurs logiques d'événements (\texttt{\&}, \texttt{|}), impatience (\emph{reneging}/\emph{balking}). & Modélisation de processus concurrents, feux de circulation et files avec impatience dans \texttt{ConcurrentSim.jl}. \\
+4 & Ressources partagées dans \texttt{ConcurrentSim.jl} : \texttt{Resource}, \texttt{PriorityResource}, préemption, \texttt{Container}, \texttt{Store} et interruptions de processus (\texttt{interrupt}). & Atelier de production avec pannes aléatoires (interruptions) et stocks tampons (\texttt{Container}/\texttt{Store}). \\
+5 & Générateurs de nombres pseudo-aléatoires (RNG) : LCG, MRG32k3a, Mersenne Twister, Xoshiro256++. Propriétés théoriques, tests statistiques ($\chi^2$, KS, TestU01) et flux multiples. & Analyse de générateurs, structure en treillis et gestion de flux indépendants \texttt{Xoshiro} dans \texttt{ConcurrentSim.jl}. \\
+6 & Génération de variables et processus aléatoires : inversion, acceptation-rejet, composition, convolution, vecteurs normaux (Cholesky), processus de Poisson non homogène (\emph{thinning}). & Générateur d'arrivées selon un processus de Poisson non homogène (NHPP) couplé à \texttt{ConcurrentSim.jl}. \\
+7 & Modélisation des entrées (\emph{Input Modeling}) : estimation par maximum de vraisemblance (MLE), méthode des moments, tests d'adéquation ($\chi^2$, KS, Anderson-Darling, Q-Q plots), \emph{bootstrap}. & Ajustement de lois avec \texttt{Distributions.jl} et \texttt{HypothesisTests.jl} sur des données réelles et injection dans un simulateur. \\
+8 & \textbf{Examen intra (2h)} + Architecture logicielle d'un simulateur en Julia (1h) : modularité, typage paramétrique, performance et reproductibilité. & Structuration complète d'un simulateur modulaire sous \texttt{ConcurrentSim.jl} et lancement du projet de session. \\
+9 & Vérification et validation : débogage, comparaison analytique ($M/M/1$, $M/M/c$, Pollaczek-Khinchine, loi de Little $L=\lambda W$). Statistiques discrètes vs intégrales temporelles continues. & Conception de moniteurs (\emph{monitors}) à temps continu pour \texttt{Resource}/\texttt{Store} et validation par la loi de Little. \\
+10 & Analyse des sorties (\emph{Output Analysis}) : horizon fini vs régime stationnaire, biais d'initialisation, méthode de Welch (\emph{warm-up}), moyennes par lots (\emph{batch means}), méthode régénérative. & Détection du régime transitoire et calcul d'intervalles de confiance par \emph{batch means} dans \texttt{ConcurrentSim.jl}. \\
+11 & Réduction de la variance (Partie 1) : efficacité computationnelle, variables antithétiques (monotonie), variables de contrôle, espérance conditionnelle (Rao-Blackwell). & Variables antithétiques et variables de contrôle sur une politique de gestion de stocks $(s,S)$ avec \texttt{ConcurrentSim.jl}. \\
+12 & Réduction de la variance (Partie 2) : nombres aléatoires communs (CRN) et synchronisation dans \texttt{ConcurrentSim.jl}, échantillonnage stratifié et préférentiel (\emph{importance sampling}). & Synchronisation des flux aléatoires pour CRN dans \texttt{ConcurrentSim.jl} et simulation d'événements rares. \\
+13 & Comparaison de systèmes et plans d'expériences : test $t$ apparié vs Welch, Bonferroni, sélection du meilleur système (\emph{Ranking \& Selection}, procédure de Rinott), plans factoriels $2^k$. & Campagnes d'expériences parallèles (\texttt{Threads.@threads}) et procédure de sélection de Rinott. \\
+14 & Optimisation par simulation : \emph{Sample Average Approximation} (SAA), approximation stochastique (Robbins-Monro, Kiefer-Wolfowitz), estimation de gradients (différences finies + CRN, IPA). & Optimisation de capacités et de seuils critiques d'un système \texttt{ConcurrentSim.jl} par SAA et recherche stochastique. \\
+15 & Présentations orales des projets de session et synthèse méthodologique du cours. & Démonstrations des simulateurs développés par les équipes et revue pour l'examen final. \\
+\bottomrule
+\end{tabularx}
+
+\section{Mode d'évaluation}
+\begin{itemize}[leftmargin=*]
+    \item \textbf{Trois travaux pratiques (TP) en binôme (25\,\%) :} Remises aux semaines 4, 8 et 12 (code Julia/Notebooks + rapport d'analyse statistique).
+    \item \textbf{Projet de session en équipe de 2 ou 3 (25\,\%) :} Modélisation, validation, réduction de variance et optimisation d'un système complexe avec \texttt{ConcurrentSim.jl} (proposition semaine 6, rapport et code semaine 15, présentation orale semaine 15).
+    \item \textbf{Examen intra (20\,\%) :} Semaine 8, d'une durée de 2 heures (matière des semaines 1 à 7).
+    \item \textbf{Examen final (30\,\%) :} Période des examens finaux, d'une durée de 3 heures (récapitulatif, semaines 1 à 14).
+\end{itemize}
+
+\section{Bibliographie recommandée}
+\begin{enumerate}[leftmargin=*]
+    \item \textbf{Law, A. M.} (2015). \emph{Simulation Modeling and Analysis} (5\textsuperscript{e} éd.). McGraw-Hill.
+    \item \textbf{Nelson, B. L.} (2013). \emph{Foundations and Methods of Stochastic Simulation: A First Course}. Springer.
+    \item \textbf{Ross, S. M.} (2022). \emph{Simulation} (6\textsuperscript{e} éd.). Academic Press.
+    \item \textbf{Asmussen, S., \& Glynn, P. W.} (2007). \emph{Stochastic Simulation: Algorithms and Analysis}. Springer.
+    \item \textbf{Lauwens, B.} — Documentation officielle de \texttt{ConcurrentSim.jl} et \texttt{ResumableFunctions.jl} (\url{https://juliadynamics.github.io/ConcurrentSim.jl/stable/}).
+\end{enumerate}
+
+\end{document}

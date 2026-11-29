@@ -1,0 +1,600 @@
+\chapter{Génération de nombres pseudo-aléatoires}
+\label{chap:rng}
+
+Au cœur de toute simulation stochastique ou à événements discrets se trouve un paradoxe fondamental : comment reproduire sur un ordinateur, machine intrinsèquement déterministe, le comportement imprévisible de phénomènes aléatoires ? Qu'il s'agisse de générer des temps inter-arrivées de clients dans une file d'attente, des durées de réparation de machines industrielles ou des trajectoires de prix financiers, tous les algorithmes d'échantillonnage reposent sur une brique élémentaire unique : une source de nombres indépendants et identiquement distribués (i.i.d.) suivant la loi uniforme continue sur l'intervalle unité, notée $\mathcal{U}(0,1)$.
+
+Ce chapitre étudie les fondements mathématiques, algorithmiques et statistiques des générateurs de nombres pseudo-aléatoires (\emph{Pseudo-Random Number Generators}, PRNG ou simplement RNG). Nous verrons pourquoi le choix d'un mauvais générateur peut invalider silencieusement les conclusions d'une étude de simulation, comment les générateurs modernes surmontent les limitations des générateurs historiques, et comment organiser rigoureusement des flux aléatoires indépendants au sein d'un simulateur écrit avec \texttt{ConcurrentSim.jl}.
+
+%==============================================================================
+\section{Rôle fondamental de la loi $\mathcal{U}(0,1)$ et générateurs déterministes}
+%==============================================================================
+
+\subsection{Pourquoi tout ramener à la loi $\mathcal{U}(0,1)$ ?}
+
+Dans un modèle de simulation stochastique, nous devons générer des réalisations de variables aléatoires suivant des lois variées (exponentielle, normale, gamma, Poisson, lois empiriques, etc.). Or, comme nous le démontrerons au chapitre~\ref{chap:variables_processus}, toute variable aléatoire réelle $X$ de fonction de répartition $F_X(x) = \Prob(X \le x)$ peut être obtenue par transformation déterministe d'une variable aléatoire $U \sim \mathcal{U}(0,1)$ via son inverse généralisée :
+\[
+X = F_X^{-1}(U) = \inf\{x \in \R : F_X(x) \ge U\}.
+\]
+De même, les méthodes d'acceptation-rejet, de composition ou d'amincissement de processus ponctuels se ramènent toutes à consommer une suite $U_1, U_2, \dots$ de variables aléatoires supposées i.i.d.\ selon la loi $\mathcal{U}(0,1)$, dont la densité et la fonction de répartition sont données par :
+\[
+f_U(u) = \ind_{(0,1)}(u), \qquad F_U(u) = \begin{cases}
+0 & \text{si } u \le 0, \\
+u & \text{si } 0 < u < 1, \\
+1 & \text{si } u \ge 1.
+\end{cases}
+\]
+
+En pratique, on distingue trois grandes approches pour produire une suite $(u_1, u_2, \dots)$ dans $(0,1)$ :
+\begin{enumerate}[label=\textbf{\arabic*.}]
+    \item \textbf{Les générateurs physiques (\emph{True Random Number Generators}, TRNG)} : ils exploitent des phénomènes physiques microscopiques (bruit thermique dans une résistance, désintégration radioactive, optique quantique). Bien qu'utiles en cryptographie pour l'initialisation de clés, ils sont \emph{inadaptés} à la simulation à événements discrets : ils sont relativement lents, coûteux et surtout \emph{non reproductibles}. Or, le débogage d'un simulateur et les techniques de réduction de variance par nombres aléatoires communs (chapitre~12) exigent de pouvoir rejouer exactement la même séquence pseudo-aléatoire.
+    \item \textbf{Les suites quasi-aléatoires (à faible discrépance)} : les suites de Halton, Sobol ou Faure remplissent l'hypercube $[0,1]^d$ de manière déterministe et ultra-régulière afin d'accélérer l'intégration de Monte-Carlo en dimension modérée. En revanche, leurs termes successifs présentent de fortes corrélations déterministes, ce qui les rend impropres à la simulation dynamique de processus temporels de longueur aléatoire.
+    \item \textbf{Les générateurs pseudo-aléatoires (PRNG)} : des algorithmes purement déterministes qui, à partir d'un état initial fini appelé \emph{germe} (\emph{seed}), produisent une suite de nombres qui \emph{imite} les propriétés statistiques d'une suite i.i.d.\ $\mathcal{U}(0,1)$.
+\end{enumerate}
+
+\subsection{Définition formelle d'un générateur pseudo-aléatoire}
+
+La formalisation mathématique standard, due notamment à L'Écuyer (1994), modélise un générateur pseudo-aléatoire comme un automate fini déterministe.
+
+\begin{definition}[Générateur déterministe de nombres pseudo-aléatoires]
+\label{def:prng}
+Un générateur de nombres pseudo-aléatoires est un quintuplet $(S, s_0, f, U, g)$ où :
+\begin{itemize}
+    \item $S$ est un ensemble fini d'\emph{états internes} (de cardinal $|S| < \infty$) ;
+    \item $s_0 \in S$ est l'\emph{état initial}, ou \emph{germe} (\emph{seed}) ;
+    \item $f : S \to S$ est la \emph{fonction de transition} qui fait évoluer l'état selon la récurrence :
+    \begin{equation}
+    \label{eq:rng_transition}
+    s_i = f(s_{i-1}), \qquad i = 1, 2, \dots ;
+    \end{equation}
+    \item $U = (0,1)$ (ou $[0,1)$) est l'\emph{espace de sortie} ;
+    \item $g : S \to U$ est la \emph{fonction de sortie}, qui produit à l'étape $i$ l'observation :
+    \begin{equation}
+    \label{eq:rng_sortie}
+    u_i = g(s_i), \qquad i = 1, 2, \dots
+    \end{equation}
+\end{itemize}
+\end{definition}
+
+La figure~\ref{fig:automate_rng} illustre le fonctionnement séquentiel d'un tel automate ainsi que la structure cyclique inévitable de sa trajectoire dans l'espace d'états $S$.
+
+\begin{figure}[htbp]
+\centering
+\begin{tikzpicture}[
+    >=Stealth,
+    node distance=1.8cm,
+    stateNode/.style={circle, draw=bleuUni, thick, fill=grisFond, minimum size=1.0cm, font=\small},
+    outNode/.style={rectangle, rounded corners=3pt, draw=violetMotCle, thick, fill=white, minimum size=0.8cm, font=\small}
+]
+    % États
+    \node[stateNode] (s0) {$s_0$};
+    \node[stateNode, right=of s0] (s1) {$s_1$};
+    \node[stateNode, right=of s1] (s2) {$s_2$};
+    \node[right=1.0cm of s2, font=\large] (dots) {$\cdots$};
+    \node[stateNode, right=1.0cm of dots] (si) {$s_i$};
+
+    % Transitions f
+    \draw[->, thick, bleuUni] (s0) -- node[above, font=\footnotesize] {$f$} (s1);
+    \draw[->, thick, bleuUni] (s1) -- node[above, font=\footnotesize] {$f$} (s2);
+    \draw[->, thick, bleuUni] (s2) -- node[above, font=\footnotesize] {$f$} (dots);
+    \draw[->, thick, bleuUni] (dots) -- node[above, font=\footnotesize] {$f$} (si);
+
+    % Sorties g
+    \node[outNode, below=1.1cm of s1] (u1) {$u_1 \in (0,1)$};
+    \node[outNode, below=1.1cm of s2] (u2) {$u_2 \in (0,1)$};
+    \node[outNode, below=1.1cm of si] (ui) {$u_i \in (0,1)$};
+
+    \draw[->, thick, violetMotCle] (s1) -- node[right, font=\footnotesize] {$g$} (u1);
+    \draw[->, thick, violetMotCle] (s2) -- node[right, font=\footnotesize] {$g$} (u2);
+    \draw[->, thick, violetMotCle] (si) -- node[right, font=\footnotesize] {$g$} (ui);
+
+    % Retour périodique
+    \draw[->, dashed, thick, briqueChaine] (si.north) to[out=145, in=35] node[above, font=\footnotesize] {retour périodique ($s_{i+\rho} = s_i$)} (s1.north);
+\end{tikzpicture}
+\caption{Architecture d'un générateur déterministe $(S, s_0, f, U, g)$ et apparition du cycle périodique de longueur $\rho \le |S|$.}
+\label{fig:automate_rng}
+\end{figure}
+
+\begin{proposition}[Ultimement périodicité et période maximale]
+Soit $(S, s_0, f, U, g)$ un générateur déterministe avec $|S| < \infty$. Alors il existe deux entiers $t \ge 0$ (la longueur du transitoire ou pré-période) et $\rho \ge 1$ (la \emph{période} du générateur) tels que :
+\[
+s_{i + \rho} = s_i \quad \text{et} \quad u_{i + \rho} = u_i, \qquad \forall i \ge t.
+\]
+De plus, la période vérifie nécessairement $t + \rho \le |S|$, d'où $\rho \le |S|$. Lorsque $f$ est une bijection sur $S$, la suite est purement périodique ($t = 0$).
+\end{proposition}
+
+\begin{proof}
+Considérons les $|S| + 1$ premiers états $s_0, s_1, \dots, s_{|S|}$ appartenant à l'ensemble fini $S$. Par le principe des tiroirs de Dirichlet, au moins deux états de cette liste sont identiques : il existe deux indices $0 \le t < j \le |S|$ tels que $s_t = s_j$. Choisissons le plus petit couple $(t, j)$ au sens lexicographique. Posons $\rho = j - t \ge 1$. Par déterminisme de la fonction $f$, une récurrence immédiate montre que pour tout $k \ge 0$, $s_{t + k + \rho} = f^{(k)}(s_{t+\rho}) = f^{(k)}(s_t) = s_{t+k}$, d'où $u_{i+\rho} = g(s_{i+\rho}) = g(s_i) = u_i$ pour tout $i \ge t$. Comme les états $s_0, s_1, \dots, s_{t+\rho-1}$ sont tous distincts par minimalité de $j$, on a $t + \rho \le |S|$. Enfin, si $f$ est bijective et $t > 0$, alors $f(s_{t-1}) = s_t = s_{t+\rho} = f(s_{t+\rho-1})$ entraîne $s_{t-1} = s_{t+\rho-1}$, ce qui contredit la minimalité de $t$ ; d'où $t = 0$.
+\end{proof}
+
+\subsection{Critères de qualité d'un bon générateur pour la simulation}
+
+Pour être utilisable de manière fiable dans un simulateur à événements discrets moderne, un générateur doit satisfaire simultanément cinq critères fondamentaux :
+\begin{enumerate}[label=\textbf{\arabic*.}]
+    \item \textbf{Une période $\rho$ gigantesque} : si une simulation consomme $N$ nombres aléatoires, des corrélations globales apparaissent dès que $N$ dépasse une fraction de $\sqrt{\rho}$ (paradoxe des anniversaires). En pratique, on exige aujourd'hui $\rho \ge 2^{128}$ (et souvent $\rho \ge 2^{190}$).
+    \item \textbf{Uniformité multidimensionnelle ($k$-équidistribution)} : si l'on forme les vecteurs de $k$ sorties consécutives $\bm{u}_i = (u_i, u_{i+1}, \dots, u_{i+k-1})^\top \in (0,1)^k$ sur l'ensemble d'un cycle complet, ces points doivent recouvrir uniformément l'hypercube $(0,1)^k$ pour tout $k$ jusqu'à une dimension élevée, sans laisser de grands espaces vides ni s'accumuler sur un petit nombre d'hyperplans.
+    \item \textbf{Réussite aux batteries de tests statistiques empiriques} : aucune déviation statistiquement significative par rapport à l'hypothèse $H_0$ d'indépendance et d'uniformité ne doit être détectée par les batteries de tests les plus sévères (telles que \texttt{BigCrush} de \texttt{TestU01}).
+    \item \textbf{Vitesse d'exécution et empreinte mémoire réduite} : un simulateur peut appeler le générateur des milliards de fois. L'état $s_i$ doit tenir dans quelques registres processeur (ex.\ 256 bits) pour permettre l'instanciation de milliers de flux indépendants.
+    \item \textbf{Reproductibilité, portabilité et saut rapide (\emph{jump-ahead})} : pour un même germe $s_0$, la suite produite doit être identique au bit près sur toute architecture matérielle, et l'on doit pouvoir calculer directement $s_{i+\nu}$ pour un très grand décalage $\nu$ en temps $\mathcal{O}(\log \nu)$ afin de découper le cycle principal en flux et sous-flux disjoints.
+\end{enumerate}
+
+%==============================================================================
+\section{Générateurs congruents linéaires (LCG) et structure en treillis}
+%==============================================================================
+
+Introduits par Lehmer en 1951, les générateurs congruents linéaires (\emph{Linear Congruential Generators}, LCG) ont constitué la pierre angulaire de la simulation pendant plus de quatre décennies. Leur étude reste essentielle tant pour comprendre la théorie algébrique des PRNG que pour illustrer les pièges géométriques des récurrences trop simples.
+
+\subsection{Définition et théorème de Hull-Dobell}
+
+\begin{definition}[Générateur congruent linéaire -- LCG]
+Un générateur congruent linéaire est défini par un quadruplet d'entiers $(m, a, c, x_0)$ où $m \ge 2$ est le \emph{module}, $a \in \{1, \dots, m-1\}$ est le \emph{multiplicateur}, $c \in \{0, \dots, m-1\}$ est l'\emph{incrément}, et $x_0 \in \{0, \dots, m-1\}$ est le germe. L'état évolue dans $S = \{0, 1, \dots, m-1\}$ selon la congruence :
+\begin{equation}
+\label{eq:lcg}
+x_i = (a x_{i-1} + c) \bmod m, \qquad i = 1, 2, \dots,
+\end{equation}
+et la sortie normalisée est typiquement $u_i = x_i / m \in [0, 1)$ (ou $(x_i + 1/2)/m \in (0,1)$ pour éviter la valeur exacte $0$). Lorsque $c = 0$, on parle de \emph{générateur congruent linéaire multiplicatif} (MLCG).
+\end{definition}
+
+Par une récurrence élémentaire sur $i \ge 1$, l'état $x_i$ s'exprime directement en fonction du germe $x_0$ :
+\begin{equation}
+\label{eq:lcg_explicite}
+x_i = \left( a^i x_0 + c \sum_{j=0}^{i-1} a^j \right) \bmod m.
+\end{equation}
+Comme $|S| = m$, la période maximale possible d'un LCG est $\rho = m$. Le théorème célèbre de Hull et Dobell caractérise exactement les paramètres $(m, a, c)$ qui atteignent cette borne.
+
+\begin{theoreme}[Hull et Dobell, 1962]
+\label{thm:hull_dobell}
+Un générateur congruent linéaire~\eqref{eq:lcg} d'incrément $c \ne 0$ possède la période maximale $\rho = m$ (quel que soit le germe $x_0 \in \{0, \dots, m-1\}$) si et seulement si les trois conditions suivantes sont satisfaites :
+\begin{enumerate}[label=(\roman*)]
+    \item $c$ et $m$ sont premiers entre eux : $\gcd(c, m) = 1$ ;
+    \item tout nombre premier $p$ qui divise $m$ divise également $a - 1$ : $\forall p \text{ premier},\; p \mid m \implies p \mid (a - 1)$ ;
+    \item si $m$ est un multiple de $4$, alors $a - 1$ est aussi un multiple de $4$ : $4 \mid m \implies 4 \mid (a - 1)$.
+\end{enumerate}
+\end{theoreme}
+
+\begin{proof}[Justification algébrique]
+Supposons que $m = \prod_{r=1}^\ell p_r^{e_r}$ soit la décomposition de $m$ en facteurs premiers. Par le théorème des restes chinois, l'anneau $\Z/m\Z$ est isomorphe au produit direct $\prod_{r=1}^\ell \Z/p_r^{e_r}\Z$. La récurrence~\eqref{eq:lcg} possède donc la période $m$ dans $\Z/m\Z$ si et seulement si sa projection modulo chaque puissance première $p_r^{e_r}$ possède la période maximale $p_r^{e_r}$.
+
+On est ainsi ramené au cas où $m = p^e$ avec $p$ premier et $e \ge 1$. Par ailleurs, une permutation a un unique cycle de longueur $m$ si et seulement si l'orbite de $x_0 = 0$ visite tous les éléments de $\{0, \dots, m-1\}$. D'après~\eqref{eq:lcg_explicite}, pour $x_0 = 0$, on a $x_i = c S_i \bmod p^e$ où $S_i = \sum_{j=0}^{i-1} a^j$.
+\begin{itemize}
+    \item Si $\gcd(c, p^e) > 1$, alors $p$ divise $c$, et donc $p$ divise $x_i$ pour tout $i \ge 1$ : l'état $1$ n'est jamais atteint, d'où la nécessité de (i).
+    \item Lorsque $\gcd(c, p^e) = 1$, $c$ est inversible modulo $p^e$, donc la période est le plus petit entier $i \ge 1$ tel que $S_i \equiv 0 \pmod{p^e}$.
+    \item Si $a \equiv 1 \pmod p$, posons $a = 1 + k p$ avec $k \in \Z$. Le développement binomial donne :
+    \[
+    S_i = \sum_{j=0}^{i-1} (1 + kp)^j = i + \binom{i}{2} kp + \binom{i}{3} k^2 p^2 + \dots
+    \]
+    Lorsque $p$ est impair (ou $p=2$ et $e=1$), si $p \mid (a-1)$, l'analyse de la valuation $p$-adique des termes $\binom{i}{r} p^{r-1}$ montre que le terme dominant est $i$, de sorte que $S_i \equiv 0 \pmod{p^e}$ si et seulement si $p^e \mid i$.
+    \item En revanche, pour $p = 2$ et $e \ge 2$ (c'est-à-dire $4 \mid m$), si $a - 1 = 2k$ avec $k$ impair ($a \equiv 3 \pmod 4$), alors pour $i = 2^{e-1}$, on a $i + \binom{i}{2}(a-1) = 2^{e-1} + 2^{e-2}(2^{e-1}-1)(2k) \equiv 2^{e-1}(1 - k) \equiv 0 \pmod{2^e}$, ce qui réduit la période de moitié. Il est donc indispensable que $4 \mid (a-1)$, ce qui établit (iii). \qedhere
+\end{itemize}
+\end{proof}
+
+\begin{remarque}[Cas multiplicatif $c = 0$]
+Lorsque $c = 0$, l'état $x = 0$ est un point fixe absorbant ($a \cdot 0 \bmod m = 0$), de sorte que la période ne peut excéder $m - 1$. Cette borne $\rho = m - 1$ est atteinte sur $S = \{1, \dots, m-1\}$ si et seulement si $m$ est un nombre premier et $a$ est une \emph{racine primitive modulo $m$}, c'est-à-dire que $a^{(m-1)/q} \not\equiv 1 \pmod m$ pour tout facteur premier $q$ de $m - 1$. Un exemple historique célèbre est le « standard minimal » de Park et Miller (1988) : $m = 2^{31} - 1 = 2\,147\,483\,647$ (nombre premier de Mersenne) et $a = 16\,807 = 7^5$. Bien que supérieur aux pires générateurs des années 1970, sa période $\rho \approx 2{,}15 \times 10^9$ est aujourd'hui épuisée en quelques secondes de calcul sur un processeur moderne !
+\end{remarque}
+
+\subsection{Structure en treillis dans $\R^k$ et phénomène de Marsaglia}
+
+Une période maximale $\rho = m$ garantit uniquement qu'en dimension $k = 1$, l'ensemble des sorties sur un cycle complet est la grille régulière $\{0, 1/m, 2/m, \dots, (m-1)/m\}$. Qu'en est-il en dimension $k \ge 2$ lorsque l'on considère les $k$-uplets de sorties successives $\bm{u}_i = (u_i, u_{i+1}, \dots, u_{i+k-1})^\top \in [0,1)^k$ ?
+
+En 1968, George Marsaglia a mis en évidence un résultat géométrique fondamental, résumé par sa célèbre formule : \emph{« Random numbers fall mainly in the planes »} (les nombres pseudo-aléatoires tombent principalement dans des plans).
+
+\begin{theoreme}[Structure en réseau / treillis d'un LCG -- Marsaglia, 1968]
+\label{thm:marsaglia}
+Considérons un LCG multiplicatif ($c=0$) de module $m$ et de multiplicateur $a$. L'ensemble de tous les vecteurs de $k$ sorties successives possibles sur un cycle complet, prolongé périodiquement à $\R^k$, forme l'intersection de l'hypercube $[0,1)^k$ avec le réseau euclidien (\emph{lattice}) :
+\begin{equation}
+\label{eq:lattice_lcg}
+L_k = \left\{ \bm{v} = \frac{z_1}{m} \bm{e}_1 + \sum_{j=2}^k z_j \bm{b}_j : z_1, \dots, z_k \in \Z \right\},
+\end{equation}
+engendré par la base $\bm{b}_1 = \frac{1}{m}(1, a, a^2, \dots, a^{k-1})^\top$ et $\bm{b}_j = \bm{e}_j = (0,\dots,1,\dots,0)^\top$ pour $j = 2, \dots, k$. En conséquence, tous les points $\bm{u}_i \in [0,1)^k$ sont contenus dans une famille d'hyperplans parallèles équidistants dont le nombre ne dépasse jamais $(k!\, m)^{1/k}$.
+\end{theoreme}
+
+\begin{proof}
+Pour tout état initial $z_1 = x_i \in \Z$, le vecteur non réduit des $k$ états suivants est $(z_1, a z_1, a^2 z_1, \dots, a^{k-1} z_1)^\top = m z_1 \bm{b}_1$. La réduction modulo $m$ de chaque composante $j \in \{2, \dots, k\}$ revient à soustraire un multiple entier $z_j m$ de la $j$-ième coordonnée. Après division par $m$, tout point $\bm{u}_i$ s'écrit donc comme combinaison linéaire à coefficients entiers de $(\bm{b}_1, \bm{e}_2, \dots, \bm{e}_k)$, ce qui prouve~\eqref{eq:lattice_lcg}. La borne $(k!\, m)^{1/k}$ découle du théorème de Minkowski sur les corps convexes appliqué au déterminant du réseau $\det(L_k) = 1/m$.
+\end{proof}
+
+Pour $m = 2^{31}$, la borne théorique de Marsaglia indique qu'en dimension $k = 3$, tous les triplets générés par \emph{n'importe quel} LCG reposent sur au plus $(6 \times 2^{31})^{1/3} \approx 2344$ plans parallèles ; mais si le multiplicateur $a$ est mal choisi, ce nombre peut chuter dramatiquement !
+
+\begin{exemple}[La catastrophe historique du générateur RANDU]
+\label{ex:randu}
+Déployé par IBM dans les années 1960 sur les ordinateurs System/360 et copié sur de nombreuses architectures, le générateur \texttt{RANDU} est le LCG multiplicatif défini par :
+\[
+m = 2^{31}, \qquad a = 65\,539 = 2^{16} + 3, \qquad c = 0, \qquad x_0 \text{ impair}.
+\]
+Ce choix de $a = 2^{16} + 3$ avait été motivé uniquement par la rapidité du calcul binaire sur un registre de 32 bits (un décalage de 16 bits plus trois additions). Or, calculons $a^2$ modulo $2^{31}$ :
+\[
+a^2 = (2^{16} + 3)^2 = 2^{32} + 6 \cdot 2^{16} + 9 = 2 \cdot 2^{31} + 6(a - 3) + 9 \equiv 6a - 9 \pmod{2^{31}}.
+\]
+Par conséquent, pour tout indice $i \ge 1$, trois états consécutifs vérifient l'identité exacte :
+\[
+x_{i+2} \equiv a^2 x_i \equiv (6a - 9) x_i \equiv 6 x_{i+1} - 9 x_i \pmod{2^{31}}.
+\]
+En divisant par $m = 2^{31}$, on obtient que chaque triplet $(u_i, u_{i+1}, u_{i+2}) \in (0,1)^3$ satisfait :
+\begin{equation}
+\label{eq:randu_plans}
+u_{i+2} - 6 u_{i+1} + 9 u_i = k \in \Z.
+\end{equation}
+Puisque $(u_i, u_{i+1}, u_{i+2}) \in (0,1)^3$, l'entier $k = u_{i+2} - 6 u_{i+1} + 9 u_i$ est strictement compris entre $-6$ et $10$, soit $k \in \{-5, -4, \dots, 8, 9\}$. Tous les triplets générés par \texttt{RANDU} dans le cube $[0,1]^3$ sont donc confinés sur \textbf{seulement 15 plans parallèles} séparés par une distance de $1/\sqrt{1^2 + (-6)^2 + 9^2} = 1/\sqrt{118} \approx 0{,}092$, laissant d'immenses tranches du cube totalement vides de points !
+\end{exemple}
+
+\subsection{Le test spectral}
+
+Afin de quantifier rigoureusement la qualité de la structure en treillis d'un LCG (ou d'un MRG) en dimension $k$ sans même générer la suite, Coveyou et MacPherson (1967) ont introduit le \textbf{test spectral}. Soit $L_k^*$ le \emph{réseau dual} de $L_k$, défini par :
+\[
+L_k^* = \left\{ \bm{h} \in \R^k : \bm{h}^\top \bm{v} \in \Z, \;\forall \bm{v} \in L_k \right\} = \left\{ \bm{h} \in \Z^k : h_1 + a h_2 + \dots + a^{k-1} h_k \equiv 0 \pmod m \right\}.
+\]
+À tout vecteur non nul $\bm{h} \in L_k^* \setminus \{\bm{0}\}$ correspond une famille d'hyperplans parallèles d'équation $\bm{h}^\top \bm{u} = z$ ($z \in \Z$) qui recouvre tous les points de $L_k$, et dont la distance inter-plans est $1/\|\bm{h}\|_2$. La distance maximale entre deux hyperplans adjacents parmi toutes les familles possibles en dimension $k$ est donc :
+\begin{equation}
+\label{eq:distance_spectrale}
+d_k = \frac{1}{\ell_k^*}, \qquad \text{où} \qquad \ell_k^* = \min_{\bm{h} \in L_k^* \setminus \{\bm{0}\}} \|\bm{h}\|_2.
+\end{equation}
+Un bon générateur en dimension $k$ est un générateur pour lequel $d_k$ est le plus petit possible (proche de la borne théorique minimale $d_k^*(m) \approx m^{-1/k}$). La figure~\ref{fig:treillis_spectral} illustre géométriquement la distance $d_2$ dans le carré unité $[0,1]^2$.
+
+\begin{figure}[htbp]
+\centering
+\begin{tikzpicture}[scale=4.2]
+    % Cadre du carré unité
+    \draw[thick, black] (0,0) rectangle (1,1);
+    \node[below left, font=\small] at (0,0) {$0$};
+    \node[below, font=\small] at (1,0) {$1$};
+    \node[left, font=\small] at (0,1) {$1$};
+    \node[below, font=\small] at (0.5,-0.08) {$u_i$};
+    \node[left, font=\small] at (-0.08,0.5) {$u_{i+1}$};
+
+    % Droites parallèles de pente -1/2 : 2 u_{i+1} + u_i = k / 4
+    \foreach \c in {0.2, 0.45, 0.7, 0.95, 1.2, 1.45, 1.7} {
+        \pgfmathsetmacro{\xa}{max(0, \c - 1.0)}
+        \pgfmathsetmacro{\ya}{\c - \xa}
+        \pgfmathsetmacro{\xb}{min(1, \c)}
+        \pgfmathsetmacro{\yb}{\c - \xb}
+        \draw[dashed, gray!80, thin] (\xa, \ya) -- (\xb, \yb);
+    }
+
+    % Points du réseau sur ces droites
+    \foreach \x/\y in {
+        0.05/0.15, 0.15/0.05,
+        0.10/0.35, 0.225/0.225, 0.35/0.10,
+        0.10/0.60, 0.25/0.45, 0.40/0.30, 0.55/0.15,
+        0.15/0.80, 0.30/0.65, 0.45/0.50, 0.60/0.35, 0.75/0.20, 0.90/0.05,
+        0.35/0.85, 0.50/0.70, 0.65/0.55, 0.80/0.40, 0.95/0.25,
+        0.60/0.85, 0.75/0.70, 0.90/0.55,
+        0.85/0.85
+    } {
+        \fill[bleuUni] (\x, \y) circle (0.6pt);
+    }
+
+    % Flèche de distance spectrale d_2
+    \draw[<->, thick, briqueChaine] (0.45, 0.50) -- node[above right=-2pt, font=\footnotesize, fill=white, inner sep=1pt] {$d_2 = 1/\|\bm{h}\|_2$} (0.575, 0.625);
+\end{tikzpicture}
+\caption{Structure en treillis des paires $(u_i, u_{i+1})$ d'un LCG dans $[0,1]^2$ et distance spectrale $d_2$ séparant deux hyperplans adjacents.}
+\label{fig:treillis_spectral}
+\end{figure}
+
+%==============================================================================
+\section{Générateurs modernes : MRG, générateurs combinés et $\mathbb{F}_2$-linéaires}
+%==============================================================================
+
+Pour dépasser la limite fondamentale des LCG simples (période bornée par $m$ et structure en treillis pauvre dès que $k \ge 4$), la recherche en simulation a développé deux grandes familles de générateurs modernes : les générateurs récursifs multiples combinés et les générateurs linéaires sur le corps fini $\mathbb{F}_2$.
+
+\subsection{Générateurs récursifs multiples (MRG) et MRG32k3a}
+
+\begin{definition}[Générateur récursif multiple -- MRG]
+Un générateur récursif multiple d'ordre $k$ et de module $m$ est défini par la récurrence linéaire d'ordre $k$ :
+\begin{equation}
+\label{eq:mrg}
+x_i = (a_1 x_{i-1} + a_2 x_{i-2} + \dots + a_k x_{i-k}) \bmod m,
+\end{equation}
+où l'état à l'instant $i$ est le vecteur $\bm{s}_i = (x_{i-k+1}, \dots, x_i)^\top \in \{0, \dots, m-1\}^k$.
+\end{definition}
+
+L'espace d'états non nuls compte $m^k - 1$ éléments. Si $m$ est un nombre premier, la période atteint la borne maximale $\rho = m^k - 1$ si et seulement si le polynôme caractéristique $P(z) = z^k - \sum_{j=1}^k a_j z^{k-j}$ est un \emph{polynôme primitif} sur le corps fini $\mathbb{F}_m$. De plus, sur un cycle complet, tous les $k$-uplets non nuls apparaissent exactement une fois, ce qui garantit une équidistribution parfaite en dimension $k$.
+
+Pour obtenir à la fois une implémentation rapide (peu de coefficients $a_j$ non nuls) et d'excellentes propriétés au test spectral, L'Écuyer (1996, 1999) a proposé de \textbf{combiner plusieurs MRG} de modules premiers distincts. Le générateur de référence en simulation stochastique est **MRG32k3a** (L'Écuyer, 1999), qui combine deux MRG d'ordre $k = 3$ :
+\begin{align*}
+x_{1,i} &= (1\,403\,580\, x_{1,i-2} - 810\,728\, x_{1,i-3}) \bmod m_1, && m_1 = 2^{32} - 209 = 4\,294\,967\,087, \\
+x_{2,i} &= (527\,612\, x_{2,i-1} - 1\,370\,589\, x_{2,i-3}) \bmod m_2, && m_2 = 2^{32} - 22\,853 = 4\,294\,944\,443, \\
+z_i &= (x_{1,i} - x_{2,i}) \bmod m_1, && u_i = \begin{cases} z_i / (m_1 + 1) & \text{si } z_i > 0, \\ m_1 / (m_1 + 1) & \text{si } z_i = 0. \end{cases}
+\end{align*}
+La période de MRG32k3a est $(m_1^3 - 1)(m_2^3 - 1)/2 \approx 2^{191} \approx 3{,}1 \times 10^{57}$, et sa structure en réseau est théoriquement garantie par le test spectral jusqu'en dimension $45$. De plus, comme la transition d'état s'écrit $\bm{s}_{j,i} = \bm{A}_j \bm{s}_{j,i-1} \bmod m_j$ avec $\bm{A}_j \in \Z^{3\times 3}$, on peut sauter directement de $\nu$ pas en avant en précalculant la matrice $\bm{A}_j^\nu \bmod m_j$ par exponentiation rapide en $\mathcal{O}(\log \nu)$ opérations.
+
+\subsection{Générateurs basés sur $\mathbb{F}_2$ : Mersenne Twister et Xoshiro256++}
+
+Plutôt que d'effectuer de l'arithmétique entière modulo un grand nombre premier $m$, les ordinateurs manipulent nativement des mots binaires de $w = 64$ bits via des opérations bit à bit ultra-rapides : le OU exclusif (\texttt{xor}, $\oplus$, qui est l'addition dans $\mathbb{F}_2 = \{0,1\}$), les décalages logiques (\texttt{<<}, \texttt{>>}) et les rotations circulaires (\texttt{rotl}).
+
+\begin{definition}[Générateur linéaire sur $\mathbb{F}_2$]
+Un générateur $\mathbb{F}_2$-linéaire possède un état interne représenté par un vecteur binaire $\bm{s}_i \in \mathbb{F}_2^p$ (par exemple $p = 256$ ou $p = 19\,937$ bits). À chaque étape :
+\[
+\bm{s}_i = \bm{T} \bm{s}_{i-1} \pmod 2, \qquad \bm{y}_i = \bm{O} \bm{s}_i \pmod 2,
+\]
+où $\bm{T} \in \mathbb{F}_2^{p \times p}$ est la matrice de transition binaire et $\bm{O} \in \mathbb{F}_2^{w \times p}$ est la matrice de sortie produisant un mot de $w$ bits converti en flottant $u_i \in [0,1)$. La période atteint $\rho = 2^p - 1$ si et seulement si le polynôme caractéristique de $\bm{T}$ sur $\mathbb{F}_2$ est primitif.
+\end{definition}
+
+Deux représentants majeurs de cette famille doivent être connus :
+\begin{itemize}
+    \item \textbf{Mersenne Twister (\texttt{MT19937}, Matsumoto et Nishimura, 1998)} : longtemps le générateur par défaut de Python, R, MATLAB et des premières versions de Julia. Son état comporte $624$ mots de 32 bits ($p = 19\,937$), offrant une période colossale de $2^{19937} - 1$ et une équidistribution en dimension $623$. Cependant, il souffre de trois défauts pour la simulation moderne : (1) son état occupe $2{,}5$ Ko de mémoire, ce qui alourdit la création de nombreux flux indépendants et dégrade le cache CPU ; (2) sa sortie est purement $\mathbb{F}_2$-linéaire, ce qui le fait échouer aux tests de complexité linéaire et de rang matriciel binaire de \texttt{BigCrush} ; (3) il se remet très lentement d'un état contenant beaucoup de zéros.
+    \item \textbf{\texttt{Xoshiro256++} (Blackman et Vigna, 2018 -- défaut de Julia $\ge 1.7$)} : le nom \emph{Xoshiro} signifie \emph{XOR, shift, rotate}. Son état interne est constitué de seulement $4$ mots de $64$ bits ($p = 256$ bits, soit $32$ octets), avec une période de $2^{256} - 1 \approx 1{,}15 \times 10^{77}$. Sa grande force réside dans l'application d'un \textbf{brouilleur non linéaire} (\emph{scrambler} \texttt{++}) à l'état linéaire avant de produire la sortie de 64 bits :
+    \[
+    y_i = \mathrm{rotl}(s_i[0] + s_i[3],\, 23) + s_i[0] \pmod{2^{64}},
+    \]
+    où les additions $+$ sont effectuées dans $\Z/2^{64}\Z$ (avec retenue). Ce couplage entre une transition linéaire dans $\mathbb{F}_2^{256}$ (qui garantit la période maximale et le saut rapide) et une fonction de sortie arithmétique non linéaire dans $\mathbb{F}_2$ élimine complètement les artefacts linéaires : \texttt{Xoshiro256++} passe l'intégralité de la batterie \texttt{BigCrush} de \texttt{TestU01}, s'exécute en moins d'une nanoseconde par tirage et occupe seulement 32 octets en mémoire.
+\end{itemize}
+
+Le tableau~\ref{tab:comparaison_rng} synthétise les caractéristiques des principaux générateurs étudiés.
+
+\begin{table}[htbp]
+\centering
+\caption{Comparaison des principaux générateurs de nombres pseudo-aléatoires.}
+\label{tab:comparaison_rng}
+\begin{tabularx}{\textwidth}{l l c c X}
+\toprule
+\textbf{Générateur} & \textbf{Famille} & \textbf{Taille d'état} & \textbf{Période $\rho$} & \textbf{Verdict pour la simulation (TestU01)} \\
+\midrule
+\texttt{RANDU} & MLCG ($m=2^{31}$) & 32 bits & $2^{29}$ & Catastrophique (15 plans en 3D), à proscrire absolument. \\
+Park-Miller & MLCG ($m=2^{31}-1$) & 32 bits & $2^{31}-2$ & Obsolète : période trop courte, échoue dès \texttt{SmallCrush}. \\
+\texttt{MRG32k3a} & MRG combiné & 192 bits & $\approx 2^{191}$ & Référence académique, passe tous les tests (\texttt{BigCrush}), flux/sous-flux natifs. \\
+\texttt{MT19937} & $\mathbb{F}_2$-linéaire & 19\,968 bits & $2^{19937}-1$ & État massif (2,5 Ko), échoue aux tests de linéaires sur $\mathbb{F}_2$ dans \texttt{BigCrush}. \\
+\texttt{Xoshiro256++} & $\mathbb{F}_2$ + brouilleur & 256 bits & $2^{256}-1$ & Défaut de Julia (\texttt{Xoshiro}) : ultra-rapide, compact, passe 100\,\% de \texttt{BigCrush}. \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+%==============================================================================
+\section{Tests statistiques empiriques d'uniformité et d'indépendance}
+%==============================================================================
+
+Même lorsqu'un générateur possède une longue période et une bonne structure théorique, il doit être soumis à des tests statistiques empiriques. Tous ces tests formulent l'hypothèse nulle composite :
+\[
+H_0 : U_1, U_2, \dots, U_n \stackrel{\text{i.i.d.}}{\sim} \mathcal{U}(0,1).
+\]
+On calcule une statistique de test $T = T(U_1, \dots, U_n)$ dont la loi sous $H_0$ est connue (exactement ou asymptotiquement), puis la \textbf{valeur-$p$} (\emph{$p$-value}) $p = \Prob_{H_0}(T \ge t_{\text{obs}})$. Une valeur-$p$ très proche de $0$ (ex.\ $p < 10^{-4}$) ou très proche de $1$ ($1 - p < 10^{-4}$, indiquant une régularité suspecte « trop parfaite ») conduit au rejet de $H_0$.
+
+\begin{remarque}[Tests à deux niveaux]
+Sous $H_0$, la valeur-$p$ d'un test continu suit elle-même une loi uniforme $\mathcal{U}(0,1)$. Un test à deux niveaux consiste à exécuter le test de base $N$ fois sur $N$ segments disjoints de longueur $n$, ce qui fournit $N$ valeurs-$p$ notées $p_1, \dots, p_N$, puis à tester si l'échantillon $(p_1, \dots, p_N)$ est distribué selon $\mathcal{U}(0,1)$.
+\end{remarque}
+
+\subsection{Tests d'uniformité marginale (dimension 1)}
+
+\paragraph{1. Test d'adéquation du $\chi^2$ de Pearson.}
+On partitionne l'intervalle $[0,1)$ en $k$ sous-intervalles de même longueur $I_j = [(j-1)/k, j/k)$ pour $j = 1, \dots, k$. Soit $O_j = \sum_{i=1}^n \ind_{\{U_i \in I_j\}}$ l'effectif observé dans la classe $j$. Sous $H_0$, le vecteur $(O_1, \dots, O_k)$ suit une loi multinomiale de paramètres $(n; 1/k, \dots, 1/k)$, de sorte que l'effectif espéré vaut $E_j = n/k$. La statistique de Pearson :
+\begin{equation}
+\label{eq:chi2_uniformite}
+X^2 = \sum_{j=1}^k \frac{(O_j - E_j)^2}{E_j} = \frac{k}{n} \sum_{j=1}^k \left( O_j - \frac{n}{k} \right)^2
+\end{equation}
+converge en loi, lorsque $n \to \infty$ (en pratique dès que $E_j = n/k \ge 5$), vers une loi du khi-deux à $k - 1$ degrés de liberté ($\chi^2_{k-1}$). On rejette $H_0$ au seuil $\alpha$ si $X^2 > \chi^2_{k-1, 1-\alpha}$.
+
+\paragraph{2. Test de Kolmogorov-Smirnov (KS).}
+Contrairement au test du $\chi^2$, le test de Kolmogorov-Smirnov ne nécessite aucun découpage arbitraire en classes. Il compare la fonction de répartition empirique $F_n(u) = \frac{1}{n} \sum_{i=1}^n \ind_{\{U_i \le u\}}$ à la fonction de répartition théorique $F(u) = u$ sur $[0,1]$ via la distance uniforme :
+\[
+D_n = \sup_{u \in [0,1]} |F_n(u) - u| = \max(D_n^+, D_n^-).
+\]
+En triant l'échantillon par ordre croissant pour obtenir les statistiques d'ordre $U_{(1)} \le U_{(2)} \le \dots \le U_{(n)}$, les écarts unilatéraux se calculent exactement par :
+\begin{equation}
+\label{eq:ks_rng}
+D_n^+ = \max_{1 \le i \le n} \left( \frac{i}{n} - U_{(i)} \right), \qquad D_n^- = \max_{1 \le i \le n} \left( U_{(i)} - \frac{i-1}{n} \right).
+\end{equation}
+Sous $H_0$, $\sqrt{n}\, D_n$ converge vers la loi de Kolmogorov (et l'approximation corrigée de Stephens $(\sqrt{n} + 0{,}12 + 0{,}11/\sqrt{n}) D_n$ permet d'évaluer le seuil critique dès $n \ge 10$, par exemple $1{,}358$ pour $\alpha = 0{,}05$).
+
+\subsection{Tests d'indépendance et d'uniformité multidimensionnelle}
+
+Un générateur peut être parfaitement uniforme en dimension $1$ tout en violant grossièrement l'indépendance (par exemple la suite $u_i = (i \bmod m)/m$ a un $\chi^2$ quasi nul mais est déterministe monotone !). On utilise donc des tests sériels et d'indépendance :
+
+\paragraph{1. Test sériel en dimension $d$.}
+On regroupe la suite de longueur $n = m d$ en $m$ vecteurs $d$-dimensionnels \emph{non chevauchants} $\bm{V}_r = (U_{(r-1)d + 1}, \dots, U_{rd})^\top \in [0,1)^d$ pour $r = 1, \dots, m$. On découpe chaque axe en $k$ intervalles égaux, formant $k^d$ hypercubes équiprobables de probabilité $1/k^d$. Sous $H_0$, les effectifs $O_{j_1, \dots, j_d}$ dans ces cellules suivent une loi multinomiale, et la statistique du $\chi^2$ associée suit asymptotiquement une loi $\chi^2_{k^d - 1}$.
+
+\paragraph{2. Test des courses (\emph{Runs Up and Down}).}
+Une \emph{course croissante} (\emph{run up}) ou décroissante (\emph{run down}) est un segment maximal de valeurs consécutives variant de façon monotone. Soit $R$ le nombre total de courses (montantes et descendantes) dans la séquence $(U_1, \dots, U_n)$. On montre par combinatoire sur les permutations de $\{1, \dots, n\}$ que sous $H_0$ (pour $n \ge 20$), le nombre total de courses $R$ suit approximativement une loi normale de moyenne et variance :
+\begin{equation}
+\label{eq:runs_moments}
+\E_{H_0}[R] = \frac{2n - 1}{3}, \qquad \Var_{H_0}(R) = \frac{16n - 29}{90}, \qquad Z = \frac{R - \E_{H_0}[R]}{\sqrt{\Var_{H_0}(R)}} \underset{n\to\infty}{\stackrel{d}{\longrightarrow}} \mathcal{N}(0,1).
+\end{equation}
+
+\paragraph{3. Test d'autocorrélation au délai (\emph{lag}) $\ell$.}
+Pour détecter une dépendance linéaire entre des tirages séparés par un pas $\ell \ge 1$ à partir de l'indice $i_0 \ge 1$, soit $M$ le plus grand entier tel que $i_0 + (M + 1)\ell \le n$. On considère l'estimateur :
+\[
+\hat{\rho}_{i_0, \ell} = \frac{1}{M + 1} \sum_{k=0}^M U_{i_0 + k\ell}\, U_{i_0 + (k+1)\ell} - 0{,}25.
+\]
+Sous $H_0$, comme $\E[U_a U_b] = \E[U_a]\E[U_b] = 1/4$ pour $a \ne b$, on a $\E_{H_0}[\hat{\rho}_{i_0,\ell}] = 0$ et l'on établit (en tenant compte de la covariance entre produits adjacents partageant un facteur commun $U_{i_0 + k\ell}$) :
+\begin{equation}
+\label{eq:autocorr_test}
+\sigma_{\hat{\rho}}^2 = \Var_{H_0}(\hat{\rho}_{i_0, \ell}) = \frac{13M + 7}{144(M + 1)^2}, \qquad Z_\ell = \frac{\hat{\rho}_{i_0, \ell}}{\sigma_{\hat{\rho}}} \underset{M\to\infty}{\stackrel{d}{\longrightarrow}} \mathcal{N}(0,1).
+\end{equation}
+
+\subsection{Les batteries de tests TestU01}
+
+Plutôt que de se limiter aux tests classiques ci-dessus (qui ne détectent que des défauts grossiers), L'Écuyer et Simard (2007) ont rassemblé dans la bibliothèque logicielle \textbf{TestU01} les tests les plus puissants connus (tests d'espacement d'anniversaires de Marsaglia, tests de collision clairsemée, tests de rang de matrices binaires, complexité linéaire de Berlekamp-Massey, marches aléatoires sur graphes). TestU01 propose trois batteries standardisées de difficulté croissante :
+\begin{itemize}
+    \item \texttt{SmallCrush} : 10 tests rapides (~15 secondes CPU) éliminant immédiatement tous les LCG classiques et générateurs jouets ;
+    \item \texttt{Crush} : 96 tests exigeants (~1 heure CPU) ;
+    \item \texttt{BigCrush} : 106 tests très poussés (~4 à 8 heures CPU, consommant près de $2^{38}$ nombres aléatoires). C'est le juge de paix moderne : \texttt{MRG32k3a} et \texttt{Xoshiro256++} le passent haut la main.
+\end{itemize}
+
+Le listing~\ref{lst:tests_rng_julia} montre comment implémenter en Julia les tests du $\chi^2$, de Kolmogorov-Smirnov et d'autocorrélation pour comparer le générateur \texttt{Xoshiro} de Julia à un LCG défectueux.
+
+\begin{lstlisting}[caption={Implémentation des tests d'uniformité et d'autocorrélation en Julia.}, label={lst:tests_rng_julia}]
+using Random, Distributions, Printf
+
+# Générateur LCG jouet (avec mauvaise structure)
+mutable struct MauvaisLCG
+    etat::Int64
+    a::Int64
+    c::Int64
+    m::Int64
+end
+
+function tirage!(rng::MauvaisLCG)
+    rng.etat = mod(rng.a * rng.etat + rng.c, rng.m)
+    return rng.etat / rng.m
+end
+
+# 1. Test du khi-deux d'uniformité sur k classes équiprobables
+function test_chi2_uniformite(u::Vector{Float64}, k::Int=100)
+    n = length(u)
+    effectifs = zeros(Int, k)
+    for x in u
+        idx = min(k, floor(Int, x * k) + 1)
+        effectifs[idx] += 1
+    end
+    attendu = n / k
+    stat_chi2 = sum((o - attendu)^2 / attendu for o in effectifs)
+    pval = ccdf(Chisq(k - 1), stat_chi2)
+    return stat_chi2, pval
+end
+
+# 2. Test d'autocorrélation au délai ell
+function test_autocorrelation(u::Vector{Float64}, ell::Int=1)
+    n = length(u)
+    M = div(n - 1, ell) - 1
+    somme = 0.0
+    for k in 0:M
+        somme += u[1 + k * ell] * u[1 + (k + 1) * ell]
+    end
+    rho_hat = somme / (M + 1) - 0.25
+    sigma_rho = sqrt((13 * M + 7) / (144.0 * (M + 1)^2))
+    z_stat = rho_hat / sigma_rho
+    pval = 2.0 * ccdf(Normal(0.0, 1.0), abs(z_stat))
+    return z_stat, pval
+end
+
+# Comparaison expérimentale sur n = 100_000 tirages
+n = 100_000
+rng_julia = Xoshiro(2026)
+ech_xoshiro = [rand(rng_julia) for _ in 1:n]
+
+lcg_jouet = MauvaisLCG(12345, 65539, 0, 2^31) # RANDU !
+ech_randu = [tirage!(lcg_jouet) for _ in 1:n]
+
+chi2_x, p_chi2_x = test_chi2_uniformite(ech_xoshiro, 100)
+z_x, p_auto_x = test_autocorrelation(ech_xoshiro, 1)
+@printf("Xoshiro256++ : Chi2 = %.2f (p = %.4f), Z_auto = %.2f (p = %.4f)\n",
+        chi2_x, p_chi2_x, z_x, p_auto_x)
+\end{lstlisting}
+
+%==============================================================================
+\section{Gestion des flux et sous-flux dans \texttt{ConcurrentSim.jl}}
+%==============================================================================
+
+Dans une simulation à événements discrets complexe, de multiples processus concurrents consomment des nombres aléatoires : arrivées de différents types de clients, durées de traitement sur plusieurs serveurs, pannes aléatoires, décisions de routage.
+
+\subsection{Le piège du générateur global unique}
+
+Un réflexe fréquent chez le programmeur débutant consiste à appeler \texttt{rand()} ou \texttt{rand(Exponential(theta))} sans spécifier de générateur explicite, ce qui utilise le générateur global de la tâche courante (\texttt{Random.default\_rng()}). Cette pratique est une **erreur méthodologique grave** en simulation à événements discrets pour trois raisons :
+\begin{enumerate}[label=\textbf{\arabic*.}]
+    \item \textbf{Couplage stochastique caché entre processus} : dans \texttt{ConcurrentSim.jl}, l'ordre dans lequel les processus s'exécutent dépend de la chronologie des événements. Si l'on ajoute un serveur supplémentaire (par exemple on passe de $s = 2$ à $s = 3$ guichets), un client commence son service plus tôt, tire sa durée de service dans le générateur global \emph{avant} l'arrivée du client suivant, et décale ainsi toute la séquence pseudo-aléatoire ! Le processus des arrivées s'en trouve modifié alors même que le taux d'arrivée n'a pas changé.
+    \item \textbf{Impossibilité d'appliquer les nombres aléatoires communs (CRN)} : pour comparer équitablement deux configurations système (chapitre~12), il est indispensable que le $j$-ième client arrive exactement au même instant et demande exactement la même quantité de travail dans les deux configurations. Cela exige que chaque source logique d'aléa possède son propre flux dédié (\emph{stream}).
+    \item \textbf{Réplications indépendantes (\emph{substreams})} : lorsque l'on exécute $R$ réplications indépendantes d'un modèle (éventuellement en parallèle avec \texttt{Threads.@threads}), chaque réplication $r \in \{1, \dots, R\}$ doit disposer pour chaque source $s$ d'un sous-flux $\text{RNG}_{r,s}$ garanti sans chevauchement avec les autres.
+\end{enumerate}
+
+\subsection{Architecture de flux dédiés avec \texttt{Xoshiro} et \texttt{ConcurrentSim.jl}}
+
+En Julia, le type concret \texttt{Xoshiro} est extrêmement léger (32 octets) et peut être instancié à la volée pour chaque source d'aléa et chaque réplication, par exemple en dérivant des germes déterministes distincts à partir d'un germe maître $(G_{\text{maitre}}, r, \text{id\_source})$ ou par saut d'état. Le listing~\ref{lst:flux_concurrentsim} présente le patron d'architecture standard que nous adopterons dans tout le reste du cours avec \texttt{ConcurrentSim.jl}.
+
+\begin{lstlisting}[caption={Gestion rigoureuse de flux aléatoires indépendants dans \texttt{ConcurrentSim.jl}.}, label={lst:flux_concurrentsim}]
+using ConcurrentSim, ResumableFunctions, Random, Distributions, Printf
+
+# Structure regroupant un flux Xoshiro distinct par source logique d'aléa
+struct FluxSimulation
+    rng_arrivees::Xoshiro
+    rng_service::Xoshiro
+    rng_patiente::Xoshiro
+end
+
+# Constructeur déterministe pour la réplication `rep` à partir d'un germe maître
+function FluxSimulation(germe_maitre::Int, rep::Int)
+    return FluxSimulation(
+        Xoshiro(germe_maitre + 10_000 * rep + 1),
+        Xoshiro(germe_maitre + 10_000 * rep + 2),
+        Xoshiro(germe_maitre + 10_000 * rep + 3)
+    )
+end
+
+@resumable function parcours_client(sim::Simulation, id::Int, guichet::Resource,
+                                    flux::FluxSimulation, loi_service::Distribution,
+                                    loi_patience::Distribution, nb_servis::Ref{Int})
+    # Tirage de la durée de service et de la patience dès l'arrivée sur leurs flux dédiés
+    duree_srv = rand(flux.rng_service, loi_service)
+    patience  = rand(flux.rng_patiente, loi_patience)
+
+    req = request(guichet)
+    res = @yield req | timeout(sim, patience)
+    if haskey(res, req)
+        @yield timeout(sim, duree_srv)
+        @yield release(guichet)
+        nb_servis[] += 1
+    else
+        cancel(guichet, req) # Abandon de la file d'attente (reneging)
+    end
+end
+
+@resumable function source_arrivees(sim::Simulation, guichet::Resource,
+                                    flux::FluxSimulation, taux_lambda::Float64,
+                                    loi_srv::Distribution, loi_pat::Distribution,
+                                    nb_servis::Ref{Int})
+    loi_inter = Exponential(1.0 / taux_lambda)
+    id = 0
+    while true
+        # Le flux d'arrivées est totalement isolé de l'occupation du guichet !
+        dt = rand(flux.rng_arrivees, loi_inter)
+        @yield timeout(sim, dt)
+        id += 1
+        @process parcours_client(sim, id, guichet, flux, loi_srv, loi_pat, nb_servis)
+    end
+end
+
+function simuler_systeme(nb_guichets::Int, germe::Int, rep::Int; horizon::Float64=500.0)
+    sim = Simulation()
+    guichet = Resource(sim, nb_guichets)
+    flux = FluxSimulation(germe, rep)
+    nb_servis = Ref(0)
+    @process source_arrivees(sim, guichet, flux, 4.0, Gamma(2.0, 0.2), Exponential(1.5), nb_servis)
+    run(sim, horizon)
+    return nb_servis[]
+end
+
+# Comparaison reproductible entre 2 et 3 guichets avec synchronisation exacte des flux
+for c in (2, 3)
+    servis = simuler_systeme(c, 42, 1)
+    @printf("Configuration c = %d guichets (rep 1) : %d clients servis\n", c, servis)
+end
+\end{lstlisting}
+
+On remarque dans le listing~\ref{lst:flux_concurrentsim} une bonne pratique essentielle : les attributs stochastiques propres au client (\texttt{duree\_srv} et \texttt{patience}) sont tirés **dès la création du processus client** (dans l'ordre strict des arrivées) sur leurs flux dédiés respectifs. Ainsi, même si un client abandonne la file d'attente dans la configuration $c = 2$ et est servi dans la configuration $c = 3$, le client suivant recevra exactement la même durée de service et la même patience dans les deux expériences !
+
+%==============================================================================
+\section{Exercices}
+%==============================================================================
+
+\begin{exercice}[Analyse algébrique d'un LCG et théorème de Hull-Dobell]
+Considérons la famille de générateurs congruents linéaires $x_i = (a x_{i-1} + c) \bmod m$ avec $m = 2^{10} = 1024$.
+\begin{enumerate}[label=\alph*)]
+    \item Quelles conditions exactes doivent vérifier les entiers $a \in \{1, \dots, 1023\}$ et $c \in \{1, \dots, 1023\}$ pour que ce générateur atteigne la période maximale $\rho = 1024$ ? Combien existe-t-il de couples $(a, c)$ donnant la période maximale ?
+    \item Supposons que l'on choisisse $c = 0$ (LCG multiplicatif) avec $m = 2^{e}$ ($e \ge 3$) et $x_0$ impair. Montrez que $x_i$ est toujours impair pour tout $i \ge 1$ dès que $a$ est impair, et que la période maximale possible n'est plus que $\rho = 2^{e-2}$ (atteinte lorsque $a \equiv 3 \text{ ou } 5 \pmod 8$).
+    \item Montrez que pour tout LCG de module $m = 2^e$ et de période maximale $\rho = 2^e$, le bit de poids faible $b_i = x_i \bmod 2$ alterne de façon purement déterministe ($0, 1, 0, 1, \dots$) et que les $r$ bits de poids faible ont une période d'au plus $2^r$. Quelle conclusion en tirez-vous sur la qualité des bits de poids faible d'un LCG à module puissance de 2 ?
+\end{enumerate}
+\end{exercice}
+
+\begin{exercice}[Saut rapide (\emph{jump-ahead}) matriciel pour un LCG et un MRG]
+Soit un générateur congruent linéaire $x_i = (a x_{i-1} + c) \bmod m$.
+\begin{enumerate}[label=\alph*)]
+    \item Montrez que la transition sur un pas peut s'écrire sous forme matricielle dans $\Z/m\Z$ :
+    \[
+    \begin{pmatrix} x_i \\ 1 \end{pmatrix} = \begin{pmatrix} a & c \\ 0 & 1 \end{pmatrix} \begin{pmatrix} x_{i-1} \\ 1 \end{pmatrix} \bmod m.
+    \]
+    \item Déduisez-en une méthode permettant de calculer directement l'état $x_{i+\nu}$ à partir de $x_i$ pour $\nu = 10^{12}$ en effectuant au plus $2 \log_2(\nu) \approx 80$ multiplications de matrices $2 \times 2$ modulo $m$.
+    \item Écrivez une fonction Julia \texttt{saut\_lcg(x0::Int64, a::Int64, c::Int64, m::Int64, nu::Int64)} utilisant l'arithmétique \texttt{Int128} pour éviter tout dépassement de capacité (\emph{overflow}) et vérifiez sur un exemple que l'état obtenu après un saut direct de $\nu = 10^5$ pas coïncide exactement avec $10^5$ itérations séquentielles.
+\end{enumerate}
+\end{exercice}
+
+\begin{exercice}[Structure en hyperplans et visualisation 3D]
+Considérons le générateur jouet $x_i = 18 x_{i-1} \bmod 101$ avec $x_0 = 1$.
+\begin{enumerate}[label=\alph*)]
+    \item Vérifiez que $m = 101$ est premier et déterminez la période exacte de ce générateur en calculant l'ordre multiplicatif de $18$ modulo $101$.
+    \item Trouvez un vecteur entier non nul $(h_1, h_2)^\top \in \Z^2$ de norme minimale tel que $h_1 + 18 h_2 \equiv 0 \pmod{101}$. En déduire le nombre de droites parallèles qui recouvrent tous les couples $(u_i, u_{i+1})$ dans $[0,1)^2$ ainsi que la distance spectrale $d_2$.
+    \item Implémentez en Julia le générateur \texttt{RANDU} ($m = 2^{31}$, $a = 65539$, $c = 0$) et vérifiez numériquement sur $10^6$ triplets $(u_i, u_{i+1}, u_{i+2})$ que la quantité $u_{i+2} - 6 u_{i+1} + 9 u_i$ ne prend que des valeurs entières comprises entre $-5$ et $9$.
+\end{enumerate}
+\end{exercice}
+
+\begin{exercice}[Couplage accidentel des flux dans \texttt{ConcurrentSim.jl}]
+On considère un atelier composé de deux postes en série : le Poste~1 (1 machine, durée de traitement $\mathcal{U}(0{,}5,\, 1{,}5)$) suivi du Poste~2 ($c_2$ machines en parallèle, durée de traitement $\mathrm{Exp}(1{,}0)$). Les pièces arrivent selon un processus de Poisson de taux $\lambda = 0{,}8$.
+\begin{enumerate}[label=\alph*)]
+    \item Écrivez une première version naïve sous \texttt{ConcurrentSim.jl} qui utilise un unique objet \texttt{rng = Xoshiro(123)} partagé par les arrivées, le Poste~1 et le Poste~2 (en tirant les durées de traitement uniquement au moment où une machine devient disponible). Montrez qu'en faisant varier $c_2 \in \{1, 2\}$, les instants d'arrivée des pièces changent dès la deuxième pièce !
+    \item Corrigez l'architecture en utilisant une structure à trois flux dédiés (\texttt{rng\_arr}, \texttt{rng\_p1}, \texttt{rng\_p2}) et vérifiez que les instants d'arrivée et les durées au Poste~1 restent rigoureusement identiques au bit près lorsque $c_2$ varie.
+\end{enumerate}
+\end{exercice}

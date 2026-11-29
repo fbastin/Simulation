@@ -1,0 +1,320 @@
+\documentclass[aspectratio=169,10pt]{beamer}
+\input{preamble_beamer.tex}
+
+\title[Semaine 12 : Réduction de la variance (Partie 2)]{Simulation stochastique et à événements discrets}
+\subtitle{Semaine 12 : Techniques de réduction de la variance (Partie 2)\\Nombres aléatoires communs (CRN), stratification et événements rares}
+\author{Département d'informatique et de recherche opérationnelle}
+\date{Automne 2026}
+
+\begin{document}
+
+% Slide 1
+\begin{frame}
+    \titlepage
+\end{frame}
+
+% Slide 2
+\begin{frame}{Plan de la séance}
+    \begin{enumerate}
+        \item \textbf{Nombres aléatoires communs (\emph{Common Random Numbers} — CRN) :}
+        \begin{itemize}
+            \item Comparaison de deux configurations $\Delta = \E[Y_1 - Y_2]$ et corrélation positive
+            \item Le piège de la désynchronisation dans \texttt{ConcurrentSim.jl}
+            \item Architecture de synchronisation parfaite : flux dédiés et pré-génération à l'arrivée
+        \end{itemize}
+        \item \textbf{Échantillonnage stratifié (\emph{Stratified Sampling}) :}
+        \begin{itemize}
+            \item Décomposition de la variance inter-strates et intra-strate
+            \item Allocation proportionnelle vs allocation optimale de Neyman ($n_k \propto p_k \sigma_k$)
+        \end{itemize}
+        \item \textbf{Échantillonnage préférentiel (\emph{Importance Sampling} — IS) :}
+        \begin{itemize}
+            \item Le problème des événements rares ($p \ll 10^{-4}$)
+            \item Changement de mesure $f \to g$, rapport de vraisemblance $L(x) = f(x)/g(x)$ et basculement exponentiel (\emph{exponential tilting})
+        \end{itemize}
+    \end{enumerate}
+\end{frame}
+
+% Slide 3
+\begin{frame}{Nombres aléatoires communs (CRN) : principe fondamental}
+    Objectif : comparer deux systèmes et estimer la différence $\Delta = \mu_1 - \mu_2 = \E[Y_1 - Y_2]$.\\
+    Sur $R$ paires de réplications $(Y_{1,r}, Y_{2,r})$, on pose $D_r = Y_{1,r} - Y_{2,r}$ et $\hat{\Delta}_R = \bar{D}_R$.
+
+    \begin{block}{Variance de la différence}
+        \[
+            \Var(D_r) = \Var(Y_{1,r} - Y_{2,r}) = \Var(Y_1) + \Var(Y_2) - 2\Cov(Y_1, Y_2).
+        \]
+    \end{block}
+
+    \begin{itemize}
+        \item \textbf{Réplications indépendantes :} $\Cov(Y_1, Y_2) = 0 \implies \Var(D_r^{\text{ind}}) = \sigma_1^2 + \sigma_2^2$.
+        \item \textbf{Nombres aléatoires communs (CRN) :} En soumettant les deux systèmes aux \textbf{mêmes aléas} $\bm{U}_r$, on induit $\Cov(Y_1, Y_2) > 0$, d'où :
+        \[
+            \Var(D_r^{\text{CRN}}) = \sigma_1^2 + \sigma_2^2 - 2\sigma_1 \sigma_2 \Corr(Y_1, Y_2) \ll \Var(D_r^{\text{ind}}).
+        \]
+        \item \textbf{Intuition :} « Comparer des pommes avec des pommes » face aux mêmes rafales d'arrivées !
+    \end{itemize}
+\end{frame}
+
+% Slide 4
+\begin{frame}{Garantie mathématique et intervalle de confiance apparié}
+    \begin{block}{Théorème de monotonie conjointe (Chebyshev--Harris)}
+        Si $Y_1 = h_1(\bm{U})$ et $Y_2 = h_2(\bm{U})$ sont toutes deux \textbf{monotones de même sens} (croissantes ou décroissantes) par rapport à chaque composante uniforme $U_j$, alors :
+        \[
+            \Cov\big(h_1(\bm{U}), \, h_2(\bm{U})\big) \ge 0.
+        \]
+    \end{block}
+
+    \begin{exampleblock}{Intervalle de confiance de Student apparié (\emph{Paired-$t$ CI})}
+        Les différences $D_1, D_2, \dots, D_R$ étant i.i.d., avec $S_D^2 = \frac{1}{R-1}\sum_{r=1}^R (D_r - \bar{D}_R)^2$ :
+        \[
+            \mathrm{IC}_{1-\alpha}(\Delta) = \bar{D}_R \pm t_{R-1,\, 1-\alpha/2} \frac{S_D}{\sqrt{R}}.
+        \]
+        Le système 2 est statistiquement meilleur que le système 1 au seuil $\alpha$ si $0 \notin \mathrm{IC}_{1-\alpha}(\Delta)$.
+    \end{exampleblock}
+\end{frame}
+
+% Slide 5
+\begin{frame}{Le piège de la désynchronisation dans \texttt{ConcurrentSim.jl}}
+    \begin{alertblock}{Pourquoi un seul \texttt{rng = Xoshiro(seed)} partagé échoue en SED !}
+        Dès que l'ordre des événements diffère entre les deux configurations (ex.\ $c=1$ vs $c=2$ serveurs), l'ordre des appels à \texttt{rand(rng)} change : un uniforme $U_k$ qui servait à tirer un \textbf{temps inter-arrivée} dans le système 1 sert à tirer une \textbf{durée de service} dans le système 2 !
+    \end{alertblock}
+
+    \centering
+    \vspace{0.15cm}
+    \begin{tikzpicture}[
+        scale=0.88,
+        boxA/.style={rectangle, draw=bleuUni, fill=bleuUni!12, minimum width=1.4cm, minimum height=0.6cm, font=\scriptsize\bfseries},
+        boxS/.style={rectangle, draw=briqueChaine, fill=briqueChaine!12, minimum width=1.4cm, minimum height=0.6cm, font=\scriptsize\bfseries}
+    ]
+        \node[left, font=\scriptsize\bfseries] at (0, 1.3) {Système 1 ($c=1$) :};
+        \node[boxA] at (1.0, 1.3) {$U_1 \to A_1$};
+        \node[boxS] at (2.6, 1.3) {$U_2 \to S_1$};
+        \node[boxA] at (4.2, 1.3) {$U_3 \to A_2$};
+        \node[boxA] at (5.8, 1.3) {$U_4 \to A_3$};
+
+        \node[left, font=\scriptsize\bfseries] at (0, 0.3) {Système 2 ($c=2$) :};
+        \node[boxA] at (1.0, 0.3) {$U_1 \to A_1$};
+        \node[boxS] at (2.6, 0.3) {$U_2 \to S_1$};
+        \node[boxA] at (4.2, 0.3) {$U_3 \to A_2$};
+        \node[boxS] at (5.8, 0.3) {$U_4 \to S_2$};
+
+        \node[right, font=\scriptsize\bfseries, text=briqueChaine] at (6.8, 0.8) {$\implies \Corr(Y_1, Y_2) \approx 0$ !};
+    \end{tikzpicture}
+\end{frame}
+
+% Slide 6
+\begin{frame}{Comment garantir une synchronisation CRN parfaite}
+    \begin{block}{Les 3 règles d'architecture CRN dans \texttt{ConcurrentSim.jl}}
+        \begin{enumerate}
+            \item \textbf{Un générateur distinct par source d'aléa :} Créer \texttt{rng\_arr}, \texttt{rng\_srv}, \texttt{rng\_patience} avec des graines déterministes décalées.
+            \item \textbf{Pré-génération des attributs dès l'arrivée du client :} Tirer les quantiles uniformes $(U_{S,i}, U_{P,i})$ du client $i$ \emph{au moment de sa création} dans le processus générateur et les stocker dans une structure \texttt{SyncedCustomer}.
+            \item \textbf{Transformation par inversion $F^{-1}(U)$ au moment de l'action :} Lorsqu'il accède au serveur, le client $i$ évalue \texttt{quantile(dist\_s, cust.u\_service)}.
+        \end{enumerate}
+    \end{block}
+    Ainsi, quel que soit l'ordre dans lequel les clients obtiennent un serveur ou abandonnent, \textbf{le client $i$ possède exactement les mêmes caractéristiques dans les deux systèmes} !
+\end{frame}
+
+% Slide 7
+\begin{frame}[fragile]{Implémentation CRN synchronisée dans \texttt{ConcurrentSim.jl}}
+\begin{lstlisting}
+struct SyncedCustomer
+    id::Int; u_service::Float64; u_patience::Float64
+end
+
+@resumable function synced_generator(sim::Simulation, srv::Resource,
+                                     dist_a::Distribution, dist_s::Distribution,
+                                     max_wait::Float64, rng_a::AbstractRNG,
+                                     rng_s::AbstractRNG, rng_p::AbstractRNG,
+                                     waits::Vector{Float64})
+    id = 0
+    while true
+        @yield timeout(sim, quantile(dist_a, rand(rng_a)))
+        id += 1
+        # Pre-attribution immediate des aleas au client id
+        cust = SyncedCustomer(id, rand(rng_s), rand(rng_p))
+        @process synced_client_proc(sim, srv, cust, dist_s, max_wait, waits)
+    end
+end
+\end{lstlisting}
+\end{frame}
+
+% Slide 8
+\begin{frame}{Échantillonnage stratifié (\emph{Stratified Sampling})}
+    Soit $\{\Omega_1, \dots, \Omega_K\}$ une partition de l'espace de probabilité suivant une variable auxiliaire $Z$, de probabilités connues $p_k = \Prob(Z \in \Omega_k)$ ($\sum_{k=1}^K p_k = 1$).
+    \begin{itemize}
+        \item Moyenne et variance conditionnelles dans la strate $k$ : $\mu_k = \E[Y \mid \Omega_k]$, $\sigma_k^2 = \Var(Y \mid \Omega_k)$.
+        \item Décomposition de la variance totale :
+        \[
+            \Var(Y) = \underbrace{\sum_{k=1}^K p_k \sigma_k^2}_{\text{variance intra-strate}} + \underbrace{\sum_{k=1}^K p_k (\mu_k - \mu)^2}_{\text{variance inter-strates}}.
+        \]
+        \item En fixant déterministement $n_k$ tirages dans la strate $k$ ($\sum_{k=1}^K n_k = n$) :
+        \[
+            \hat{\mu}_{\text{strat}} = \sum_{k=1}^K p_k \bar{Y}_k, \qquad \Var(\hat{\mu}_{\text{strat}}) = \sum_{k=1}^K p_k^2 \frac{\sigma_k^2}{n_k}.
+        \]
+    \end{itemize}
+\end{frame}
+
+% Slide 9
+\begin{frame}{Allocation proportionnelle vs Allocation optimale de Neyman}
+    Comment choisir $(n_1, \dots, n_K)$ sous la contrainte $\sum_{k=1}^K n_k = n$ ?
+    \begin{columns}[T]
+        \begin{column}{0.47\textwidth}
+            \begin{block}{1. Allocation proportionnelle}
+                On pose $n_k = n \, p_k$ :
+                \[
+                    \Var(\hat{\mu}_{\text{prop}}) = \frac{1}{n} \sum_{k=1}^K p_k \sigma_k^2 \le \frac{\Var(Y)}{n}.
+                \]
+                Élimine intégralement la variance inter-strates $\sum p_k (\mu_k - \mu)^2$, sans avoir besoin de connaître les $\sigma_k$ !
+            \end{block}
+        \end{column}
+        \begin{column}{0.49\textwidth}
+            \begin{exampleblock}{2. Allocation optimale de Neyman}
+                On sur-échantillonne les strates les plus dispersées :
+                \[
+                    n_k^* = n \, \frac{p_k \sigma_k}{\sum_{j=1}^K p_j \sigma_j}.
+                \]
+                Variance minimale :
+                \[
+                    \Var(\hat{\mu}_{\text{Neyman}}) = \frac{1}{n}\left(\sum_{k=1}^K p_k \sigma_k\right)^2 \le \Var(\hat{\mu}_{\text{prop}}).
+                \]
+            \end{exampleblock}
+        \end{column}
+    \end{columns}
+\end{frame}
+
+% Slide 10
+\begin{frame}{Simulation d'événements rares : pourquoi Monte-Carlo échoue}
+    On souhaite estimer une probabilité très faible $p = \Prob(\bm{X} \in A) = \E_f[\ind\{\bm{X} \in A\}]$ (ex.\ $p = 10^{-6}$, probabilité de débordement d'un routeur ou de ruine).
+    \begin{itemize}
+        \item Estimateur brut : $\hat{p}_{\text{MC}} = \frac{1}{R}\sum_{r=1}^R \ind\{\bm{X}_r \in A\}$.
+        \item \textbf{Erreur relative (coefficient de variation de l'estimateur) :}
+        \[
+            \mathrm{RE}(\hat{p}_{\text{MC}}) = \frac{\sqrt{p(1-p)/R}}{p} \approx \frac{1}{\sqrt{R \, p}}.
+        \]
+        \item Pour obtenir une erreur relative de $5\,\%$ lorsque $p = 10^{-6}$, il faut :
+        \[
+            R \approx \frac{1}{0{,}05^2 \times 10^{-6}} = \mathbf{400\,000\,000 \text{ réplications !}}
+        \]
+    \end{itemize}
+\end{frame}
+
+% Slide 11
+\begin{frame}{Échantillonnage préférentiel (\emph{Importance Sampling} — IS)}
+    Idée : simuler le système sous une \textbf{nouvelle densité de probabilité $g(\bm{x})$} sous laquelle l'événement rare devient fréquent, et corriger le biais par le \textbf{rapport de vraisemblance} $L(\bm{x}) = \dfrac{f(\bm{x})}{g(\bm{x})}$.
+
+    \begin{block}{Théorème du changement de mesure}
+        Si $g(\bm{x}) > 0$ partout où $h(\bm{x})f(\bm{x}) \neq 0$, alors :
+        \[
+            \mu = \E_f[h(\bm{X})] = \int h(\bm{x}) \frac{f(\bm{x})}{g(\bm{x})} g(\bm{x})\dd \bm{x} = \E_g\big[h(\bm{X}) L(\bm{X})\big].
+        \]
+        Pour $\bm{X}_1, \dots, \bm{X}_R \stackrel{\text{i.i.d.}}{\sim} g$, l'estimateur $\hat{\mu}_{\text{IS}} = \dfrac{1}{R}\displaystyle\sum_{r=1}^R h(\bm{X}_r) L(\bm{X}_r)$ est \textbf{sans biais} et :
+        \[
+            \Var_g\big(h(\bm{X}) L(\bm{X})\big) = \E_f\big[h(\bm{X})^2 L(\bm{X})\big] - \mu^2.
+        \]
+    \end{block}
+\end{frame}
+
+% Slide 12
+\begin{frame}{Basculement exponentiel (\emph{Exponential Tilting})}
+    Comment choisir la densité d'importance $g(\bm{x})$ ? Par \textbf{basculement exponentiel} de paramètre $\theta$ :
+    \[
+        g_\theta(x) = \frac{e^{\theta x}}{M_X(\theta)} f(x) = e^{\theta x - \psi(\theta)} f(x), \qquad \text{où } \psi(\theta) = \ln \E_f[e^{\theta X}].
+    \]
+    \begin{itemize}
+        \item Rapport de vraisemblance d'une variable : $L_\theta(x) = \dfrac{f(x)}{g_\theta(x)} = e^{\psi(\theta) - \theta x}$.
+        \item \textbf{Cas de la loi exponentielle $f(x) = \lambda e^{-\lambda x}$ :}
+        \[
+            g_\theta(x) = (\lambda - \theta) e^{-(\lambda - \theta)x} \implies \text{Loi exponentielle de nouveau taux } \tilde{\lambda} = \lambda - \theta.
+        \]
+        \item \textbf{Règle du point de selle :} Pour estimer $\Prob(\sum_{i=1}^n X_i \ge a)$ avec $a \gg n\E_f[X]$, on choisit $\theta^* > 0$ tel que la nouvelle moyenne égale la cible : $\E_{\theta^*}\big[\sum_{i=1}^n X_i\big] = n \psi'(\theta^*) = a$.
+    \end{itemize}
+\end{frame}
+
+% Slide 13
+\begin{frame}{Application : Débordement de tampon dans une file $M/M/1$}
+    Soit une file $M/M/1$ stable ($\lambda < \mu$, donc $\rho = \lambda/\mu < 1$) partant de $N(0) = 1$.\\
+    On cherche la probabilité très rare $p_B$ que la file atteigne le seuil $B \gg 1$ avant de revenir à $0$.
+    \begin{columns}[T]
+        \begin{column}{0.48\textwidth}
+            \begin{alertblock}{Mesure originale $(\lambda, \mu)$}
+                \begin{itemize}
+                    \item Probabilité de monter : $p_{\uparrow} = \dfrac{\lambda}{\lambda + \mu} < \dfrac{1}{2}$.
+                    \item La file dérive vers $0$ : atteindre $B = 25$ pour $\rho = 0{,}4$ arrive avec probabilité $p_{25} \approx 1{,}7 \times 10^{-10}$ !
+                \end{itemize}
+            \end{alertblock}
+        \end{column}
+        \begin{column}{0.48\textwidth}
+            \begin{exampleblock}{Mesure basculée $(\tilde{\lambda}, \tilde{\mu}) = (\mu, \lambda)$}
+                \begin{itemize}
+                    \item On échange $\lambda$ et $\mu$ : $q_{\uparrow} = \dfrac{\mu}{\lambda + \mu} > \dfrac{1}{2}$.
+                    \item La file dérive vers $B$ !
+                    \item Rapport de vraisemblance en $n = B$ :
+                    \[
+                        L_{\text{traj}} = \left(\frac{\lambda}{\mu}\right)^{\!n_{\uparrow} - n_{\downarrow}} = \rho^{B - 1}.
+                    \]
+                \end{itemize}
+            \end{exampleblock}
+        \end{column}
+    \end{columns}
+\end{frame}
+
+% Slide 14
+\begin{frame}[fragile]{Implémentation Julia : Débordement $M/M/1$ par Importance Sampling}
+\begin{lstlisting}
+function mm1_overflow_is(lambda::Float64, mu::Float64, B::Int, R::Int = 20_000, seed::Int = 42)
+    rng = Xoshiro(seed)
+    p_up = lambda / (lambda + mu)         # Loi originale
+    q_up = mu / (lambda + mu)             # Loi d'importance (echange lambda <-> mu)
+    lr_up = p_up / q_up
+    lr_down = (1.0 - p_up) / (1.0 - q_up)
+
+    estimates = zeros(Float64, R)
+    for r in 1:R
+        n = 1; lr = 1.0
+        while 0 < n < B
+            if rand(rng) < q_up
+                n += 1; lr *= lr_up
+            else
+                n -= 1; lr *= lr_down
+            end
+        end
+        estimates[r] = (n == B) ? lr : 0.0
+    end
+    return (p_is = mean(estimates), se_is = std(estimates) / sqrt(R))
+end
+\end{lstlisting}
+\end{frame}
+
+% Slide 15
+\begin{frame}{Synthèse générale des techniques de réduction de la variance}
+    \begin{table}
+        \centering
+        \footnotesize
+        \renewcommand{\arraystretch}{1.3}
+        \begin{tabular}{l l l c}
+            \toprule
+            \textbf{Technique} & \textbf{Idée maîtresse} & \textbf{Cas d'utilisation idéal} & \textbf{VRF typique} \\
+            \midrule
+            \textbf{Antithétiques (AV)} & Coupler $U$ et $1 - U$ & Réponse monotone, inversion $F^{-1}(U)$ & $1{,}5$ à $4$ \\
+            \textbf{Contrôle (CV)} & Soustraire $\bm{\beta}^\top(\bm{C} - \bm{\mu}_C)$ & Forte corrélation avec moyennes d'entrées & $2$ à $10+$ \\
+            \textbf{Conditionnel (CMC)} & Remplacer $Y$ par $\E[Y \mid Z]$ & Sous-problème analytiquement intégrable & $2$ à $50+$ \\
+            \textbf{Aléas communs (CRN)} & Comparer $Y_1(\bm{U}) - Y_2(\bm{U})$ & Comparaison de 2 ou plusieurs systèmes & $3$ à $50+$ \\
+            \textbf{Stratification} & Fixer $n_k$ par strate $\Omega_k$ & Variable globale $Z$ de loi connue $p_k$ & $1{,}5$ à $8$ \\
+            \textbf{Préférentiel (IS)} & Biaiser $f \to g$, poids $f/g$ & Événements rares ($p \le 10^{-4}$) & $10^2$ à $10^6+$ \\
+            \bottomrule
+        \end{tabular}
+    \end{table}
+\end{frame}
+
+% Slide 16
+\begin{frame}{Résumé de la Semaine 12}
+    \begin{itemize}
+        \item \textbf{Nombres aléatoires communs (CRN) :} Toujours utiliser CRN pour comparer des configurations ($\Var(Y_1 - Y_2) = \sigma_1^2 + \sigma_2^2 - 2\Cov(Y_1, Y_2)$).
+        \item \textbf{Synchronisation dans \texttt{ConcurrentSim.jl} :} Séparer les flux \texttt{Xoshiro} par source d'aléa et pré-attribuer les quantiles uniformes à chaque client dès son arrivée.
+        \item \textbf{Stratification :} L'allocation proportionnelle ($n_k = n p_k$) supprime la variance inter-strates ; l'allocation de Neyman ($n_k \propto p_k \sigma_k$) minimise la variance globale.
+        \item \textbf{Importance Sampling (IS) :} Indispensable pour les événements rares ; le basculement exponentiel déplace le centre de gravité de la distribution vers la zone rare tout en garantissant l'absence de biais grâce au rapport de vraisemblance $L = f/g$.
+    \end{itemize}
+\end{frame}
+
+\end{document}

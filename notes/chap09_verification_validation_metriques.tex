@@ -1,0 +1,625 @@
+\chapter{Vérification, validation et collecte de métriques dans \texttt{ConcurrentSim.jl}}
+\label{chap:verif_valid_metriques}
+
+\section{Introduction : crédibilité d'un modèle de simulation}
+
+La construction d'un simulateur à événements discrets (SED) sophistiqué en Julia avec \texttt{ConcurrentSim.jl} ne garantit nullement, à elle seule, que les résultats numériques produits soient dignes de confiance pour la prise de décision. En ingénierie des systèmes et en recherche opérationnelle, un modèle de simulation n'a de valeur que s'il est \emph{crédible}. Cette crédibilité repose sur trois activités distinctes mais interdépendantes, formalisées notamment par le paradigme de Sargent : la qualification du modèle conceptuel, la vérification logicielle et la validation opérationnelle.
+
+\begin{definition}[Modèle conceptuel, vérification et validation]
+Soit un système réel (ou projeté) que l'on souhaite étudier par simulation :
+\begin{enumerate}[label=\arabic*.]
+    \item \textbf{Modélisation conceptuelle et qualification :} Le \emph{modèle conceptuel} est l'abstraction mathématique, logique et stochastique du système réel (hypothèses sur les lois d'arrivée, règles de priorité, capacités, mécanismes de panne). Sa \emph{qualification} consiste à justifier que ces hypothèses sont adéquates au regard des objectifs de l'étude.
+    \item \textbf{Vérification logicielle (\emph{Verification}) :} Processus consistant à s'assurer que la traduction du modèle conceptuel en programme informatique (le code Julia utilisant \texttt{ConcurrentSim.jl}) est exacte et exempte de bogues logiques ou numériques. En résumé : \emph{« construire le modèle correctement »} (\emph{building the model right}).
+    \item \textbf{Validation opérationnelle (\emph{Validation}) :} Processus consistant à déterminer si le modèle informatique, une fois vérifié, reproduit le comportement du système de référence avec une précision suffisante pour l'objectif visé. En résumé : \emph{« construire le bon modèle »} (\emph{building the right model}).
+\end{enumerate}
+\end{definition}
+
+La figure~\ref{fig:sargent_cycle} illustre le cycle de Sargent reliant le système étudié, le modèle conceptuel et le simulateur informatique.
+
+\begin{figure}[htbp]
+\centering
+\begin{tikzpicture}[
+    node distance=2.8cm and 3.8cm,
+    box/.style={rectangle, draw=bleuUni, thick, fill=grisFond, rounded corners, minimum width=3.8cm, minimum height=1.2cm, align=center, font=\bfseries\small},
+    arrow/.style={-{Stealth[length=3mm]}, thick, bleuUni},
+    darrow/.style={{Stealth[length=3mm]}-{Stealth[length=3mm]}, thick, violetMotCle, dashed}
+]
+    \node[box] (sys) at (0, 2.6) {Système réel\\(ou système cible)};
+    \node[box] (conc) at (-3.8, 0) {Modèle conceptuel\\(spécification logique)};
+    \node[box] (comp) at (3.8, 0) {Modèle informatique\\(code \texttt{ConcurrentSim.jl})};
+
+    \draw[arrow] (sys) to[bend right=18] node[midway, left, align=right, font=\footnotesize] {Abstraction\\et hypothèses} (conc);
+    \draw[darrow] (sys) to[bend left=12] node[midway, right, font=\footnotesize] {Qualification} (conc);
+
+    \draw[arrow] (conc) to[bend left=15] node[midway, above, font=\footnotesize] {Programmation} (comp);
+    \draw[darrow] (conc) to[bend right=15] node[midway, below, font=\footnotesize\bfseries] {Vérification logicielle} (comp);
+
+    \draw[darrow] (comp) to[bend right=18] node[midway, right, align=left, font=\footnotesize\bfseries] {Validation\\opérationnelle} (sys);
+
+    \node[draw=grisCadre, fill=white, inner sep=4pt, font=\footnotesize] at (0, 1.1) {Données, traces et lois théoriques};
+\end{tikzpicture}
+\caption{Triangle de crédibilité de Sargent : distinction entre qualification, vérification et validation.}
+\label{fig:sargent_cycle}
+\end{figure}
+
+Dans un processus stochastique simulé, la distinction entre un bogue de programmation (erreur de vérification) et le bruit statistique inhérent aux générateurs pseudo-aléatoires est particulièrement subtile. Par exemple, un oubli de libération de ressource dans une branche conditionnelle rare, ou un calcul erroné de moyenne temporelle, ne provoquera aucune erreur d'exécution (\emph{exception}) en Julia, mais faussera systématiquement les estimateurs de performance. Ce chapitre présente d'abord les méthodes rigoureuses de collecte de métriques (à temps discret et à temps continu), puis les techniques de vérification logicielle et enfin la validation par confrontation avec les théorèmes fondamentaux de la théorie des files d'attente.
+
+\section{Collecte de métriques : temps discret contre temps continu}
+
+Dans une simulation à événements discrets, les grandeurs observées se divisent en deux catégories mathématiques fondamentales, qui exigent des mécanismes d'accumulation distincts.
+
+\subsection{Métriques d'observation à temps discret}
+
+\begin{definition}[Métrique à temps discret (\emph{Tally} ou \emph{Observation-based metric})]
+Une métrique à temps discret est une suite de variables aléatoires $\{Y_1, Y_2, \dots, Y_n\}$ indexée par le numéro d'entité ou d'événement (par exemple, le temps d'attente en file $W_{q,i}$ du $i$-ème client, son temps de séjour total $W_i$, ou le coût d'une commande). La moyenne empirique sur $n$ observations est définie par :
+\begin{equation}
+    \bar{Y}_n = \frac{1}{n} \sum_{i=1}^n Y_i,
+    \label{eq:discrete_metric}
+\end{equation}
+et la variance empirique sans biais par :
+\begin{equation}
+    S_Y^2(n) = \frac{1}{n-1} \sum_{i=1}^n (Y_i - \bar{Y}_n)^2.
+\end{equation}
+\end{definition}
+
+Chaque observation $Y_i$ possède le même poids $1/n$ dans l'estimateur $\bar{Y}_n$. L'enregistrement s'effectue ponctuellement dans la coroutine du processus concerné (par exemple, immédiatement après l'obtention de la ressource pour mesurer $W_{q,i} = t_{\text{obtention}} - t_{\text{arrivée}}$).
+
+\subsection{Métriques d'état à temps continu}
+
+À l'inverse, certaines variables décrivent l'état instantané du système à tout instant $t \in [0, T]$ du temps continu de simulation : le nombre de clients dans la file $Q(t)$, le nombre total de clients dans le système $N(t)$, ou le nombre de serveurs occupés $B(t) \in \{0, 1, \dots, c\}$.
+
+\begin{definition}[Métrique à temps continu (\emph{Time-persistent} ou \emph{Time-weighted metric})]
+Soit $\{Q(t) : t \in [0, T]\}$ un processus stochastique à trajectoires constantes par morceaux (continues à droite avec limites à gauche, \emph{càdlàg}), dont les sauts se produisent aux instants d'événements $0 = t_0 \le t_1 \le t_2 \le \dots \le t_m \le T$. La moyenne temporelle de $Q$ sur l'horizon $[0, T]$ est définie par l'intégrale temporelle :
+\begin{equation}
+    \bar{Q}(T) = \frac{1}{T} \int_0^T Q(t) \dd t.
+    \label{eq:continuous_metric}
+\end{equation}
+Puisque $Q(t)$ est constant et égal à $Q(t_k)$ sur chaque sous-intervalle $[t_k, t_{k+1}[$ (en posant $t_{m+1} = T$), cette intégrale se réduit exactement à une somme pondérée par les durées de séjour dans chaque état :
+\begin{equation}
+    \bar{Q}(T) = \frac{1}{T} \sum_{k=0}^m Q(t_k) \, (t_{k+1} - t_k).
+    \label{eq:continuous_metric_sum}
+\end{equation}
+\end{definition}
+
+De même, la proportion du temps passée par le processus $Q(t)$ dans un état particulier $j \in \N$ sur $[0, T]$ est une moyenne temporelle de fonction indicatrice :
+\begin{equation}
+    \hat{p}_j(T) = \frac{1}{T} \int_0^T \ind\{Q(t) = j\} \dd t = \frac{1}{T} \sum_{k=0}^m \ind\{Q(t_k) = j\} (t_{k+1} - t_k).
+\end{equation}
+
+\subsection{Le piège de l'échantillonnage naïf aux instants d'événements}
+
+Une erreur fréquente lors de l'écriture d'un premier simulateur consiste à relever la valeur de $Q(t_k)$ à chaque arrivée ou départ (soit $m$ événements) et à calculer la moyenne arithmétique simple $\frac{1}{m}\sum_{k=1}^m Q(t_k)$ au lieu de l'intégrale~\eqref{eq:continuous_metric_sum}.
+
+\begin{remarque}[Biais de l'échantillonnage aux instants d'événements]
+L'estimateur naïf $\frac{1}{m}\sum_{k=1}^m Q(t_k)$ attribue le même poids $1/m$ à un état qui dure $0{,}001$~seconde qu'à un état qui dure $100$~secondes. Or, dans la plupart des systèmes de files d'attente (par exemple lorsque le taux de départ croît avec le nombre de serveurs occupés, ou lors de rafales d'arrivées), la fréquence des événements est plus élevée lorsque le système est congestionné que lorsqu'il est vide. Par conséquent, échantillonner l'état uniquement aux instants d'événements sans pondérer par $(t_{k+1} - t_k)$ surestime systématiquement la congestion moyenne !
+\end{remarque}
+
+\begin{exemple}[Contre-exemple numérique explicite]
+Considérons un système observé sur $T = 10$~minutes, initialement vide ($Q(0) = 0$) :
+\begin{itemize}
+    \item En $t_1 = 8{,}0$, un premier client arrive : $Q(8{,}0) = 1$.
+    \item En $t_2 = 8{,}5$, un second client arrive pendant que le premier est encore là : $Q(8{,}5) = 2$.
+    \item En $t_3 = 9{,}0$, le premier client termine : $Q(9{,}0) = 1$.
+    \item En $t_4 = 9{,}5$, le second client termine : $Q(9{,}5) = 0$, et le système reste vide jusqu'à $T = 10$.
+\end{itemize}
+La moyenne temporelle exacte par la formule~\eqref{eq:continuous_metric_sum} vaut :
+\[
+    \bar{Q}(10) = \frac{0 \times (8{,}0 - 0) + 1 \times (8{,}5 - 8{,}0) + 2 \times (9{,}0 - 8{,}5) + 1 \times (9{,}5 - 9{,}0) + 0 \times (10{,}0 - 9{,}5)}{10} = \frac{2{,}0}{10} = 0{,}20.
+\]
+En revanche, la moyenne arithmétique naïve des valeurs après les 4 événements ($1, 2, 1, 0$) donne $(1+2+1+0)/4 = 1{,}00$, soit une erreur relative de $+400\,\%$ !
+\end{exemple}
+
+\subsection{Mise à jour incrémentale de l'aire en complexité $\mathcal{O}(1)$}
+
+Pour évaluer~\eqref{eq:continuous_metric_sum} dans \texttt{ConcurrentSim.jl} sans stocker l'historique complet des trajectoires en mémoire, on maintient un accumulateur d'aire (\texttt{area}), la dernière valeur connue de l'état (\texttt{last\_val}) et l'instant de la dernière mise à jour (\texttt{last\_time}).
+
+\begin{algorithme}[Moniteur à pondération temporelle incrémentale]
+\label{algo:time_weighted_monitor}
+\begin{enumerate}[label=\textbf{Étape \arabic* :}, leftmargin=2.2cm]
+    \item \textbf{Initialisation ($t = t_0$) :} Poser $\texttt{area} \leftarrow 0.0$, $\texttt{last\_time} \leftarrow t_0$, $\texttt{last\_val} \leftarrow Q(t_0)$.
+    \item \textbf{À chaque changement d'état à l'instant $t_{\text{now}} = \texttt{now(sim)}$ vers la nouvelle valeur $q_{\text{new}}$ :}
+    \begin{enumerate}[label=(\alph*)]
+        \item Accumuler le rectangle écoulé depuis le dernier changement :
+        \[
+            \texttt{area} \mathrel{+}= \texttt{last\_val} \cdot (t_{\text{now}} - \texttt{last\_time}).
+        \]
+        \item Mettre à jour l'horodatage et l'état courant :
+        \[
+            \texttt{last\_time} \leftarrow t_{\text{now}}, \qquad \texttt{last\_val} \leftarrow q_{\text{new}}.
+        \]
+    \end{enumerate}
+    \item \textbf{Clôture à la fin de la simulation ($t = T$) :} Avant de calculer $\bar{Q}(T) = \texttt{area} / (T - t_0)$, effectuer une dernière mise à jour en $t_{\text{now}} = T$ (avec $q_{\text{new}} = \texttt{last\_val}$) afin d'intégrer le dernier palier $[t_m, T]$.
+\end{enumerate}
+\end{algorithme}
+
+La figure~\ref{fig:area_monitor} illustre géométriquement cette décomposition en rectangles élémentaires.
+
+\begin{figure}[htbp]
+\centering
+\begin{tikzpicture}[scale=1.05]
+    % Axes
+    \draw[-{Stealth[length=2.5mm]}, thick] (0,0) -- (10.5,0) node[right] {$t$};
+    \draw[-{Stealth[length=2.5mm]}, thick] (0,0) -- (0,3.6) node[above] {$Q(t)$};
+
+    % Rectangles d'aire
+    \fill[bleuUni!15] (1.2,0) rectangle (3.0,1.0);
+    \fill[bleuUni!25] (3.0,0) rectangle (4.8,2.0);
+    \fill[bleuUni!35] (4.8,0) rectangle (6.2,3.0);
+    \fill[bleuUni!25] (6.2,0) rectangle (8.0,2.0);
+    \fill[bleuUni!15] (8.0,0) rectangle (9.5,1.0);
+
+    % Lignes verticales pointillées
+    \foreach \x/\y in {1.2/1.0, 3.0/2.0, 4.8/3.0, 6.2/3.0, 8.0/2.0, 9.5/1.0} {
+        \draw[dashed, gray] (\x,0) -- (\x,\y);
+    }
+
+    % Trajectoire en escalier
+    \draw[very thick, bleuUni] (0,0) -- (1.2,0);
+    \draw[very thick, bleuUni] (1.2,1.0) -- (3.0,1.0);
+    \draw[very thick, bleuUni] (3.0,2.0) -- (4.8,2.0);
+    \draw[very thick, bleuUni] (4.8,3.0) -- (6.2,3.0);
+    \draw[very thick, bleuUni] (6.2,2.0) -- (8.0,2.0);
+    \draw[very thick, bleuUni] (8.0,1.0) -- (9.5,1.0);
+
+    % Points de saut
+    \foreach \x/\y in {0/0, 1.2/1.0, 3.0/2.0, 4.8/3.0, 6.2/2.0, 8.0/1.0} {
+        \fill[bleuUni] (\x,\y) circle (2pt);
+    }
+
+    % Labels axes
+    \node[below] at (0,0) {$0$};
+    \node[below] at (1.2,0) {$t_1$};
+    \node[below] at (3.0,0) {$t_2$};
+    \node[below] at (4.8,0) {$t_3$};
+    \node[below] at (6.2,0) {$t_4$};
+    \node[below] at (8.0,0) {$t_5$};
+    \node[below] at (9.5,0) {$T$};
+
+    \node[left] at (0,1.0) {$1$};
+    \node[left] at (0,2.0) {$2$};
+    \node[left] at (0,3.0) {$3$};
+
+    \node[font=\footnotesize, align=center] at (3.9, 1.0) {$Q(t_2)(t_3 - t_2)$};
+    \node[font=\footnotesize, align=center] at (5.5, 1.5) {$Q(t_3)(t_4 - t_3)$};
+    \node[font=\footnotesize, align=center, text=briqueChaine] at (8.75, 1.55) {Dernier palier\\$[t_5, T]$};
+    \draw[-{Stealth[length=2mm]}, briqueChaine] (8.75, 1.25) -- (8.75, 0.65);
+\end{tikzpicture}
+\caption{Intégration exacte par morceaux d'un processus d'état $Q(t)$ sur $[0, T]$.}
+\label{fig:area_monitor}
+\end{figure}
+
+Voici l'implémentation idiomatique en Julia de ces deux structures de collecte :
+
+\begin{lstlisting}[caption={Moniteurs à temps discret (\texttt{DiscreteTally}) et à temps continu (\texttt{TimeWeightedMonitor}).}]
+mutable struct DiscreteTally
+    n::Int
+    sum_y::Float64
+    sum_sq::Float64
+    DiscreteTally() = new(0, 0.0, 0.0)
+end
+
+function record!(m::DiscreteTally, y::Real)
+    m.n += 1
+    yf = Float64(y)
+    m.sum_y += yf
+    m.sum_sq += yf^2
+    return nothing
+end
+
+mean_value(m::DiscreteTally) = m.n > 0 ? m.sum_y / m.n : NaN
+var_value(m::DiscreteTally) = m.n > 1 ? (m.sum_sq - m.n * mean_value(m)^2) / (m.n - 1) : NaN
+
+mutable struct TimeWeightedMonitor
+    start_time::Float64
+    last_time::Float64
+    last_val::Float64
+    area::Float64
+    TimeWeightedMonitor(t0::Real = 0.0, v0::Real = 0.0) =
+        new(Float64(t0), Float64(t0), Float64(v0), 0.0)
+end
+
+function update!(m::TimeWeightedMonitor, t_now::Real, new_val::Real)
+    t = Float64(t_now)
+    @assert t >= m.last_time "Le temps de simulation ne peut pas reculer."
+    m.area += m.last_val * (t - m.last_time)
+    m.last_time = t
+    m.last_val = Float64(new_val)
+    return nothing
+end
+
+function time_average(m::TimeWeightedMonitor, t_end::Real)
+    update!(m, t_end, m.last_val) # Clôture sur le dernier palier
+    duration = m.last_time - m.start_time
+    return duration > 0.0 ? m.area / duration : m.last_val
+end
+\end{lstlisting}
+
+\section{Techniques de vérification logicielle}
+
+Avant même de comparer un simulateur au monde réel, il faut s'assurer que le code implémente fidèlement la logique souhaitée. Quatre techniques complémentaires constituent le socle de la vérification en SED.
+
+\subsection{Traces d'exécution déterministes et cas dégénérés}
+
+Lorsqu'un processus utilise des lois exponentielles ou normales, il est difficile de prédire manuellement l'instant exact du $15^{\text{e}}$ événement. La première règle de vérification consiste à remplacer les lois stochastiques par des constantes déterministes (système $D/D/c$) sur un horizon très court (par exemple 3 à 5 clients), puis à activer un journal d'événements (\emph{trace}) affichant l'horloge \texttt{now(sim)}, l'identifiant du processus et l'état des ressources. On vérifie alors à la main, événement par événement, que l'échéancier des coroutines de \texttt{ConcurrentSim.jl} ordonne les transitions exactement comme prévu.
+
+De même, l'exploration des \emph{cas dégénérés} permet de débusquer les erreurs aux frontières :
+\begin{itemize}
+    \item \textbf{Trafic très faible ($\lambda \to 0$) :} Presque aucun client ne doit attendre ($W_q \approx 0$, $L_q \approx 0$, $W \approx \E[S]$).
+    \item \textbf{Capacité infinie ($c \to \infty$) :} Le système se comporte comme un pur retard $M/G/\infty$, où $W_q = 0$ exactement pour tous les clients et $L = \lambda \E[S]$.
+    \item \textbf{Saturation contrôlée ($\lambda > c\mu$ sur horizon fini $T$) :} La file doit croître linéairement à un taux moyen proche de $\lambda - c\mu$, et les serveurs doivent être occupés à près de $100\,\%$ après les premières arrivées.
+\end{itemize}
+
+\subsection{Invariants structurels et lois de conservation de flux}
+
+Tout modèle de simulation obéit à des équations de bilan comptable qui doivent être satisfaites \emph{exactement} (à la précision machine près) sur \emph{chaque trajectoire individuelle}, quelle que soit la graine aléatoire.
+
+\begin{proposition}[Invariants de conservation dans un nœud de service]
+À tout instant $t \ge 0$ d'une simulation :
+\begin{enumerate}[label=\arabic*.]
+    \item \textbf{Conservation des entités :} Soit $A(t)$ le nombre cumulé d'arrivées sur $[0, t]$, $D(t)$ le nombre cumulé de départs après service, $R(t)$ le nombre de clients rejetés ou ayant abandonné, $Q(t)$ le nombre de clients en attente et $B(t)$ le nombre de clients en cours de service. Alors :
+    \begin{equation}
+        A(t) = D(t) + R(t) + Q(t) + B(t).
+        \label{eq:conservation_flow}
+    \end{equation}
+    \item \textbf{Borne de capacité des ressources :} Pour une ressource de capacité $c$, on a $0 \le B(t) \le c$, et la condition de non-oisiveté (\emph{work-conserving}) impose :
+    \begin{equation}
+        Q(t) > 0 \implies B(t) = c.
+        \label{eq:work_conserving}
+    \end{equation}
+    \item \textbf{Conservation du temps de service cumulé :} La somme des durées de service des $D(T)$ clients partis, augmentée du service déjà accompli pour les $B(T)$ clients en cours à l'instant $T$, est égale à l'intégrale temporelle du nombre de serveurs actifs :
+    \begin{equation}
+        \int_0^T B(t) \dd t = \sum_{i \in \mathcal{D}(T)} S_i + \sum_{j \in \mathcal{B}(T)} S_j^{\text{écoulé}}(T).
+    \end{equation}
+\end{enumerate}
+\end{proposition}
+
+En Julia, on intègre ces vérifications directement dans une suite de tests automatisés via la bibliothèque standard \texttt{Test} (\texttt{@testset}, \texttt{@test}).
+
+\section{Validation analytique par la théorie des files d'attente}
+
+Lorsqu'on développe un simulateur complexe (par exemple un centre d'appels multi-compétences ou un atelier de fabrication flexible), le modèle complet n'admet généralement pas de solution analytique fermée. En revanche, en désactivant temporairement certaines fonctionnalités secondaires (pannes, impatiences, horaires variables), le simulateur se réduit à un modèle classique de file d'attente dont les performances exactes en régime stationnaire sont connues. Comparer les sorties du code à ces formules théoriques constitue le test de validation et de vérification le plus puissant.
+
+\subsection{La loi de Little : énoncé et démonstration géométrique}
+
+La loi de Little (1961) est sans doute le résultat le plus célèbre et le plus général de la recherche opérationnelle : elle ne dépend ni de la loi des arrivées, ni de la loi des services, ni du nombre de serveurs, ni même de la discipline de service (FIFO, LIFO, priorités).
+
+\begin{theoreme}[Loi de Little sur une trajectoire et en régime stationnaire]
+\label{thm:little}
+Considérons un système quelconque observé sur $[0, T]$ qui est vide en $t=0$ et en $t=T$ ($N(0) = N(T) = 0$), où $A(T)$ entités sont entrées et sorties. Soit $W_i$ le temps passé dans le système par la $i$-ème entité ($i = 1, \dots, A(T)$). Alors, sur cette trajectoire :
+\begin{equation}
+    \bar{N}(T) = \lambda(T) \, \bar{W}(T),
+    \label{eq:little_sample_path}
+\end{equation}
+où $\bar{N}(T) = \frac{1}{T}\int_0^T N(t)\dd t$, $\lambda(T) = \frac{A(T)}{T}$ et $\bar{W}(T) = \frac{1}{A(T)}\sum_{i=1}^{A(T)} W_i$.
+
+De plus, si le système est ergodique et que les limites suivantes existent presque sûrement lorsque $T \to \infty$ :
+\[
+    \lambda = \lim_{T \to \infty} \frac{A(T)}{T}, \qquad W = \lim_{n \to \infty} \frac{1}{n}\sum_{i=1}^n W_i,
+\]
+alors le nombre moyen d'entités à long terme $L = \lim_{T \to \infty} \frac{1}{T}\int_0^T N(t)\dd t$ existe et vérifie :
+\begin{equation}
+    L = \lambda W.
+    \label{eq:little_steady_state}
+\end{equation}
+En appliquant le même raisonnement aux sous-systèmes « file d'attente seule » et « serveurs seuls », on obtient simultanément :
+\begin{equation}
+    L_q = \lambda W_q \qquad \text{et} \qquad \E[B] = \lambda \E[S].
+    \label{eq:little_subsystems}
+\end{equation}
+\end{theoreme}
+
+\begin{proof}[Démonstration géométrique]
+Soit $A(t)$ le nombre cumulé d'arrivées et $D(t)$ le nombre cumulé de départs sur $[0, t]$. À tout instant $t$, le nombre d'entités présentes dans le système est $N(t) = A(t) - D(t)$. Comme le système est vide en $t=0$ et en $t=T$ (soit $A(T) = D(T) = n$), considérons la surface $\mathcal{A}$ comprise entre la courbe en escalier $A(t)$ et la courbe en escalier $D(t)$ sur $[0, T]$, illustrée à la figure~\ref{fig:little_proof}.
+
+\begin{figure}[htbp]
+\centering
+\begin{tikzpicture}[scale=1.0]
+    \draw[-{Stealth[length=2.5mm]}, thick] (0,0) -- (9.5,0) node[right] {Temps $t$};
+    \draw[-{Stealth[length=2.5mm]}, thick] (0,0) -- (0,4.2) node[above] {Cumul d'entités};
+
+    % Rectangles horizontaux W_i
+    \fill[bleuUni!12] (1.0, 0.0) rectangle (3.2, 1.0);
+    \fill[bleuUni!22] (2.0, 1.0) rectangle (5.5, 2.0);
+    \fill[bleuUni!12] (4.0, 2.0) rectangle (7.0, 3.0);
+    \fill[bleuUni!22] (6.2, 3.0) rectangle (8.4, 4.0);
+
+    % Courbe A(t)
+    \draw[very thick, bleuUni] (0,0) -- (1.0,0) -- (1.0,1.0) -- (2.0,1.0) -- (2.0,2.0) -- (4.0,2.0) -- (4.0,3.0) -- (6.2,3.0) -- (6.2,4.0) -- (8.4,4.0);
+    % Courbe D(t)
+    \draw[very thick, briqueChaine] (0,0) -- (3.2,0) -- (3.2,1.0) -- (5.5,1.0) -- (5.5,2.0) -- (7.0,2.0) -- (7.0,3.0) -- (8.4,3.0) -- (8.4,4.0);
+
+    % Flèches horizontales W_i
+    \draw[{Stealth[length=2mm]}-{Stealth[length=2mm]}, thick, violetMotCle] (1.0, 0.5) -- (3.2, 0.5) node[midway, fill=bleuUni!12, inner sep=1pt, font=\footnotesize] {$W_1$};
+    \draw[{Stealth[length=2mm]}-{Stealth[length=2mm]}, thick, violetMotCle] (2.0, 1.5) -- (5.5, 1.5) node[midway, fill=bleuUni!22, inner sep=1pt, font=\footnotesize] {$W_2$};
+    \draw[{Stealth[length=2mm]}-{Stealth[length=2mm]}, thick, violetMotCle] (4.0, 2.5) -- (7.0, 2.5) node[midway, fill=bleuUni!12, inner sep=1pt, font=\footnotesize] {$W_3$};
+    \draw[{Stealth[length=2mm]}-{Stealth[length=2mm]}, thick, violetMotCle] (6.2, 3.5) -- (8.4, 3.5) node[midway, fill=bleuUni!22, inner sep=1pt, font=\footnotesize] {$W_4$};
+
+    % Graduation verticale
+    \foreach \y in {1,2,3,4} {
+        \draw[dashed, gray!60] (0,\y) -- (8.4,\y);
+        \node[left] at (0,\y) {$\y$};
+    }
+    \node[below] at (0,0) {$0$};
+    \node[below] at (8.4,0) {$T$};
+    \node[above left, bleuUni, font=\bfseries\small] at (2.0, 2.1) {$A(t)$};
+    \node[below right, briqueChaine, font=\bfseries\small] at (5.5, 1.0) {$D(t)$};
+\end{tikzpicture}
+\caption{Interprétation géométrique de la loi de Little : l'aire entre $A(t)$ et $D(t)$ se calcule par intégration verticale ($\int_0^T N(t)\dd t$) ou par sommation horizontale ($\sum_{i=1}^n W_i$).}
+\label{fig:little_proof}
+\end{figure}
+
+D'une part, en intégrant verticalement par rapport au temps $t$, l'aire $\mathcal{A}$ vaut :
+\[
+    \mathcal{A} = \int_0^T \big(A(t) - D(t)\big) \dd t = \int_0^T N(t) \dd t.
+\]
+D'autre part, lorsque les entités partent dans l'ordre de leur arrivée (et plus généralement en associant à chaque entité $i$ son rectangle horizontal de hauteur $1$ s'étendant de son instant d'arrivée $a_i$ à son instant de départ $d_i$), la même aire est la somme des aires des $A(T)$ bandes horizontales de hauteur $1$ et de largeur $W_i = d_i - a_i$ :
+\[
+    \mathcal{A} = \sum_{i=1}^{A(T)} 1 \times (d_i - a_i) = \sum_{i=1}^{A(T)} W_i.
+\]
+En égalant les deux expressions de $\mathcal{A}$ et en divisant par $T > 0$, on obtient :
+\[
+    \frac{1}{T} \int_0^T N(t) \dd t = \frac{1}{T} \sum_{i=1}^{A(T)} W_i = \left(\frac{A(T)}{T}\right) \left(\frac{1}{A(T)} \sum_{i=1}^{A(T)} W_i\right),
+\]
+ce qui établit~\eqref{eq:little_sample_path}. Lorsque le système n'est pas vide en $T$, la différence entre les deux expressions de $\mathcal{A}$ est bornée par les séjours partiels des $N(T)$ clients restants ; sous les hypothèses de stabilité ($\lim_{T\to\infty} N(T)/T = 0$), ce terme de bord disparaît à la limite $T \to \infty$, donnant $L = \lambda W$.
+\end{proof}
+
+\begin{remarque}[Double usage de la loi de Little en simulation]
+La relation~\eqref{eq:little_sample_path} offre un test de vérification remarquable : si l'on mesure indépendamment $\bar{Q}(T)$ avec un \texttt{TimeWeightedMonitor} et $\bar{W}_q(T)$ avec un \texttt{DiscreteTally}, tout écart significatif entre $\bar{Q}(T)$ et $\lambda_{\text{obs}} \bar{W}_q(T)$ sur une longue trajectoire signale immédiatement un bogue dans l'un des deux moniteurs !
+\end{remarque}
+
+\subsection{Catalogue des modèles analytiques de référence}
+
+Rappelons la notation de Kendall $A/B/c/K$, où $A$ désigne la loi des temps inter-arrivées ($M$ pour exponentielle sans mémoire, $G$ pour générale, $D$ pour déterministe), $B$ la loi des durées de service, $c$ le nombre de serveurs identiques en parallèle, et $K$ la capacité totale du système (file + service, avec $K=\infty$ par défaut). Soit $\lambda$ le taux d'arrivée et $\mu = 1/\E[S]$ le taux de service d'un serveur.
+
+\subsubsection{1. La file $M/M/1$}
+L'intensité de trafic (ou taux d'occupation du serveur) est $\rho = \lambda / \mu$. Le processus $N(t)$ est une chaîne de Markov à temps continu de naissance et de mort, ergodique si et seulement si $\rho < 1$. Sa distribution stationnaire est géométrique :
+\begin{equation}
+    \pi_n = \lim_{t \to \infty} \Prob(N(t) = n) = (1 - \rho)\rho^n, \qquad n \in \N.
+\end{equation}
+Les mesures de performance stationnaires valent alors :
+\begin{equation}
+    L = \frac{\rho}{1 - \rho}, \qquad L_q = \frac{\rho^2}{1 - \rho}, \qquad W = \frac{1}{\mu - \lambda}, \qquad W_q = \frac{\rho}{\mu - \lambda}.
+    \label{eq:mm1_formulas}
+\end{equation}
+
+\subsubsection{2. La file multi-serveurs $M/M/c$ et la formule d'Erlang-C}
+Soit $a = \lambda / \mu$ le trafic offert (en Erlangs) et $\rho = a / c = \lambda / (c\mu)$ le taux d'occupation moyen par serveur. La condition de stabilité est $\rho < 1$. La probabilité stationnaire $\pi_0$ que le système soit complètement vide est donnée par :
+\begin{equation}
+    \pi_0 = \left[ \sum_{n=0}^{c-1} \frac{a^n}{n!} + \frac{a^c}{c!(1 - \rho)} \right]^{-1}.
+\end{equation}
+La probabilité stationnaire qu'un client qui arrive trouve tous les $c$ serveurs occupés (et doive donc patienter dans la file) est donnée par la \textbf{formule d'Erlang-C}, notée $C(c, a)$ :
+\begin{equation}
+    C(c, a) = \Prob(N \ge c) = \frac{\frac{a^c}{c!(1 - \rho)}}{\sum_{n=0}^{c-1} \frac{a^n}{n!} + \frac{a^c}{c!(1 - \rho)}} = \frac{a^c}{c!(1 - \rho)} \pi_0.
+    \label{eq:erlang_c}
+\end{equation}
+On en déduit immédiatement toutes les métriques stationnaires :
+\begin{equation}
+    L_q = C(c, a) \frac{\rho}{1 - \rho}, \qquad W_q = \frac{L_q}{\lambda} = \frac{C(c, a)}{c\mu - \lambda}, \qquad W = W_q + \frac{1}{\mu}, \qquad L = L_q + a.
+\end{equation}
+
+\subsubsection{3. La file à capacité finie $M/M/c/K$ (avec rejet)}
+Lorsque la capacité totale est limitée à $K \ge c$ clients, tout client arrivant alors que $N(t) = K$ est immédiatement rejeté (bloqué). La chaîne de Markov possède un espace d'états fini $\{0, 1, \dots, K\}$ et admet donc toujours un régime stationnaire, même si $\rho = \lambda/(c\mu) \ge 1$. Les probabilités stationnaires valent :
+\begin{equation}
+    \pi_n = \begin{cases}
+        \dfrac{a^n}{n!} \pi_0 & \text{si } 0 \le n \le c, \\[8pt]
+        \dfrac{a^c}{c!} \rho^{n-c} \pi_0 & \text{si } c < n \le K,
+    \end{cases}
+    \qquad \text{avec } \sum_{n=0}^K \pi_n = 1.
+\end{equation}
+Par la propriété PASTA (\emph{Poisson Arrivals See Time Averages}), la proportion de clients rejetés est exactement $\pi_K$. Attention : dans la loi de Little, il faut utiliser le \textbf{taux d'entrée effectif} des clients acceptés :
+\begin{equation}
+    \lambda_{\text{eff}} = \lambda (1 - \pi_K), \qquad W = \frac{L}{\lambda_{\text{eff}}}, \qquad W_q = \frac{L_q}{\lambda_{\text{eff}}}.
+\end{equation}
+
+\subsubsection{4. La file $M/G/1$ et la formule de Pollaczek-Khinchine}
+Dans de nombreuses applications réelles, les temps de service $S$ ne sont pas exponentiels (par exemple, lois Gamma, log-normale, uniforme ou constante). Soit $\E[S] = 1/\mu$, $\Var(S) = \sigma_S^2$ et $C_S^2 = \frac{\Var(S)}{\E[S]^2}$ le carré du coefficient de variation du service.
+
+\begin{theoreme}[Formule de Pollaczek-Khinchine pour la file $M/G/1$]
+\label{thm:pk_formula}
+Dans une file $M/G/1$ avec arrivées de Poisson de taux $\lambda$, temps de service i.i.d.\ de moyenne $\E[S] = 1/\mu$ et d'intensité de trafic $\rho = \lambda \E[S] < 1$, le temps moyen d'attente en file et la longueur moyenne de la file en régime stationnaire sont donnés par :
+\begin{equation}
+    W_q = \frac{\lambda \E[S^2]}{2(1 - \rho)} = \frac{\rho}{\mu(1 - \rho)} \left(\frac{1 + C_S^2}{2}\right), \qquad L_q = \lambda W_q = \frac{\rho^2 (1 + C_S^2)}{2(1 - \rho)}.
+    \label{eq:pk_formula}
+\end{equation}
+\end{theoreme}
+
+\begin{proof}[Justification par le temps de service résiduel]
+Supposons la discipline FIFO. Lorsqu'un nouveau client arrive dans le système (selon un processus de Poisson, donc PASTA s'applique), il observe en moyenne $L_q$ clients devant lui dans la file d'attente, et avec probabilité $\rho$, il trouve le serveur occupé par un client en cours de service. Pour chacun des $L_q$ clients en file, la durée de service à venir est d'espérance $\E[S]$. Pour le client éventuellement en cours de service, la durée de service restante $R$ (le \emph{temps résiduel}) a pour espérance classique en théorie du renouvellement :
+\[
+    \E[R] = \frac{\E[S^2]}{2\E[S]} = \frac{\E[S]^2 + \Var(S)}{2\E[S]} = \frac{\E[S](1 + C_S^2)}{2}.
+\]
+Par linéarité de l'espérance et indépendance des services futurs :
+\[
+    W_q = L_q \E[S] + \rho \E[R].
+\]
+En substituant la loi de Little $L_q = \lambda W_q$ et $\rho = \lambda \E[S]$, on obtient :
+\[
+    W_q = \lambda W_q \E[S] + \frac{\lambda \E[S^2]}{2} = \rho W_q + \frac{\lambda \E[S^2]}{2} \implies W_q (1 - \rho) = \frac{\lambda \E[S^2]}{2},
+\]
+d'où découle immédiatement~\eqref{eq:pk_formula}.
+\end{proof}
+
+\begin{remarque}[Enseignement fondamental de Pollaczek-Khinchine]
+À taux d'arrivée $\lambda$ et temps de service moyen $\E[S]$ identiques, l'attente moyenne $W_q$ est directement proportionnelle à $(1 + C_S^2)$ :
+\begin{itemize}
+    \item Pour un serviceexponentiel ($M/M/1$), $C_S^2 = 1$, on retrouve $W_q = \frac{\rho}{\mu(1-\rho)}$.
+    \item Pour un service déterministe ($M/D/1$), $\Var(S) = 0 \implies C_S^2 = 0$, et l'attente en file est \textbf{exactement divisée par deux} par rapport au cas $M/M/1$ !
+    \item Pour une loi très dispersée ($C_S^2 \gg 1$, ex.\ pannes lourdes), l'attente explose même si $\rho$ est modéré.
+\end{itemize}
+\end{remarque}
+
+\section{Mise en \oe{}uvre complète et validation dans \texttt{ConcurrentSim.jl}}
+
+Nous présentons ci-dessous un module complet simulant une file $M/G/1$ avec \texttt{ConcurrentSim.jl}, collectant simultanément les métriques à temps discret et à temps continu, vérifiant les invariants de conservation et validant les résultats contre la formule de Pollaczek-Khinchine et la loi de Little.
+
+\begin{lstlisting}[caption={Simulation d'une file $M/G/1$ instrumentée et suite de tests de vérification/validation.}]
+using ConcurrentSim
+using ResumableFunctions
+using Distributions
+using Random
+using Test
+
+mutable struct MG1Metrics
+    arrivals::Int
+    departures::Int
+    in_queue::Int
+    in_service::Int
+    wait_tally::DiscreteTally
+    sojourn_tally::DiscreteTally
+    queue_mon::TimeWeightedMonitor
+    busy_mon::TimeWeightedMonitor
+    MG1Metrics() = new(0, 0, 0, 0, DiscreteTally(), DiscreteTally(),
+                       TimeWeightedMonitor(0.0, 0.0), TimeWeightedMonitor(0.0, 0.0))
+end
+
+@resumable function client_mg1(sim::Simulation, server::Resource,
+                               dist_serv::Distribution, rng::AbstractRNG,
+                               metrics::MG1Metrics)
+    t_arr = now(sim)
+    metrics.arrivals += 1
+    metrics.in_queue += 1
+    update!(metrics.queue_mon, t_arr, metrics.in_queue)
+
+    req = request(server)
+    @yield req
+
+    t_start = now(sim)
+    metrics.in_queue -= 1
+    metrics.in_service += 1
+    update!(metrics.queue_mon, t_start, metrics.in_queue)
+    update!(metrics.busy_mon, t_start, metrics.in_service)
+    record!(metrics.wait_tally, t_start - t_arr)
+
+    # Invariant : un seul serveur, donc in_service == 1
+    @assert metrics.in_service == 1
+
+    @yield timeout(sim, rand(rng, dist_serv))
+
+    t_dep = now(sim)
+    metrics.in_service -= 1
+    metrics.departures += 1
+    update!(metrics.busy_mon, t_dep, metrics.in_service)
+    record!(metrics.sojourn_tally, t_dep - t_arr)
+    @yield release(server)
+end
+
+@resumable function generator_mg1(sim::Simulation, server::Resource,
+                                  rate_arr::Float64, dist_serv::Distribution,
+                                  rng::AbstractRNG, metrics::MG1Metrics)
+    dist_inter = Exponential(1.0 / rate_arr)
+    while true
+        @yield timeout(sim, rand(rng, dist_inter))
+        @process client_mg1(sim, server, dist_serv, rng, metrics)
+    end
+end
+
+function run_mg1(rate_arr::Float64, dist_serv::Distribution,
+                 horizon::Float64, seed::Int = 42)
+    rng = Xoshiro(seed)
+    sim = Simulation()
+    server = Resource(sim, 1)
+    metrics = MG1Metrics()
+    @process generator_mg1(sim, server, rate_arr, dist_serv, rng, metrics)
+    run(sim, horizon)
+    return metrics
+end
+
+# Formule analytique de Pollaczek-Khinchine
+function pk_theoretical(rate_arr::Float64, dist_serv::Distribution)
+    es = mean(dist_serv)
+    vs = var(dist_serv)
+    rho = rate_arr * es
+    cs2 = vs / (es^2)
+    wq = (rho * es / (1.0 - rho)) * ((1.0 + cs2) / 2.0)
+    lq = rate_arr * wq
+    w = wq + es
+    l = rate_arr * w
+    return (rho = rho, Lq = lq, Wq = wq, L = l, W = w)
+end
+
+@testset "Verification et Validation M/G/1" begin
+    # 1. Cas deterministe degenere : trafic tres faible
+    m_low = run_mg1(0.01, Gamma(4.0, 0.25), 5000.0, 101)
+    @test m_low.arrivals == m_low.departures + m_low.in_queue + m_low.in_service
+    @test mean_value(m_low.wait_tally) < 0.05
+
+    # 2. Validation M/G/1 (service Erlang-3) et Loi de Little
+    lambda = 0.75
+    dist_s = Gamma(3.0, 1.0 / 3.0) # E[S] = 1.0, C_S^2 = 1/3
+    T = 200_000.0
+    m = run_mg1(lambda, dist_s, T, 2026)
+    th = pk_theoretical(lambda, dist_s)
+
+    lq_sim = time_average(m.queue_mon, T)
+    rho_sim = time_average(m.busy_mon, T)
+    wq_sim = mean_value(m.wait_tally)
+    lambda_obs = m.departures / T
+
+    # Conservation exacte des flux
+    @test m.arrivals == m.departures + m.in_queue + m.in_service
+    # Verification de la loi de Little sur la trajectoire (< 1% d'ecart)
+    @test isapprox(lq_sim, lambda_obs * wq_sim, rtol = 0.01)
+    # Validation contre Pollaczek-Khinchine (< 3% d'ecart)
+    @test isapprox(wq_sim, th.Wq, rtol = 0.03)
+    @test isapprox(lq_sim, th.Lq, rtol = 0.03)
+    @test isapprox(rho_sim, th.rho, rtol = 0.02)
+end
+\end{lstlisting}
+
+Le tableau~\ref{tab:recap_validation} synthétise les formules analytiques de référence utiles pour valider les briques de base d'un simulateur.
+
+\begin{table}[htbp]
+\centering
+\caption{Récapitulatif des résultats analytiques stationnaires pour la validation des files d'attente.}
+\label{tab:recap_validation}
+\renewcommand{\arraystretch}{1.4}
+\begin{tabularx}{\textwidth}{l l X}
+\toprule
+\textbf{Modèle} & \textbf{Condition de stabilité} & \textbf{Formules clés ($L_q$, $W_q$, $L$, $W$)} \\
+\midrule
+$M/M/1$ & $\rho = \dfrac{\lambda}{\mu} < 1$ & $L_q = \dfrac{\rho^2}{1-\rho}$, \quad $W_q = \dfrac{\rho}{\mu - \lambda}$, \quad $L = \dfrac{\rho}{1-\rho}$ \\
+$M/M/c$ & $\rho = \dfrac{\lambda}{c\mu} < 1$ & $L_q = C(c, a)\dfrac{\rho}{1-\rho}$, \quad $W_q = \dfrac{L_q}{\lambda}$, \quad $L = L_q + \dfrac{\lambda}{\mu}$ \\
+$M/M/c/K$ & Toujours stable ($K < \infty$) & $\lambda_{\text{eff}} = \lambda(1-\pi_K)$, \quad $L = \lambda_{\text{eff}} W$, \quad $L_q = \lambda_{\text{eff}} W_q$ \\
+$M/G/1$ & $\rho = \lambda \E[S] < 1$ & $W_q = \dfrac{\lambda \E[S^2]}{2(1-\rho)} = \dfrac{\rho \E[S](1+C_S^2)}{2(1-\rho)}$, \quad $L_q = \lambda W_q$ \\
+$M/D/1$ & $\rho = \dfrac{\lambda}{\mu} < 1$ ($C_S^2 = 0$) & $W_q = \dfrac{\rho}{2\mu(1-\rho)} = \dfrac{1}{2} W_q^{(M/M/1)}$ \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\section{Exercices}
+
+\begin{exercice}[Biais de l'échantillonnage aux événements pour une file $M/M/1$]
+On considère une file $M/M/1$ de taux d'arrivée $\lambda = 1$ client/minute et de taux de service $\mu = 4$ clients/minute ($\rho = 0{,}25$).
+\begin{enumerate}[label=\arabic*.]
+    \item Calculez le nombre moyen théorique de clients dans le système $L$ en régime stationnaire.
+    \item Supposons qu'un étudiant programme un moniteur qui relève le nombre de clients $N(t_k^+)$ immédiatement après chaque arrivée et chaque départ, puis calcule la moyenne arithmétique de ces relevés. Expliquez physiquement pourquoi la transition $0 \to 1$ se produit à un taux $\lambda = 1$, tandis que dans tout état $n \ge 1$, le taux total d'événements (arrivée ou départ) vaut $\lambda + \mu = 5$.
+    \item En écrivant ce comportement sous forme d'intégrale ou par simulation rapide en Julia, montrez que la moyenne naïve aux instants d'événements converge vers une valeur strictement supérieure à $L = 1/3$.
+\end{enumerate}
+\end{exercice}
+
+\begin{exercice}[Loi de Little avec abandon et rejets ($M/M/c/K$)]
+Un centre d'examen médical dispose de $c = 2$ médecins ($\mu = 3$ patients/heure chacun) et d'une salle d'attente ne pouvant accueillir que 3 personnes assises (capacité totale $K = 2 + 3 = 5$). Les patients arrivent selon un processus de Poisson de taux $\lambda = 5$ patients/heure. Tout patient trouvant la salle d'attente pleine repart immédiatement vers une autre clinique.
+\begin{enumerate}[label=\arabic*.]
+    \item Calculez analytiquement la distribution stationnaire $(\pi_0, \pi_1, \dots, \pi_5)$, la proportion de patients refusés $\pi_5$, ainsi que $L_q$, $L$, $W_q$ et $W$.
+    \item Pourquoi la formule naïve $W_q = L_q / \lambda$ donne-t-elle un résultat erroné ici ? Quelle valeur de taux d'arrivée doit-on utiliser ?
+    \item Implémentez ce système dans \texttt{ConcurrentSim.jl} en utilisant une ressource de capacité $c=2$ et un test sur la longueur de la file avant d'effectuer \texttt{request}. Vérifiez que vos estimateurs convergent vers les valeurs analytiques de la question 1.
+\end{enumerate}
+\end{exercice}
+
+\begin{exercice}[Impact de la variabilité des services dans une file $M/G/1$]
+Un serveur informatique traite des requêtes arrivant selon un processus de Poisson de taux $\lambda = 8$ requêtes/seconde. Le temps de traitement moyen d'une requête est toujours $\E[S] = 0{,}10$~seconde ($\rho = 0{,}80$).
+\begin{enumerate}[label=\arabic*.]
+    \item À l'aide de la formule de Pollaczek-Khinchine, calculez $W_q$ et $L_q$ pour quatre lois de service ayant toutes la même moyenne $0{,}10$~s :
+    \begin{enumerate}[label=(\alph*)]
+        \item Temps de service constant $S = 0{,}10$~s ($C_S^2 = 0$).
+        \item Loi d'Erlang-4 : $\mathrm{Gamma}(4, 0{,}025)$ ($C_S^2 = 0{,}25$).
+        \item Loi exponentielle : $\mathrm{Exponential}(0{,}10)$ ($C_S^2 = 1$).
+        \item Loi Gamma hyper-dispersée : $\mathrm{Gamma}(0{,}25, 0{,}40)$ ($C_S^2 = 4$).
+    \end{enumerate}
+    \item Simulez chacun des quatre cas sur $T = 100\,000$~secondes avec \texttt{ConcurrentSim.jl} et comparez les résultats simulés aux valeurs théoriques dans un tableau récapitulatif.
+\end{enumerate}
+\end{exercice}
+
+\begin{exercice}[Conception d'un moniteur d'histogramme temporel]
+Écrivez en Julia une structure mutable \texttt{TimeHistogramMonitor} qui enregistre, pour un processus à valeurs entières $N(t) \in \{0, 1, \dots, N_{\max}\}$, le temps total cumulé passé dans chaque état $n$. Ajoutez une méthode \texttt{empirical\_pmf(m, t\_end)} qui retourne le vecteur des probabilités stationnaires estimées $(\hat{\pi}_0, \hat{\pi}_1, \dots, \hat{\pi}_{N_{\max}})$, et validez votre structure contre la distribution géométrique théorique $\pi_n = (1-\rho)\rho^n$ d'une file $M/M/1$.
+\end{exercice}

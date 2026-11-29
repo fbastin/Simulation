@@ -1,0 +1,354 @@
+\documentclass[aspectratio=169,10pt]{beamer}
+\input{preamble_beamer.tex}
+
+\title[Semaine 1 -- Introduction \& Monte-Carlo]{Simulation stochastique et à événements discrets}
+\subtitle{Semaine 1 : Introduction à la simulation et méthode de Monte-Carlo}
+\author{Département d'informatique et de recherche opérationnelle}
+\date{Automne 2026}
+
+\begin{document}
+
+% Slide 1
+\begin{frame}
+    \titlepage
+\end{frame}
+
+% Slide 2
+\begin{frame}{Objectifs et plan de la séance}
+    \begin{block}{Objectifs d'apprentissage de la Semaine 1}
+        \begin{itemize}
+            \item Classifier un problème de modélisation selon les axes statique/dynamique, déterministe/stochastique, continu/discret.
+            \item Maîtriser la méthodologie en 8 étapes d'une étude de simulation industrielle ou scientifique.
+            \item Démontrer les propriétés statistiques de l'estimateur de Monte-Carlo (biais, variance, LFGN, TCL, intervalle de confiance).
+            \item Implémenter des simulations de Monte-Carlo efficaces et reproductibles en \textbf{Julia}.
+        \end{itemize}
+    \end{block}
+    \vspace{0.2cm}
+    \tableofcontents
+\end{frame}
+
+\section{Typologie des systèmes et méthodologie}
+
+% Slide 3
+\begin{frame}{Pourquoi recourir à la simulation numérique ?}
+    \begin{columns}[T]
+        \begin{column}{0.48\textwidth}
+            \begin{alertblock}{Limites des modèles analytiques}
+                \begin{itemize}
+                    \item Hypothèses souvent restrictives (processus de Poisson stationnaire, durées exponentielles, indépendance).
+                    \item Explosion combinatoire de l'espace d'état ($\mathcal{S}$) dès qu'il y a des règles métier réalistes.
+                    \item Phénomènes transitoires, pannes couplées, impatience, blocages en cascade.
+                \end{itemize}
+            \end{alertblock}
+        \end{column}
+        \begin{column}{0.48\textwidth}
+            \begin{exampleblock}{Apports de la simulation}
+                \begin{itemize}
+                    \item Fidélité arbitraire à la logique opérationnelle réelle (\og jumeau numérique \fg).
+                    \item Expérimentation sans risque ni perturbation du système physique.
+                    \item Analyse de sensibilité (\emph{What-if}) et optimisation de politiques de décision.
+                \end{itemize}
+            \end{exampleblock}
+        \end{column}
+    \end{columns}
+\end{frame}
+
+% Slide 4
+\begin{frame}{Taxonomie des modèles de simulation}
+    \centering
+    \begin{tikzpicture}[
+        node distance=0.8cm and 1.6cm,
+        box/.style={rectangle, draw=bleuUni, fill=grisFond, thick, rounded corners=3pt, minimum width=3.2cm, minimum height=0.8cm, align=center, font=\footnotesize\bfseries},
+        arrow/.style={-{Stealth[length=2.2mm]}, thick, draw=bleuUni}
+    ]
+        \node[box] (root) {Modèle de simulation};
+        \node[box, below left=0.8cm and 1.8cm of root] (stat) {Statique\\(Monte-Carlo, Sem. 1)};
+        \node[box, below right=0.8cm and 1.8cm of root] (dyn) {Dynamique\\(évolution temporelle $S(t)$)};
+        \node[box, below left=0.8cm and 0.5cm of dyn] (cont) {Temps continu\\(EDO / EDS)};
+        \node[box, below right=0.8cm and 0.5cm of dyn] (sed) {Événements discrets\\(SED, Sem. 2--15)};
+
+        \draw[arrow] (root) -- (stat);
+        \draw[arrow] (root) -- (dyn);
+        \draw[arrow] (dyn) -- (cont);
+        \draw[arrow] (dyn) -- (sed);
+    \end{tikzpicture}
+    \vspace{0.3cm}
+    \begin{itemize}
+        \item \textbf{Statique vs Dynamique :} le temps $t$ joue-t-il un rôle explicite ?
+        \item \textbf{Déterministe vs Stochastique :} présence de variables aléatoires en entrée $\implies$ sortie aléatoire.
+        \item \textbf{Continu vs Événements discrets :} trajectoire lisse vs trajectoire en escalier constante par morceaux.
+    \end{itemize}
+\end{frame}
+
+% Slide 5
+\begin{frame}{Les 8 étapes méthodologiques d'une étude de simulation}
+    \begin{enumerate}
+        \item \textbf{Formulation du problème :} objectifs, frontières du système, indicateurs de performance (KPI).
+        \item \textbf{Modélisation conceptuelle et collecte des données :} ajustement des lois d'entrée (Chapitre 7).
+        \item \textbf{Validation conceptuelle :} revue critique des hypothèses avec les experts métier.
+        \item \textbf{Implémentation logicielle :} codage modulaire en Julia / \texttt{ConcurrentSim.jl}.
+        \item \textbf{Vérification (\emph{Verification}) :} \emph{Did we build the model right?} (tests unitaires, cas limites analytiques).
+        \item \textbf{Validation opérationnelle (\emph{Validation}) :} \emph{Did we build the right model?} (comparaison au système réel).
+        \item \textbf{Plans d'expériences et exécution :} horizon $T$, période de chauffe, nombre de réplications $n$.
+        \item \textbf{Analyse statistique et recommandations :} intervalles de confiance et tests d'hypothèses.
+    \end{enumerate}
+\end{frame}
+
+\section{Fondements mathématiques de Monte-Carlo}
+
+% Slide 6
+\begin{frame}{Principe de la méthode de Monte-Carlo}
+    \begin{block}{De l'intégrale déterministe à l'espérance mathématique}
+        Pour calculer $I = \int_{\mathcal{D}} g(\bm{x}) \dd \bm{x}$ sur $\mathcal{D} \subset \R^d$, on choisit une densité $f(\bm{x}) > 0$ sur $\mathcal{D}$ facile à simuler :
+        \[
+            \mu = I = \int_{\mathcal{D}} \underbrace{\frac{g(\bm{x})}{f(\bm{x})}}_{h(\bm{x})} f(\bm{x}) \dd \bm{x} = \E\bigl[h(\bm{X})\bigr], \qquad \bm{X} \sim f.
+        \]
+    \end{block}
+    \begin{itemize}
+        \item \textbf{Cas particulier sur $[0,1]^d$ :} avec $\bm{U} \sim \mathcal{U}([0,1]^d)$, $f(\bm{u}) = 1$ et $\mu = \E[g(\bm{U})]$.
+        \item \textbf{Estimation d'une probabilité :} $p = \Prob(\bm{X} \in \mathcal{A}) = \E[\ind_{\mathcal{A}}(\bm{X})]$ où $\ind_{\mathcal{A}}(\bm{x}) \in \{0,1\}$.
+        \item \textbf{Estimateur de Monte-Carlo :} à partir d'un échantillon i.i.d.\ $\bm{X}_1, \dots, \bm{X}_n \sim f$, on pose $Y_i = h(\bm{X}_i)$ et
+        \[
+            \hat{\mu}_n = \frac{1}{n} \sum_{i=1}^n Y_i = \frac{1}{n} \sum_{i=1}^n h(\bm{X}_i).
+        \]
+    \end{itemize}
+\end{frame}
+
+% Slide 7
+\begin{frame}{Propriétés à distance finie : absence de biais et MSE}
+    \begin{block}{Proposition (Moments exacts de $\hat{\mu}_n$)}
+        Si $\mu = \E[Y_1]$ et $\sigma^2 = \Var(Y_1) < \infty$, alors pour tout $n \ge 1$ :
+        \begin{enumerate}
+            \item \textbf{Absence de biais :} $\E[\hat{\mu}_n] = \frac{1}{n}\sum_{i=1}^n \E[Y_i] = \mu$.
+            \item \textbf{Variance :} par indépendance des réplications, $\Var(\hat{\mu}_n) = \frac{1}{n^2}\sum_{i=1}^n \Var(Y_i) = \frac{\sigma^2}{n}$.
+            \item \textbf{Erreur quadratique moyenne (MSE) :}
+            \[
+                \mathrm{MSE}(\hat{\mu}_n) = \E\bigl[(\hat{\mu}_n - \mu)^2\bigr] = \bigl(\E[\hat{\mu}_n] - \mu\bigr)^2 + \Var(\hat{\mu}_n) = \frac{\sigma^2}{n}.
+            \]
+            \item \textbf{Erreur standard (\emph{Standard Error}) :} $\mathrm{SE}(\hat{\mu}_n) = \frac{\sigma}{\sqrt{n}} = \mathcal{O}(n^{-1/2})$.
+        \end{enumerate}
+    \end{block}
+\end{frame}
+
+% Slide 8
+\begin{frame}{Théorèmes limites : LFGN et Théorème Central Limite}
+    \begin{block}{Loi Forte des Grands Nombres (Kolmogorov)}
+        Si $Y_1, Y_2, \dots$ sont i.i.d.\ avec $\E[|Y_1|] < \infty$, alors l'estimateur est fortement consistant :
+        \[
+            \hat{\mu}_n \xrightarrow[n\to\infty]{\text{p.s.}} \mu \qquad \Longleftrightarrow \qquad \Prob\left(\lim_{n\to\infty} \hat{\mu}_n = \mu\right) = 1.
+        \]
+    \end{block}
+    \begin{block}{Théorème Central Limite (Lindeberg-Lévy)}
+        Si $0 < \sigma^2 = \Var(Y_1) < \infty$, l'erreur normalisée converge en loi vers une gaussienne standard :
+        \[
+            Z_n = \frac{\hat{\mu}_n - \mu}{\sigma / \sqrt{n}} \xrightarrow[n\to\infty]{\mathcal{L}} \mathcal{N}(0, 1).
+        \]
+    \end{block}
+\end{frame}
+
+% Slide 9
+\begin{frame}{Estimation de la variance et intervalle de confiance}
+    \begin{itemize}
+        \item En pratique, $\sigma^2$ est inconnu ; on l'estime sans biais par la \textbf{variance empirique corrigée} :
+        \[
+            S_n^2 = \frac{1}{n-1} \sum_{i=1}^n (Y_i - \hat{\mu}_n)^2, \qquad \E[S_n^2] = \sigma^2, \qquad S_n^2 \xrightarrow{\text{p.s.}} \sigma^2.
+        \]
+        \item Par le lemme de Slutsky, $T_n = \frac{\hat{\mu}_n - \mu}{S_n / \sqrt{n}} \xrightarrow{\mathcal{L}} \mathcal{N}(0,1)$.
+    \end{itemize}
+    \begin{alertblock}{Intervalle de confiance bilatéral de niveau $1-\alpha$}
+        \[
+            \mathrm{IC}_{1-\alpha}(\mu) = \left[ \hat{\mu}_n - \Delta_n \,,\; \hat{\mu}_n + \Delta_n \right], \qquad \text{avec } \Delta_n = t_{n-1, 1-\alpha/2} \frac{S_n}{\sqrt{n}} \approx z_{1-\alpha/2} \frac{S_n}{\sqrt{n}}.
+        \]
+        Pour $1-\alpha = 95\%$, $z_{0{,}975} \approx 1{,}960$. Pour $1-\alpha = 99\%$, $z_{0{,}995} \approx 2{,}576$.
+    \end{alertblock}
+\end{frame}
+
+% Slide 10
+\begin{frame}{Vitesse de convergence $\mathcal{O}(n^{-1/2})$ et dimension $d$}
+    \begin{columns}[T]
+        \begin{column}{0.52\textwidth}
+            \begin{block}{1. Loi de la racine carrée}
+                \[
+                    \Delta_n \propto \frac{\sigma}{\sqrt{n}} \implies n^* = \left\lceil \left(\frac{z_{1-\alpha/2} S_0}{\varepsilon}\right)^2 \right\rceil.
+                \]
+                \textbf{Règle du facteur 100 :} pour gagner \textbf{1 chiffre significatif} (diviser $\Delta_n$ par $10$), il faut multiplier le budget de simulation $n$ par $\mathbf{100}$ !
+            \end{block}
+        \end{column}
+        \begin{column}{0.45\textwidth}
+            \begin{exampleblock}{2. Immunité au fléau de la dimension}
+                \begin{itemize}
+                    \item Quadrature déterministe sur grille en dimension $d$ : erreur en $\mathcal{O}(n^{-k/d})$.
+                    \item Monte-Carlo : vitesse $\mathcal{O}(n^{-1/2})$ \textbf{indépendante de $d$}, idéale dès que $d \ge 5$.
+                \end{itemize}
+            \end{exampleblock}
+        \end{column}
+    \end{columns}
+\end{frame}
+
+\section{Le langage Julia pour la simulation scientifique}
+
+% Slide 11
+\begin{frame}{Pourquoi Julia pour la simulation stochastique ?}
+    \begin{itemize}
+        \item \textbf{Résolution du problème des deux langages :} plus besoin de prototyper en Python/R puis de réécrire les boucles critiques en C/C++.
+        \item \textbf{Compilation JIT (LLVM) et inférence de types :} les boucles \texttt{for} sur des millions de réplications ou d'événements s'exécutent à la vitesse du C natif.
+        \item \textbf{\emph{Multiple Dispatch} :} spécialisation automatique des méthodes sur la combinaison exacte des types de tous les arguments.
+        \item \textbf{Écosystème mature :}
+        \begin{itemize}
+            \item \texttt{Random} : générateur haute performance \texttt{Xoshiro} (passage explicite de \texttt{rng::AbstractRNG}).
+            \item \texttt{Distributions.jl} : plus de 100 lois de probabilité avec une interface unifiée.
+            \item \texttt{ConcurrentSim.jl} \& \texttt{ResumableFunctions.jl} : simulation à événements discrets par coroutines sans pile.
+        \end{itemize}
+    \end{itemize}
+\end{frame}
+
+% Slide 12
+\begin{frame}[fragile]{Générateurs aléatoires et \texttt{Distributions.jl}}
+\begin{lstlisting}
+using Random, Distributions, Statistics
+
+# 1. Toujours instancier un RNG explicite pour la reproductibilite
+rng = Xoshiro(2026)
+
+# 2. Construction de lois (Attention : Exponential(theta) prend la moyenne theta = 1/lambda)
+d_inter = Exponential(2.5)          # Moyenne = 2.5, Taux lambda = 0.4
+d_norm  = Normal(10.0, 2.0)         # mu = 10.0, sigma = 2.0
+d_disc  = DiscreteNonParametric([1, 2, 5], [0.5, 0.3, 0.2])
+
+# 3. Moments exacts et tirages aleatoires
+println("E[X] = ", mean(d_inter), ", Var(X) = ", var(d_inter))
+x = rand(rng, d_inter)              # Un seul tirage (sans allocation)
+ech = rand(rng, d_norm, 1_000)      # Vecteur de 1000 tirages i.i.d.
+\end{lstlisting}
+\end{frame}
+
+% Slide 13
+\begin{frame}[fragile]{Estimateur de Monte-Carlo générique sans allocation (Welford)}
+\begin{lstlisting}
+struct ResultatMC
+    moyenne::Float64; ecart_type::Float64; erreur_std::Float64
+    ic_inf::Float64;  ic_sup::Float64;     demi_largeur::Float64; n::Int
+end
+
+function estimer_mc(f_sim::F, rng::AbstractRNG, n::Int; niveau::Float64=0.95) where {F<:Function}
+    moy = 0.0; m2 = 0.0
+    for i in 1:n
+        y = Float64(f_sim(rng))
+        delta = y - moy
+        moy += delta / i
+        m2  += delta * (y - moy)
+    end
+    s  = sqrt(m2 / (n - 1))
+    se = s / sqrt(n)
+    hw = quantile(TDist(n - 1), 1.0 - (1.0 - niveau) / 2.0) * se
+    return ResultatMC(moy, s, se, moy - hw, moy + hw, hw, n)
+end
+\end{lstlisting}
+\end{frame}
+
+\section{Exemples complets d'application}
+
+% Slide 14
+\begin{frame}[fragile]{Application 1 : Estimation géométrique de $\pi$}
+    \begin{columns}[T]
+        \begin{column}{0.45\textwidth}
+            \begin{itemize}
+                \item Soit $(U_1, U_2) \sim \mathcal{U}([0,1]^2)$.
+                \item Variable indicatrice mise à l'échelle :
+                \[
+                    Y = 4 \, \ind_{\{U_1^2 + U_2^2 \le 1\}}.
+                \]
+                \item $\E[Y] = 4 \times \frac{\pi}{4} = \pi$.
+                \item $\Var(Y) = \pi(4 - \pi) \approx 2{,}6968$.
+            \end{itemize}
+        \end{column}
+        \begin{column}{0.52\textwidth}
+\begin{lstlisting}
+sim_pi(rng::AbstractRNG) =
+    (rand(rng)^2 + rand(rng)^2 <= 1.0) ? 4.0 : 0.0
+
+rng = Xoshiro(42)
+res = estimer_mc(sim_pi, rng, 1_000_000)
+
+println("pi_hat = ", round(res.moyenne, digits=5))
+println("IC 95% = [", round(res.ic_inf, digits=5),
+        ", ", round(res.ic_sup, digits=5), "]")
+\end{lstlisting}
+        \end{column}
+    \end{columns}
+\end{frame}
+
+% Slide 15
+\begin{frame}[fragile]{Application 2 : Tarification d'une option d'achat européenne}
+    Sous le modèle de Black-Scholes-Merton, le cours à maturité $T$ sous la mesure risque-neutre $\mathbb{Q}$ est :
+    \[
+        S_T = S_0 \exp\left(\left(r - \frac{1}{2}\sigma_v^2\right)T + \sigma_v \sqrt{T} Z\right), \qquad Z \sim \mathcal{N}(0,1), \qquad C_0 = \E_{\mathbb{Q}}\bigl[e^{-rT}\max(S_T - K, 0)\bigr].
+    \]
+\begin{lstlisting}
+function payoff_call(rng::AbstractRNG, S0::Float64, K::Float64,
+                     r::Float64, sigma_v::Float64, T::Float64)
+    z  = randn(rng)
+    ST = S0 * exp((r - 0.5 * sigma_v^2) * T + sigma_v * sqrt(T) * z)
+    return exp(-r * T) * max(ST - K, 0.0)
+end
+
+rng = Xoshiro(2026)
+res_call = estimer_mc(r -> payoff_call(r, 100.0, 105.0, 0.05, 0.20, 1.0), rng, 500_000)
+\end{lstlisting}
+\end{frame}
+
+% Slide 16
+\begin{frame}[fragile]{Application 3 : Fiabilité d'un réseau en pont de Wheatstone}
+    \begin{columns}[T]
+        \begin{column}{0.42\textwidth}
+            \centering
+            \begin{tikzpicture}[
+                scale=0.75,
+                vertex/.style={circle, draw=bleuUni, fill=grisFond, thick, minimum size=6mm, font=\bfseries\scriptsize}
+            ]
+                \node[vertex] (A) at (0, 0) {A};
+                \node[vertex] (N1) at (2.2, 1.2) {1};
+                \node[vertex] (N2) at (2.2, -1.2) {2};
+                \node[vertex] (B) at (4.4, 0) {B};
+                \draw[thick, bleuUni] (A) -- node[above left, font=\scriptsize] {$X_1$} (N1);
+                \draw[thick, bleuUni] (A) -- node[below left, font=\scriptsize] {$X_2$} (N2);
+                \draw[thick, bleuUni] (N1) -- node[right, font=\scriptsize] {$X_3$} (N2);
+                \draw[thick, bleuUni] (N1) -- node[above right, font=\scriptsize] {$X_4$} (B);
+                \draw[thick, bleuUni] (N2) -- node[below right, font=\scriptsize] {$X_5$} (B);
+            \end{tikzpicture}
+            \begin{itemize}
+                \item 4 chemins minimaux : $\{1,4\}$, $\{2,5\}$, $\{1,3,5\}$, $\{2,3,4\}$.
+                \item Durée de vie du système :
+                $T_{\text{sys}} = \max_{j=1..4} \min_{k \in \mathcal{P}_j} X_k$.
+            \end{itemize}
+        \end{column}
+        \begin{column}{0.55\textwidth}
+\begin{lstlisting}
+function vie_pont(rng::AbstractRNG, lois)
+    x1, x2, x3, x4, x5 =
+        rand(rng, lois[1]), rand(rng, lois[2]),
+        rand(rng, lois[3]), rand(rng, lois[4]),
+        rand(rng, lois[5])
+    return max(min(x1, x4), min(x2, x5),
+               min(x1, x3, x5), min(x2, x3, x4))
+end
+\end{lstlisting}
+        \end{column}
+    \end{columns}
+\end{frame}
+
+% Slide 17
+\begin{frame}{Synthèse de la Semaine 1 et travaux pratiques}
+    \begin{block}{Points clés à retenir}
+        \begin{itemize}
+            \item Tout résultat de simulation stochastique est une variable aléatoire : \textbf{ne jamais présenter une moyenne empirique $\hat{\mu}_n$ sans son intervalle de confiance $\pm \Delta_n$}.
+            \item La convergence $\mathcal{O}(n^{-1/2})$ est robuste à la dimension $d$, mais coûteuse pour les événements rares ou la haute précision (d'où les méthodes de réduction de variance des Semaines 11 et 12).
+            \item En Julia, la stabilité de type et le passage explicite de \texttt{rng::AbstractRNG} assurent vitesse et reproductibilité.
+        \end{itemize}
+    \end{block}
+    \begin{exampleblock}{Au programme du Notebook Jupyter (\texttt{semaine01\_monte\_carlo\_julia.ipynb})}
+        Convergence empirique en log-log, couverture réelle des intervalles de confiance à $95\%$, problème du vendeur de journaux (\emph{Newsvendor}) et option asiatique.
+    \end{exampleblock}
+\end{frame}
+
+\end{document}

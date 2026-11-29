@@ -1,0 +1,306 @@
+\documentclass[aspectratio=169,10pt]{beamer}
+\input{preamble_beamer.tex}
+
+\title[Semaine 14 : Optimisation par simulation]{Simulation stochastique et à événements discrets}
+\subtitle{Semaine 14 : Optimisation par simulation (SAA, Robbins-Monro, IPA et fonction de score)}
+\author{Département d'informatique et de recherche opérationnelle}
+\date{Semaine 14}
+
+\begin{document}
+
+% Frame 1
+\begin{frame}
+    \titlepage
+\end{frame}
+
+% Frame 2
+\begin{frame}{Plan de la séance}
+    \tableofcontents
+\end{frame}
+
+\section{Formulation et taxonomie de l'optimisation par simulation}
+
+% Frame 3
+\begin{frame}{Formulation générale de l'optimisation par simulation}
+    On cherche à déterminer la configuration $x^* \in \mathcal{X} \subset \R^d$ solution du problème :
+    \[
+        \min_{x \in \mathcal{X}} \; f(x) := \E\bigl[F(x, \bm{\xi})\bigr]
+    \]
+    \begin{itemize}
+        \item $x \in \mathcal{X}$ : vecteur des variables de décision (capacités, seuils, vitesses de service $\mu_i$) ;
+        \item $\bm{\xi}(\bm{\omega})$ : aléa gouvernant une réplication du modèle \texttt{ConcurrentSim.jl} ;
+        \item $F(x, \bm{\xi}(\bm{\omega}))$ : performance observée sur une trajectoire simulée.
+    \end{itemize}
+    \begin{alertblock}{Défis spécifiques face à l'optimisation déterministe}
+        \begin{enumerate}
+            \item Pas de formule analytique fermée pour $f(x)$ ni pour $\nabla f(x)$.
+            \item Chaque évaluation $F(x, \bm{\omega}) = f(x) + \varepsilon(x, \bm{\omega})$ est \textbf{bruitée} et \textbf{coûteuse en temps CPU}.
+        \end{enumerate}
+    \end{alertblock}
+\end{frame}
+
+% Frame 4
+\begin{frame}{Taxonomie selon la structure de l'ensemble admissible $\mathcal{X}$}
+    \begin{table}
+        \centering
+        \begin{tabular}{@{}lll@{}}
+            \toprule
+            \textbf{Domaine $\mathcal{X}$} & \textbf{Exemples en simulation SED} & \textbf{Approches algorithmiques} \\
+            \midrule
+            Fini petit ($|\mathcal{X}| \le 100$) & Choix de topologie, règles de tri & Rinott, Kim-Nelson ($\mathcal{KN}$), OCBA \\[1ex]
+            Discret combinatoire & Allocation de tampons/serveurs & SAA discret, COMPASS, recherche locale \\[1ex]
+            Continu boîte noire & Politiques $(s, S)$, seuils critiques & Kiefer-Wolfowitz, SPSA, RSM \\[1ex]
+            Continu régulier & Cadences $\mu_i$, paramètres d'échelle & SAA continu, Robbins-Monro + IPA / Score \\
+            \bottomrule
+        \end{tabular}
+    \end{table}
+    \vspace{0.2cm}
+    Deux grands paradigmes complémentaires pour $\mathcal{X}$ grand ou continu :
+    \begin{itemize}
+        \item \textbf{Approche par moyenne empirique (SAA) :} fixer les scénarios aléatoires et résoudre un problème déterministe approché.
+        \item \textbf{Approximation stochastique (SA) :} avancer itérativement le long de directions de descente stochastiques bruitées.
+    \end{itemize}
+\end{frame}
+
+\section{Approche par moyenne empirique (SAA)}
+
+% Frame 5
+\begin{frame}{Approche par moyenne empirique (\emph{Sample Average Approximation})}
+    On tire une fois pour toutes $N$ scénarios indépendants $\bm{\omega}_1, \dots, \bm{\omega}_N$ (c.-à-d.\ $N$ semences fixées initialisant des générateurs \texttt{Xoshiro}) et l'on résout le problème déterministe :
+    \begin{block}{Problème SAA (avec nombres aléatoires communs --- CRN)}
+        \[
+            \min_{x \in \mathcal{X}} \; \hat{f}_N(x) := \frac{1}{N} \sum_{r=1}^N F(x, \bm{\omega}_r).
+        \]
+    \end{block}
+    \begin{itemize}
+        \item \textbf{Rôle clé des CRN :} puisque les mêmes semences $\bm{\omega}_1, \dots, \bm{\omega}_N$ sont réutilisées pour tout $x \in \mathcal{X}$, la surface $\hat{f}_N(x)$ est une fonction déterministe lisse (ou régulière par morceaux) que l'on peut confier à un solveur standard.
+        \item Par la loi forte des grands nombres uniforme sur un compact $\mathcal{X}$, $\hat{v}_N = \min_{x \in \mathcal{X}} \hat{f}_N(x) \to v^* = \min_{x \in \mathcal{X}} f(x)$ presque sûrement lorsque $N \to \infty$.
+    \end{itemize}
+\end{frame}
+
+% Frame 6
+\begin{frame}{Convergence exponentielle de SAA dans le cas discret fini}
+    Lorsque $\mathcal{X}$ est fini de grande taille avec un unique optimum $x^*$, d'écart minimal $\delta^* = \min_{x \neq x^*} (f(x) - f(x^*)) > 0$, la théorie des grandes déviations montre que :
+    \[
+        \Prob(\hat{x}_N \neq x^*) \le \bigl(|\mathcal{X}| - 1\bigr) \exp\!\left( -\frac{N (\delta^*)^2}{2 \sigma_{\max}^2} \right),
+    \]
+    où $\sigma_{\max}^2 = \max_{x \neq x^*} \Var\bigl(F(x, \bm{\omega}) - F(x^*, \bm{\omega})\bigr)$.
+    \begin{alertblock}{Conséquence pratique fondamentale}
+        Pour garantir $\Prob(\hat{x}_N = x^*) \ge 1 - \alpha$, la taille d'échantillon requise vérifie :
+        \[
+            N \ge \frac{2 \sigma_{\max}^2}{(\delta^*)^2} \ln\!\left( \frac{|\mathcal{X}| - 1}{\alpha} \right) = \mathcal{O}\bigl(\ln |\mathcal{X}|\bigr).
+        \]
+        L'effort d'échantillonnage ne croît que \textbf{logarithmiquement} avec le nombre de solutions candidates, et les CRN réduisent directement la constante $\sigma_{\max}^2$ !
+    \end{alertblock}
+\end{frame}
+
+% Frame 7
+\begin{frame}{Biais optimiste et écart d'optimalité (Mak, Morton et Wood)}
+    \begin{proposition}[Biais optimiste de la valeur optimale SAA]
+        Pour tout $y \in \mathcal{X}$, $\hat{v}_N = \min_{x \in \mathcal{X}} \hat{f}_N(x) \le \hat{f}_N(y)$. En prenant l'espérance puis le minimum :
+        \[
+            \E[\hat{v}_N] = \E\left[ \min_{x \in \mathcal{X}} \hat{f}_N(x) \right] \le \min_{x \in \mathcal{X}} \E[\hat{f}_N(x)] = v^*.
+        \]
+    \end{proposition}
+    \textbf{Estimation statistique de l'écart d'optimalité $\text{gap}(\hat{x}) = f(\hat{x}) - v^*$ :}
+    \begin{enumerate}
+        \item \textbf{Borne inférieure $\bar{L}_{M,N}$ :} résoudre $M$ problèmes SAA indépendants de taille $N$, donnant $\hat{v}_N^{(1)}, \dots, \hat{v}_N^{(M)}$, et poser $\bar{L}_{M,N} = \frac{1}{M}\sum_{m=1}^M \hat{v}_N^{(m)}$ ($\E[\bar{L}_{M,N}] \le v^*$).
+        \item \textbf{Borne supérieure $\bar{U}_{N'}(\hat{x})$ :} évaluer la solution candidate $\hat{x}$ sur un nouvel échantillon indépendant de grande taille $N' \gg N$, donnant $\bar{U}_{N'}(\hat{x}) = \hat{f}_{N'}(\hat{x})$ ($\E[\bar{U}_{N'}(\hat{x})] = f(\hat{x}) \ge v^*$).
+        \item \textbf{Écart estimé :} $\widehat{\text{gap}}(\hat{x}) = \bar{U}_{N'}(\hat{x}) - \bar{L}_{M,N}$ encadre en moyenne le vrai écart $f(\hat{x}) - v^*$.
+    \end{enumerate}
+\end{frame}
+
+\section{Approximation stochastique (Robbins-Monro et Kiefer-Wolfowitz)}
+
+% Frame 8
+\begin{frame}{Approximation stochastique : algorithme de Robbins-Monro}
+    Pour $\mathcal{X} \subset \R^d$ convexe fermé, la descente de gradient stochastique projetée met à jour l'itéré $x_k$ à chaque pas $k \ge 1$ selon :
+    \begin{block}{Itération de Robbins-Monro (1951)}
+        \[
+            x_{k+1} = \Pi_{\mathcal{X}}\bigl( x_k - a_k \hat{g}(x_k, \bm{\omega}_k) \bigr),
+        \]
+        où $\Pi_{\mathcal{X}}(y) = \arg\min_{z \in \mathcal{X}} \|z - y\|_2$ et $\E[\hat{g}(x_k, \bm{\omega}_k) \mid \mathcal{F}_{k-1}] = \nabla f(x_k)$.
+    \end{block}
+    \begin{itemize}
+        \item Chaque itération ne requiert qu'une seule réplication (ou un mini-lot) du simulateur au point courant $x_k$.
+        \item Comme $\hat{g}(x_k, \bm{\omega}_k) = \nabla f(x_k) + \bm{\xi}_k$ contient un bruit non nul même en $x^*$, un pas constant $a_k = a$ ne peut pas converger vers $x^*$ (oscillations permanentes de variance $\mathcal{O}(a)$).
+    \end{itemize}
+\end{frame}
+
+% Frame 9
+\begin{frame}{Conditions de convergence de Robbins-Monro et Polyak-Ruppert}
+    \begin{theoreme}[Conditions sur la suite des pas $(a_k)_{k \ge 1}$]
+        Sous forte convexité de $f$ et variance bornée de $\hat{g}$, $x_k \to x^*$ p.s.\ et en moyenne quadratique si :
+        \[
+            \sum_{k=1}^\infty a_k = +\infty \qquad \text{et} \qquad \sum_{k=1}^\infty a_k^2 < +\infty.
+        \]
+    \end{theoreme}
+    \begin{itemize}
+        \item $\sum a_k = \infty$ : permet à l'algorithme de parcourir une distance arbitrairement grande depuis $x_1$ jusqu'à $x^*$ sans jamais se figer prématurément.
+        \item $\sum a_k^2 < \infty$ : assure que la variance cumulée du bruit $\sum a_k^2 \Var(\hat{g}_k)$ demeure finie, étouffant les fluctuations aléatoires autour de $x^*$.
+        \item \textbf{Choix pratique et moyennage de Polyak-Ruppert :} prendre $a_k = a_0 / (k + A)^\gamma$ avec $\gamma \in (1/2, 1)$ et retourner la moyenne des itérés $\bar{x}_K = \frac{1}{K}\sum_{k=1}^K x_k$, qui atteint la vitesse optimale $\E[\|\bar{x}_K - x^*\|_2^2] = \mathcal{O}(K^{-1})$.
+    \end{itemize}
+\end{frame}
+
+% Frame 10
+\begin{frame}{Algorithme de Kiefer-Wolfowitz (sans dérivée directe)}
+    Lorsque seul $F(x, \bm{\omega})$ est observable (simulateur boîte noire), Kiefer et Wolfowitz (1952) estiment chaque composante $j \in \{1, \dots, d\}$ du gradient à l'itération $k$ par différences finies centrées de pas $c_k \to 0$ :
+    \[
+        \hat{g}_{k, j}^{\text{KW}} = \frac{F(x_k + c_k \bm{e}_j, \bm{\omega}_{k,j}^+) - F(x_k - c_k \bm{e}_j, \bm{\omega}_{k,j}^-)}{2 c_k}.
+    \]
+    \begin{itemize}
+        \item \textbf{Avec réplications indépendantes ($\bm{\omega}_{k,j}^+ \perp \bm{\omega}_{k,j}^-$) :} la variance explose en $\mathcal{O}(c_k^{-2})$. La convergence exige :
+        \[
+            \sum_{k=1}^\infty a_k = \infty, \qquad \sum_{k=1}^\infty a_k c_k^2 < \infty, \qquad \sum_{k=1}^\infty \frac{a_k^2}{c_k^2} < \infty.
+        \]
+        \item \textbf{Avec nombres aléatoires communs ($\bm{\omega}_{k,j}^+ = \bm{\omega}_{k,j}^-$) :} si la trajectoire est continue par morceaux, la variance reste $\mathcal{O}(1)$ et la convergence s'accélère drastiquement !
+    \end{itemize}
+\end{frame}
+
+\section{Estimation de gradients en simulation}
+
+% Frame 11
+\begin{frame}{Différences finies : compromis biais-variance}
+    Pour estimer $\frac{\partial f(x)}{\partial x_j}$ avec un pas de perturbation $h > 0$ :
+    \begin{itemize}
+        \item \textbf{Différence finie avant (FD) :} $\Delta_h^{\text{FD}} = \dfrac{F(x + h\bm{e}_j, \bm{\omega}_1) - F(x, \bm{\omega}_2)}{h} \implies \text{Biais} = \mathcal{O}(h)$.
+        \item \textbf{Différence finie centrée (CD) :} $\Delta_h^{\text{CD}} = \dfrac{F(x + h\bm{e}_j, \bm{\omega}_1) - F(x - h\bm{e}_j, \bm{\omega}_2)}{2h} \implies \text{Biais} = \mathcal{O}(h^2)$.
+    \end{itemize}
+    \begin{alertblock}{Explosion de la variance sans CRN ($\bm{\omega}_1 \perp \bm{\omega}_2$)}
+        Si les deux simulations utilisent des flux indépendants :
+        \[
+            \Var\bigl(\Delta_h^{\text{CD, ind}}\bigr) = \frac{\Var(F(x+h\bm{e}_j)) + \Var(F(x-h\bm{e}_j))}{4h^2} \approx \frac{\sigma^2}{2h^2} = \mathcal{O}(h^{-2}) \xrightarrow[h \to 0]{} +\infty.
+        \]
+    \end{alertblock}
+\end{frame}
+
+% Frame 12
+\begin{frame}{Stabilisation de la variance des différences finies par CRN}
+    En exécutant les deux simulations en $x + h\bm{e}_j$ et $x - h\bm{e}_j$ avec \textbf{exactement les mêmes nombres aléatoires} ($\bm{\omega}_1 = \bm{\omega}_2 = \bm{\omega}$) :
+    \begin{block}{Réduction de variance de $\mathcal{O}(h^{-2})$ à $\mathcal{O}(1)$}
+        Si pour presque tout scénario $\bm{\omega}$, l'application $x \mapsto F(x, \bm{\omega})$ est lipschitzienne de module aléatoire $L(\bm{\omega}) \in L^2(\Omega)$, alors :
+        \[
+            \bigl|F(x + h\bm{e}_j, \bm{\omega}) - F(x - h\bm{e}_j, \bm{\omega})\bigr| \le 2h L(\bm{\omega}) \implies \Var\bigl(F(x+h\bm{e}_j, \bm{\omega}) - F(x-h\bm{e}_j, \bm{\omega})\bigr) = \mathcal{O}(h^2),
+        \]
+        d'où :
+        \[
+            \Var\bigl(\Delta_h^{\text{CD, CRN}}\bigr) = \frac{\mathcal{O}(h^2)}{4h^2} = \mathcal{O}(1) \quad \text{lorsque } h \to 0.
+        \]
+    \end{block}
+    \textbf{Question naturelle :} que se passe-t-il si l'on fait tendre analytiquement $h \to 0$ sur une seule trajectoire $\bm{\omega}$ ? C'est l'\textbf{analyse de perturbation infinitésimale (IPA)} !
+\end{frame}
+
+% Frame 13
+\begin{frame}{Analyse de perturbation infinitésimale (IPA)}
+    L'estimateur IPA calcule directement la dérivée trajectorielle $\frac{\partial F(\theta, \bm{\omega})}{\partial \theta}$ au cours d'\textbf{une seule simulation}.
+    \begin{theoreme}[Validité de l'interversion dérivée-espérance]
+        Si $\theta \mapsto F(\theta, \bm{\omega})$ est p.s.\ dérivable sur $\Theta$ et lipschitzienne de constante $K(\bm{\omega})$ intégrable ($\E[K(\bm{\omega})] < \infty$), alors par le théorème de convergence dominée :
+        \[
+            \frac{\dd}{\dd \theta} \E\bigl[F(\theta, \bm{\omega})\bigr] = \E\left[ \frac{\partial F(\theta, \bm{\omega})}{\partial \theta} \right].
+        \]
+    \end{theoreme}
+    \begin{itemize}
+        \item \textbf{Condition clé :} la trajectoire $F(\theta, \bm{\omega})$ doit être \emph{continue} par rapport à $\theta$ (une perturbation infinitésimale de $\theta$ ne doit pas provoquer de saut discontinu dans l'ordre des événements qui briserait la continuité de $F$).
+    \end{itemize}
+\end{frame}
+
+% Frame 14
+\begin{frame}{Dérivation IPA de la récurrence de Lindley ($G/G/1$)}
+    Soit une file $G/G/1$ où le temps de service du client $i$ dépend d'un paramètre d'échelle $\theta > 0$ via $S_i(\theta) = \theta Z_i$ ($\dd S_i / \dd \theta = S_i(\theta) / \theta$). L'attente $W_i(\theta)$ vérifie la récurrence de Lindley :
+    \[
+        W_1(\theta) = 0, \qquad W_{i+1}(\theta) = \max\bigl(0, \; W_i(\theta) + S_i(\theta) - A_{i+1}\bigr).
+    \]
+    \begin{block}{Récurrence IPA trajectorielle}
+        \[
+            \frac{\dd W_{i+1}(\theta)}{\dd \theta} =
+            \begin{cases}
+                \dfrac{\dd W_i(\theta)}{\dd \theta} + \dfrac{S_i(\theta)}{\theta} & \text{si } W_{i+1}(\theta) > 0 \quad \text{(même période d'occupation)}, \\[1.5ex]
+                0 & \text{si } W_{i+1}(\theta) = 0 \quad \text{(serveur oisif : réinitialisation)}.
+            \end{cases}
+        \]
+    \end{block}
+    \centering
+    \begin{tikzpicture}[scale=0.8, >=Stealth]
+        \draw[->, thick] (0,0) -- (9.0,0) node[right, font=\footnotesize] {Clients $i$};
+        \draw[thick, bleuUni] (0.5,0) -- (1.5,0.6) -- (2.5,1.4) -- (3.5,2.0);
+        \draw[thick, dashed, briqueChaine] (3.5,2.0) -- (4.5,0);
+        \draw[very thick, vertCode] (4.5,0) -- (5.5,0) node[midway, below, font=\scriptsize] {$W_i = 0 \implies \frac{\dd W_i}{\dd \theta} = 0$};
+        \draw[thick, bleuUni] (5.5,0) -- (6.5,0.8) -- (7.5,1.5);
+        \node[above, font=\scriptsize, bleuUni] at (2.2, 1.3) {Accumulation $\sum S_j / \theta$};
+    \end{tikzpicture}
+\end{frame}
+
+% Frame 15
+\begin{frame}{Méthode du rapport de vraisemblance (\emph{Score Function} / REINFORCE)}
+    Si la mesure de performance est discontinue (ex.\ fonction indicatrice $H(\bm{Z}) = \ind\{W_n > \tau\}$), l'IPA donne une dérivée nulle p.s.\ et est \textbf{biaisée}. En écrivant l'espérance sous la densité conjointe $f_\theta(\bm{z})$ des variables aléatoires d'entrée $\bm{Z} = (Z_1, \dots, Z_m)$ :
+    \[
+        \nabla_\theta \E_\theta\bigl[H(\bm{Z})\bigr] = \int H(\bm{z}) \nabla_\theta f_\theta(\bm{z}) \dd \bm{z} = \int H(\bm{z}) \bigl(\nabla_\theta \ln f_\theta(\bm{z})\bigr) f_\theta(\bm{z}) \dd \bm{z}.
+    \]
+    \begin{block}{Estimateur par fonction de score}
+        \[
+            \widehat{\nabla_\theta f}_{\text{LR}} = H(\bm{Z}) \sum_{i=1}^m \nabla_\theta \ln f_{\theta, i}(Z_i).
+        \]
+        Exemple pour $Z_i \sim \mathcal{E}(1/\theta)$ de densité $\frac{1}{\theta}e^{-z/\theta}$ : $\frac{\partial \ln f_\theta(Z_i)}{\partial \theta} = \frac{Z_i - \theta}{\theta^2}$.
+    \end{block}
+\end{frame}
+
+% Frame 16
+\begin{frame}{Comparaison synthétique des estimateurs de gradient}
+    \begin{table}
+        \centering
+        \footnotesize
+        \begin{tabular}{@{}lcccc@{}}
+            \toprule
+            \textbf{Méthode} & \textbf{Simulations / pas} & \textbf{Biais} & \textbf{Variance} & \textbf{Conditions requises} \\
+            \midrule
+            Différences centrées (indép.) & $2d$ & $\mathcal{O}(h^2)$ & $\mathcal{O}(h^{-2})$ & Boîte noire pure \\[1ex]
+            Différences centrées + CRN & $2d$ & $\mathcal{O}(h^2)$ & $\mathcal{O}(1)$ & Continuité par morceaux \\[1ex]
+            IPA (Perturbation infinitésimale) & $1$ (quel que soit $d$) & $0$ (sans biais) & $\mathcal{O}(1)$ (faible) & $F(\theta, \bm{\omega})$ lipschitzienne p.s. \\[1ex]
+            Fonction de score (LR / SF) & $1$ (quel que soit $d$) & $0$ (sans biais) & $\mathcal{O}(m)$ (élevée) & $f_\theta(\bm{z})$ régulière, $m$ fini \\
+            \bottomrule
+        \end{tabular}
+    \end{table}
+    \begin{itemize}
+        \item \textbf{Règle de choix :} utiliser l'\textbf{IPA} chaque fois que la réponse est continue par rapport à $\theta$ ; utiliser la \textbf{fonction de score} pour les indicateurs discontinus sur horizon court $m$ ; utiliser les \textbf{différences finies avec CRN} pour un simulateur boîte noire.
+    \end{itemize}
+\end{frame}
+
+% Frame 17
+\begin{frame}[fragile]{Implémentation Julia : IPA et Robbins-Monro}
+\begin{lstlisting}
+function pas_ipa_lindley(theta::Float64, lambda::Float64, n::Int, seed::Int)
+    rng_a = Xoshiro(seed); rng_s = Xoshiro(seed + 50_000)
+    W = 0.0; dW = 0.0; somme_W = 0.0; somme_dW = 0.0
+    for i in 1:n
+        s_prev = theta * rand(rng_s, Exponential(1.0))
+        a_next = rand(rng_a, Exponential(1.0 / lambda))
+        if i > 1
+            if W + s_prev - a_next > 0.0
+                W  = W + s_prev - a_next
+                dW = dW + s_prev / theta
+            else
+                W = 0.0; dW = 0.0 # Reinitialisation sur periode d'oisivete
+            end
+        end
+        somme_W += W; somme_dW += dW
+    end
+    return somme_W / n, somme_dW / n
+end
+\end{lstlisting}
+\end{frame}
+
+% Frame 18
+\begin{frame}{Synthèse de la Semaine 14}
+    \begin{itemize}
+        \item \textbf{Approche SAA :} transforme le problème stochastique en un problème déterministe sur $N$ scénarios fixés par CRN, avec convergence exponentielle en $\mathcal{O}(\ln |\mathcal{X}|)$ dans le cas fini et contrôle de l'écart d'optimalité par la procédure de Mak-Morton-Wood.
+        \item \textbf{Approximation stochastique (SA) :} Robbins-Monro converge p.s.\ sous $\sum a_k = \infty$ et $\sum a_k^2 < \infty$ ; le moyennage de Polyak-Ruppert stabilise la trajectoire à vitesse optimale $\mathcal{O}(K^{-1})$.
+        \item \textbf{Estimation de gradients :}
+        \begin{itemize}
+            \item les nombres aléatoires communs abaissent la variance des différences finies de $\mathcal{O}(h^{-2})$ à $\mathcal{O}(1)$ ;
+            \item l'\textbf{IPA} fournit en une seule simulation un gradient exact à faible variance par propagation le long des périodes d'occupation ;
+            \item la \textbf{fonction de score} dérive la densité $\nabla_\theta \ln f_\theta(\bm{Z})$ et traite les fonctions discontinues.
+        \end{itemize}
+    \end{itemize}
+\end{frame}
+
+\end{document}

@@ -1,0 +1,499 @@
+\chapter{Comparaison de systèmes et plans d'expériences}
+\label{chap:comparaison_plans_experiences}
+
+Les chapitres précédents ont établi les fondements de l'analyse statistique des sorties d'un modèle de simulation unique (Chapitre~\ref{chap:analyse_sorties}) ainsi que les techniques de réduction de la variance, notamment l'utilisation des nombres aléatoires communs (Chapitre~\ref{chap:reduction_variance_2_crn}). Dans la pratique de l'ingénierie des systèmes et de la recherche opérationnelle, la simulation est toutefois rarement une fin en soi : elle constitue un outil d'aide à la décision visant à comparer plusieurs configurations alternatives d'un système, à sélectionner avec une garantie probabiliste la meilleure architecture, ou encore à quantifier l'influence conjointe de multiples facteurs de conception sur la performance.
+
+Ce chapitre développe le cadre méthodologique permettant de répondre à ces trois objectifs complémentaires :
+\begin{enumerate}
+    \item la comparaison statistique rigoureuse de deux ou de $k$ systèmes alternatifs en contrôlant le risque d'erreur global ;
+    \item les procédures de classement et sélection (\emph{Ranking and Selection} --- R\&S), telles que la procédure à deux étapes de Rinott et la procédure séquentielle d'élimination de Kim-Nelson ;
+    \item la planification expérimentale par plans factoriels $2^k$, plans fractionnaires $2^{k-p}$ et métamodèles de surface de réponse, accompagnée de leur déploiement parallèle multi-fils avec \texttt{ConcurrentSim.jl}.
+\end{enumerate}
+
+% ==============================================================================
+\section{Comparaison statistique de deux systèmes}
+\label{sec:comparaison_deux_systemes}
+
+Considérons deux configurations alternatives d'un système (par exemple, deux règles d'ordonnancement dans un atelier ou deux dotations en personnel dans un centre d'appels), indexées par $i \in \{1, 2\}$. Pour chaque système $i$, l'exécution d'une réplication $r$ du modèle de simulation \texttt{ConcurrentSim.jl} produit une mesure de performance agrégée $Y_{ir}$ d'espérance inconnue $\mu_i = \E[Y_{ir}]$ et de variance finie $\sigma_i^2 = \Var(Y_{ir})$. Notre objectif est d'estimer la différence de performance :
+\[
+    \zeta = \mu_1 - \mu_2
+\]
+au moyen d'un intervalle de confiance de niveau $1 - \alpha$. La construction de cet intervalle dépend crucialement du protocole expérimental adopté (échantillons appariés ou indépendants).
+
+\subsection{Intervalle de confiance de Student sur les différences appariées}
+
+Supposons que l'on effectue le même nombre de réplications $R_1 = R_2 = R$ pour chacun des deux systèmes, et que l'on apparie les observations sous la forme de $R$ différences :
+\begin{equation}
+    D_r = Y_{1r} - Y_{2r}, \qquad r = 1, \dots, R.
+    \label{eq:differences_appariees}
+\end{equation}
+Si les réplications successives $r = 1, \dots, R$ sont mutuellement indépendantes et identiquement distribuées, alors les variables aléatoires $D_1, \dots, D_R$ sont i.i.d.\ d'espérance $\E[D_r] = \mu_1 - \mu_2 = \zeta$ et de variance :
+\begin{equation}
+    \sigma_D^2 = \Var(D_r) = \sigma_1^2 + \sigma_2^2 - 2\Cov(Y_{1r}, Y_{2r}).
+    \label{eq:variance_differences_appariees}
+\end{equation}
+Notons que cette formulation n'exige nullement que $Y_{1r}$ et $Y_{2r}$ soient indépendants au sein d'une même réplication $r$, ni que $\sigma_1^2 = \sigma_2^2$. En particulier, elle s'applique directement lorsque l'on utilise des \emph{nombres aléatoires communs} (CRN) pour induire une covariance positive $\Cov(Y_{1r}, Y_{2r}) > 0$ afin de réduire $\sigma_D^2$.
+
+\begin{proposition}[Intervalle de confiance apparié de Student]
+\label{prop:ic_apparie_student}
+Soient $D_1, \dots, D_R$ les différences définies par~\eqref{eq:differences_appariees}, supposées i.i.d.\ et approximativement normales (ou avec $R$ suffisamment grand). En posant :
+\[
+    \bar{D}(R) = \frac{1}{R} \sum_{r=1}^R D_r \qquad \text{et} \qquad S_D^2(R) = \frac{1}{R - 1} \sum_{r=1}^R \bigl(D_r - \bar{D}(R)\bigr)^2,
+\]
+un intervalle de confiance à $100(1-\alpha)\%$ pour $\zeta = \mu_1 - \mu_2$ est donné par :
+\begin{equation}
+    \bar{D}(R) \pm t_{R-1, 1-\alpha/2} \frac{S_D(R)}{\sqrt{R}},
+    \label{eq:ic_paired_t}
+\end{equation}
+où $t_{R-1, 1-\alpha/2}$ désigne le quantile d'ordre $1 - \alpha/2$ de la loi de Student à $\nu = R - 1$ degrés de liberté.
+\end{proposition}
+
+\begin{proof}
+Les variables $D_1, \dots, D_R$ étant i.i.d.\ de loi $\mathcal{N}(\zeta, \sigma_D^2)$, la moyenne empirique $\bar{D}(R)$ suit une loi $\mathcal{N}(\zeta, \sigma_D^2 / R)$ indépendamment de la statistique $(R-1)S_D^2(R)/\sigma_D^2 \sim \chi^2_{R-1}$ d'après le théorème de Cochran. Par définition de la loi de Student, le pivot
+\[
+    T = \frac{\bar{D}(R) - \zeta}{S_D(R) / \sqrt{R}}
+\]
+suit une loi de Student $t_{R-1}$, d'où résulte immédiatement l'intervalle~\eqref{eq:ic_paired_t}. Lorsque les $D_r$ ne sont pas exactement gaussiennes, le théorème central limite et le lemme de Slutsky assurent la validité asymptotique de l'intervalle lorsque $R \to \infty$.
+\end{proof}
+
+\subsection{Intervalle de Welch-Satterthwaite pour réplications indépendantes}
+
+Lorsque les deux systèmes sont simulés de manière totalement indépendante ($\Cov(Y_{1r}, Y_{2s}) = 0$ pour tous $r, s$), possiblement avec des tailles d'échantillon différentes $R_1 \neq R_2$ (par exemple si le système~1 est beaucoup plus coûteux à simuler que le système~2), l'appariement n'est plus naturel. De plus, en simulation stochastique, la variance dépend presque toujours de la moyenne : supposer l'homoscédasticité ($\sigma_1^2 = \sigma_2^2$) serait irréaliste. C'est le problème classique de Behrens-Fisher, résolu en pratique par l'approximation de Welch-Satterthwaite.
+
+\begin{proposition}[Approximation de Welch-Satterthwaite]
+\label{prop:welch_satterthwaite}
+Soient $Y_{11}, \dots, Y_{1,R_1}$ et $Y_{21}, \dots, Y_{2,R_2}$ deux échantillons mutuellement indépendants de moyennes empiriques $\bar{Y}_1(R_1), \bar{Y}_2(R_2)$ et de variances empiriques $S_1^2(R_1), S_2^2(R_2)$. Un intervalle de confiance approché à $100(1-\alpha)\%$ pour $\zeta = \mu_1 - \mu_2$ est donné par :
+\begin{equation}
+    \bigl(\bar{Y}_1(R_1) - \bar{Y}_2(R_2)\bigr) \pm t_{\hat{\nu}, 1-\alpha/2} \sqrt{\frac{S_1^2(R_1)}{R_1} + \frac{S_2^2(R_2)}{R_2}},
+    \label{eq:ic_welch}
+\end{equation}
+où le nombre de degrés de liberté effectifs $\hat{\nu}$ est estimé par la formule de Satterthwaite :
+\begin{equation}
+    \hat{\nu} = \frac{\displaystyle\left( \frac{S_1^2(R_1)}{R_1} + \frac{S_2^2(R_2)}{R_2} \right)^2}{\displaystyle\frac{\bigl(S_1^2(R_1)/R_1\bigr)^2}{R_1 - 1} + \frac{\bigl(S_2^2(R_2)/R_2\bigr)^2}{R_2 - 1}}.
+    \label{eq:ddl_welch}
+\end{equation}
+En pratique, si le logiciel statistique requiert un nombre entier de degrés de liberté, on utilise $\lfloor \hat{\nu} \rfloor$ par prudence.
+\end{proposition}
+
+\begin{proof}[Justification par identification des moments]
+Sous l'hypothèse de normalité, $U_i = (R_i - 1)S_i^2 / \sigma_i^2 \sim \chi^2_{R_i - 1}$ pour $i \in \{1, 2\}$, avec $U_1$ et $U_2$ indépendantes. La variance de l'estimateur $\bar{Y}_1 - \bar{Y}_2$ est $V = \sigma_1^2/R_1 + \sigma_2^2/R_2$, estimée sans biais par $\hat{V} = S_1^2/R_1 + S_2^2/R_2$. On cherche un nombre effectif de degrés de liberté $\nu$ tel que la distribution de $\nu \hat{V} / V$ soit approchée par une loi $\chi^2_\nu$ ayant les mêmes deux premiers moments. Comme $\E[\nu \hat{V} / V] = \nu = \E[\chi^2_\nu]$, l'égalité des variances impose :
+\[
+    \Var\left(\frac{\nu \hat{V}}{V}\right) = \frac{\nu^2}{V^2} \left( \Var\left(\frac{S_1^2}{R_1}\right) + \Var\left(\frac{S_2^2}{R_2}\right) \right) = 2\nu.
+\]
+Or, $\Var(S_i^2 / R_i) = \frac{\sigma_i^4}{R_i^2 (R_i - 1)^2} \Var(\chi^2_{R_i - 1}) = \frac{2(\sigma_i^2 / R_i)^2}{R_i - 1}$. En résolvant pour $\nu$ et en substituant $S_i^2$ à $\sigma_i^2$, on obtient immédiatement~\eqref{eq:ddl_welch}. On vérifie aisément que $\min(R_1 - 1, R_2 - 1) \le \hat{\nu} \le R_1 + R_2 - 2$.
+\end{proof}
+
+\begin{remarque}[Choix entre approche appariée et approche de Welch]
+Pour $R_1 = R_2 = R$, l'approche de Welch offre $\hat{\nu} \in [R-1, 2R-2]$ degrés de liberté, contre seulement $R-1$ pour l'approche appariée (ce qui réduit légèrement le quantile $t_{\hat{\nu}, 1-\alpha/2}$ lorsque les réplications sont indépendantes). Cependant, dès que les nombres aléatoires communs induisent une corrélation positive $\Corr(Y_{1r}, Y_{2r}) > 0$, la réduction de la variance $S_D^2(R)$ compense très largement la perte de degrés de liberté dès que $R \ge 10$.
+\end{remarque}
+
+% ==============================================================================
+\section{Comparaison simultanée de \texorpdfstring{$k$}{k} systèmes}
+\label{sec:comparaisons_multiples}
+
+Supposons à présent que nous disposions de $k \ge 3$ configurations candidates de moyennes $\mu_1, \dots, \mu_k$, et que nous souhaitions former $C$ intervalles de confiance simultanés $I_1, \dots, I_C$ portant sur des contrastes d'intérêt $\theta_1, \dots, \theta_C$ (par exemple des différences $\mu_i - \mu_j$). Si chaque intervalle $I_c$ est construit individuellement au niveau $1 - \alpha$, la probabilité que \emph{tous} les intervalles couvrent simultanément leur vraie valeur respective chute rapidement avec $C$.
+
+\begin{theoreme}[Inégalité de Boole-Bonferroni]
+\label{thm:bonferroni}
+Soient $I_1, \dots, I_C$ une famille de $C$ intervalles de confiance construits respectivement pour les paramètres $\theta_1, \dots, \theta_C$ de telle sorte que $\Prob(\theta_c \in I_c) = 1 - \alpha_c$ pour tout $c \in \{1, \dots, C\}$. Alors la probabilité de couverture simultanée vérifie :
+\begin{equation}
+    \Prob\left( \bigcap_{c=1}^C \{\theta_c \in I_c\} \right) \ge 1 - \sum_{c=1}^C \alpha_c.
+    \label{eq:bonferroni}
+\end{equation}
+\end{theoreme}
+
+\begin{proof}
+Pour chaque $c \in \{1, \dots, C\}$, notons $E_c = \{\theta_c \notin I_c\}$ l'événement correspondant à une erreur de couverture sur le $c$-ième intervalle, de probabilité $\Prob(E_c) = \alpha_c$. Par les lois de De Morgan et la sous-additivité finie de la mesure de probabilité $\Prob$ (inégalité de Boole), il vient :
+\[
+    \Prob\left( \bigcap_{c=1}^C \{\theta_c \in I_c\} \right) = 1 - \Prob\left( \bigcup_{c=1}^C E_c \right) \ge 1 - \sum_{c=1}^C \Prob(E_c) = 1 - \sum_{c=1}^C \alpha_c.
+\]
+Ce résultat est remarquable car il ne requiert aucune hypothèse d'indépendance entre les estimateurs des différents contrastes (il reste donc valide avec les nombres aléatoires communs).
+\end{proof}
+
+En répartissant équitablement le budget d'erreur global $\alpha$ entre les $C$ comparaisons ($\alpha_c = \alpha / C$), on distingue deux protocoles classiques résumés dans le tableau~\ref{tab:bonferroni_cas}.
+
+\begin{table}[htbp]
+\centering
+\caption{Protocoles de comparaisons multiples par correction de Bonferroni (niveau global $1-\alpha$).}
+\label{tab:bonferroni_cas}
+\begin{tabular}{@{}llcc@{}}
+\toprule
+\textbf{Protocole de comparaison} & \textbf{Paramètres d'intérêt $\theta_c$} & \textbf{Nombre $C$} & \textbf{Niveau individuel $\alpha_c$} \\
+\midrule
+Avec un système de référence (ex.\ $i=1$) & $\mu_i - \mu_1$ pour $i = 2, \dots, k$ & $k - 1$ & $\dfrac{\alpha}{k - 1}$ \\[1.5ex]
+Toutes les paires (\emph{All-pairwise}) & $\mu_i - \mu_j$ pour $1 \le i < j \le k$ & $\dbinom{k}{2} = \dfrac{k(k-1)}{2}$ & $\dfrac{\alpha}{k(k-1)/2}$ \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Lorsque $k$ dépasse une dizaine de systèmes, le nombre de paires $\binom{k}{2}$ devient élevé (par exemple $C = 45$ pour $k = 10$), ce qui force l'utilisation de quantiles critiques $t_{\nu, 1 - \alpha/(2C)}$ très grands et produit des intervalles de confiance excessivement larges et conservateurs. Si l'objectif véritable est d'identifier le meilleur système parmi $k$, il est nettement plus efficace de recourir aux procédures de sélection (\emph{Ranking and Selection}).
+
+% ==============================================================================
+\section{Sélection du meilleur système (\emph{Ranking and Selection})}
+\label{sec:ranking_and_selection}
+
+Considérons $k \ge 2$ systèmes dont les performances moyennes inconnues sont $\mu_1, \dots, \mu_k$. Sans perte de généralité, supposons que l'on cherche à \emph{minimiser} l'espérance (par exemple un temps d'attente moyen ou un coût opérationnel), et notons :
+\[
+    \mu_{(1)} \le \mu_{(2)} \le \cdots \le \mu_{(k)}
+\]
+les vraies moyennes ordonnées par valeurs croissantes. L'identité du système optimal $(1)$ associé à la plus petite moyenne $\mu_{(1)}$ est inconnue.
+
+\subsection{Formulation de la zone d'indifférence (Bechhofer)}
+
+Si les deux meilleurs systèmes ont des performances extrêmement proches ($\mu_{(2)} - \mu_{(1)} \approx 0$), distinguer $(1)$ de $(2)$ avec certitude exigerait un nombre de réplications tendant vers l'infini, alors même que le choix entre $(1)$ et $(2)$ n'aurait aucune conséquence pratique. La formulation de la \emph{zone d'indifférence} (\emph{Indifference-Zone} --- IZ), introduite par Bechhofer (1954), résout cette difficulté en demandant au décideur de spécifier un seuil $\delta^* > 0$ représentant la plus petite différence d'importance pratique qu'il vaut la peine de détecter.
+
+\begin{definition}[Garantie de sélection correcte avec zone d'indifférence]
+\label{def:iz_guarantee}
+Soient $\alpha \in (0, 1 - 1/k)$ un seuil de risque et $\delta^* > 0$ le paramètre de zone d'indifférence. Une procédure de sélection qui choisit un système $\hat{i}^* \in \{1, \dots, k\}$ satisfait la garantie $(\alpha, \delta^*)$ si la probabilité de sélection correcte (\emph{Correct Selection} --- CS) vérifie :
+\begin{equation}
+    \Prob(\text{CS}) = \Prob\bigl(\hat{i}^* = (1)\bigr) \ge 1 - \alpha \qquad \text{dès que } \mu_{(2)} - \mu_{(1)} \ge \delta^*.
+    \label{eq:prob_cs}
+\end{equation}
+Lorsque $\mu_{(2)} - \mu_{(1)} < \delta^*$, la procédure garantit avec probabilité d'au moins $1 - \alpha$ la sélection d'un « bon » système vérifiant $\mu_{\hat{i}^*} - \mu_{(1)} < \delta^*$.
+\end{definition}
+
+\subsection{Procédure à deux étapes de Rinott}
+
+En simulation, les variances $\sigma_1^2, \dots, \sigma_k^2$ des $k$ systèmes sont inconnues et généralement inégales. Une procédure à une seule étape avec taille d'échantillon fixe ne peut garantir~\eqref{eq:prob_cs} quel que soit le vecteur $(\sigma_1^2, \dots, \sigma_k^2)$. La procédure de Rinott (1978) contourne cet obstacle en deux étapes : une première étape pilote estime les variances $S_i^2(n_0)$, et une seconde étape alloue à chaque système $i$ un nombre de réplications proportionnel à $S_i^2(n_0)$.
+
+\begin{algorithme}[Procédure à deux étapes de Rinott]
+\label{alg:rinott}
+\textbf{Entrées :} $k$ systèmes simulables indépendamment, niveau de confiance $1 - \alpha \in (1/k, 1)$, zone d'indifférence $\delta^* > 0$, taille d'échantillon initial $n_0 \ge 2$ (typiquement $n_0 \in [10, 30]$), et constante de Rinott $h = h(k, n_0 - 1, 1 - \alpha)$.
+\begin{enumerate}
+    \item \textbf{Étape 1 (Échantillonnage pilote) :} Pour chaque système $i = 1, \dots, k$, exécuter $n_0$ réplications indépendantes $Y_{i1}, \dots, Y_{i,n_0}$ (indépendamment des autres systèmes) et calculer la variance empirique de première étape :
+    \[
+        S_i^2(n_0) = \frac{1}{n_0 - 1} \sum_{r=1}^{n_0} \bigl(Y_{ir} - \bar{Y}_i(n_0)\bigr)^2.
+    \]
+    \item \textbf{Calcul des tailles d'échantillon totales :} Pour chaque système $i = 1, \dots, k$, déterminer le nombre total de réplications requis :
+    \begin{equation}
+        N_i = \max\left\{ n_0, \; \left\lceil \left( \frac{h \cdot S_i(n_0)}{\delta^*} \right)^2 \right\rceil \right\}.
+        \label{eq:rinott_Ni}
+    \end{equation}
+    \item \textbf{Étape 2 (Échantillonnage complémentaire) :} Pour chaque système $i = 1, \dots, k$, exécuter $N_i - n_0$ réplications supplémentaires indépendantes $Y_{i,n_0+1}, \dots, Y_{i,N_i}$ et calculer la moyenne globale sur l'ensemble des $N_i$ réplications :
+    \[
+        \bar{Y}_i(N_i) = \frac{1}{N_i} \sum_{r=1}^{N_i} Y_{ir}.
+    \]
+    \item \textbf{Décision :} Sélectionner le système ayant la meilleure moyenne empirique globale :
+    \[
+        \hat{i}^* = \arg\min_{1 \le i \le k} \bar{Y}_i(N_i) \quad \text{(ou $\arg\max$ en maximisation)}.
+    \]
+\end{enumerate}
+\end{algorithme}
+
+\paragraph{Origine et calcul de la constante $h$ de Rinott.}
+Sous l'hypothèse que les observations $Y_{ir}$ suivent des lois normales $\mathcal{N}(\mu_i, \sigma_i^2)$ mutuellement indépendantes, Rinott (1978) a démontré que la configuration la moins favorable (\emph{Least Favorable Configuration} --- LFC) vérifiant $\mu_{(2)} - \mu_{(1)} \ge \delta^*$ est donnée par l'égalité $\mu_{(2)} = \cdots = \mu_{(k)} = \mu_{(1)} + \delta^*$. Comme $N_i \ge (h S_i(n_0) / \delta^*)^2$, on a $\frac{\delta^*}{\sigma_i / \sqrt{N_i}} \ge h \frac{S_i(n_0)}{\sigma_i}$. La constante $h = h(k, \nu, 1-\alpha)$ avec $\nu = n_0 - 1$ est alors l'unique solution de l'équation intégrale :
+\begin{equation}
+    \int_0^\infty \left[ \int_0^\infty \Phi\!\left( \frac{h}{\sqrt{\nu \left( \frac{1}{x} + \frac{1}{y} \right)}} \right) f_{\chi^2_\nu}(x) \dd x \right]^{k-1} f_{\chi^2_\nu}(y) \dd y = 1 - \alpha,
+    \label{eq:rinott_integrale}
+\end{equation}
+où $\Phi$ est la fonction de répartition de la loi $\mathcal{N}(0, 1)$ et $f_{\chi^2_\nu}$ la densité de la loi du $\chi^2$ à $\nu = n_0 - 1$ degrés de liberté. En l'absence de tables numériques ou d'intégration numérique de~\eqref{eq:rinott_integrale}, une borne supérieure conservatrice mais très précise sur $h$, déduite de l'inégalité de Slepian et de Bonferroni, consiste à approcher la loi de la différence normalisée de deux variables de Student indépendantes :
+\begin{equation}
+    h_{\text{approx}}(k, \nu, 1-\alpha) \approx \sqrt{2} \, t_{\nu, \, 1 - \frac{\alpha}{k-1}} \sqrt{\frac{\nu}{\nu - 1}}.
+    \label{eq:rinott_h_approx}
+\end{equation}
+
+\subsection{Procédure d'élimination séquentielle de Kim-Nelson (\texorpdfstring{$\mathcal{KN}$}{KN})}
+
+La procédure de Rinott présente deux limitations majeures lorsque $k$ est grand ou que certains systèmes sont manifestement médiocres :
+\begin{enumerate}
+    \item elle n'élimine aucun système après l'étape~1, gaspillant ainsi un budget de calcul $N_i$ sur des configurations dont la moyenne est très éloignée de $\mu_{(1)}$ ;
+    \item elle interdit l'usage des nombres aléatoires communs (CRN) entre les systèmes.
+\end{enumerate}
+La procédure séquentielle de Kim et Nelson (2001), notée $\mathcal{KN}$, lève ces deux verrous en comparant les systèmes étape par étape ($r = n_0, n_0+1, \dots$) et en éliminant définitivement tout système dominé dès que la somme cumulée des différences franchit une frontière triangulaire de continuation (Figure~\ref{fig:rinott_vs_kn}).
+
+\begin{figure}[htbp]
+\centering
+\begin{tikzpicture}[scale=0.95, >=Stealth]
+    % Axes
+    \draw[->, thick] (0,0) -- (8.5,0) node[right] {Réplication $r$};
+    \draw[->, thick] (0,-2.4) -- (0,2.4) node[above] {$r(\bar{Y}_i(r) - \bar{Y}_j(r))$};
+
+    % Zone triangulaire de continuation
+    \fill[bleuUni!10] (1.2, 1.8) -- (6.5, 0) -- (1.2, -1.8) -- cycle;
+    \draw[thick, bleuUni] (1.2, 1.8) -- (6.5, 0) node[above right, font=\small] {Troncature};
+    \draw[thick, bleuUni] (1.2, -1.8) -- (6.5, 0);
+    \draw[dashed, gray] (1.2, -2.0) -- (1.2, 2.0) node[above, black, font=\small] {$r = n_0$};
+
+    % Frontières
+    \node[bleuUni, font=\small, rotate=-18] at (3.8, 1.25) {$+r W_{ij}(r)$ (Éliminer $i$)};
+    \node[bleuUni, font=\small, rotate=18] at (3.8, -1.25) {$-r W_{ij}(r)$ (Éliminer $j$)};
+
+    % Trajectoire d'une différence cumulée
+    \draw[thick, briqueChaine] (0,0) -- (0.4, 0.2) -- (0.8, 0.1) -- (1.2, 0.35)
+        -- (1.8, 0.6) -- (2.4, 0.5) -- (3.0, 0.95) -- (3.6, 1.15);
+    \fill[briqueChaine] (3.6, 1.15) circle (2.5pt) node[above right, font=\small] {Système $i$ éliminé !};
+\end{tikzpicture}
+\caption{Région triangulaire de continuation de la procédure séquentielle de Kim-Nelson ($\mathcal{KN}$). Dès que la différence cumulée franchit la frontière supérieure $+r W_{ij}(r)$, le système $i$ est définitivement éliminé du sous-ensemble actif $I$.}
+\label{fig:rinott_vs_kn}
+\end{figure}
+
+Plus précisément, après $n_0$ réplications initiales (pouvant utiliser les CRN), on calcule pour chaque paire $(i, j)$ la variance empirique des différences appariées :
+\[
+    S_{ij}^2(n_0) = \frac{1}{n_0 - 1} \sum_{r=1}^{n_0} \Bigl( (Y_{ir} - Y_{jr}) - \bigl(\bar{Y}_i(n_0) - \bar{Y}_j(n_0)\bigr) \Bigr)^2.
+\]
+On définit la constante $\eta = \frac{1}{2}\bigl[ (2\alpha / (k-1))^{-2/(n_0 - 1)} - 1 \bigr]$ et $h_{KN}^2 = 2 \eta (n_0 - 1)$. À chaque réplication $r \ge n_0$, tant que l'ensemble des systèmes encore en lice $I \subseteq \{1, \dots, k\}$ contient plus d'un élément ($|I| > 1$), on calcule la demi-largeur d'élimination :
+\begin{equation}
+    W_{ij}(r) = \max\left\{ 0, \; \frac{\delta^*}{2r} \left( \frac{h_{KN}^2 S_{ij}^2(n_0)}{(\delta^*)^2} - r \right) \right\},
+    \label{eq:kn_Wij}
+\end{equation}
+et l'on élimine de $I$ tout système $i \in I$ pour lequel il existe $j \in I$ tel que $\bar{Y}_i(r) > \bar{Y}_j(r) + W_{ij}(r)$ (en minimisation).
+
+% ==============================================================================
+\section{Plans d'expériences factoriels \texorpdfstring{$2^k$}{2\^k} et métamodèles}
+\label{sec:plans_experiences}
+
+Alors que les procédures de comparaison et de sélection traitent les $k$ configurations comme un ensemble discret non structuré, l'analyse d'un système complexe vise souvent à comprendre \emph{comment} $k$ facteurs quantitatifs ou qualitatifs $x_1, \dots, x_k$ (capacités de tampons, vitesses de serveurs, seuils de réapprovisionnement) agissent sur la réponse moyenne $\mu(\bm{x}) = \E[Y(\bm{x})]$.
+
+\subsection{Plans factoriels complets \texorpdfstring{$2^k$}{2\^k} : effets principaux et interactions}
+
+La stratégie naïve consistant à faire varier un seul facteur à la fois (\emph{One-Factor-At-a-Time} --- OFAT) à partir d'une configuration nominale est à la fois statistiquement sous-optimale et incapable de détecter les \emph{interactions} entre facteurs. Dans un \emph{plan factoriel complet $2^k$}, chaque facteur $j \in \{1, \dots, k\}$ prend deux niveaux codés $x_j \in \{-1, +1\}$ (niveau bas et niveau haut), et l'on simule l'ensemble des $M = 2^k$ combinaisons possibles, appelées \emph{points de design}.
+
+Pour illustrer la structure algébrique d'un plan $2^k$, considérons le cas $k = 3$ ($M = 8$ points de design), dont la matrice de signes est présentée au tableau~\ref{tab:matrice_signes_2_3}.
+
+\begin{table}[htbp]
+\centering
+\caption{Matrice de signes d'un plan factoriel complet $2^3$ (ordre standard de Yates).}
+\label{tab:matrice_signes_2_3}
+\begin{tabular}{@{}crrrrrrrrc@{}}
+\toprule
+\textbf{Point $m$} & $I$ & $x_1$ & $x_2$ & $x_3$ & $x_1 x_2$ & $x_1 x_3$ & $x_2 x_3$ & $x_1 x_2 x_3$ & \textbf{Réponse moyenne} \\
+\midrule
+1 & $+1$ & $-1$ & $-1$ & $-1$ & $+1$ & $+1$ & $+1$ & $-1$ & $\bar{Y}_1$ \\
+2 & $+1$ & $+1$ & $-1$ & $-1$ & $-1$ & $-1$ & $+1$ & $+1$ & $\bar{Y}_2$ \\
+3 & $+1$ & $-1$ & $+1$ & $-1$ & $-1$ & $+1$ & $-1$ & $+1$ & $\bar{Y}_3$ \\
+4 & $+1$ & $+1$ & $+1$ & $-1$ & $+1$ & $-1$ & $-1$ & $-1$ & $\bar{Y}_4$ \\
+5 & $+1$ & $-1$ & $-1$ & $+1$ & $+1$ & $-1$ & $-1$ & $+1$ & $\bar{Y}_5$ \\
+6 & $+1$ & $+1$ & $-1$ & $+1$ & $-1$ & $+1$ & $-1$ & $-1$ & $\bar{Y}_6$ \\
+7 & $+1$ & $-1$ & $+1$ & $+1$ & $-1$ & $-1$ & $+1$ & $-1$ & $\bar{Y}_7$ \\
+8 & $+1$ & $+1$ & $+1$ & $+1$ & $+1$ & $+1$ & $+1$ & $+1$ & $\bar{Y}_8$ \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{definition}[Effets principaux et effets d'interaction]
+\label{def:effets_factoriels}
+Dans un plan factoriel $2^k$, notons $x_{mj} \in \{-1, +1\}$ le niveau codé du facteur $j$ au point de design $m \in \{1, \dots, 2^k\}$, et $\bar{Y}_m$ la réponse moyenne observée au point $m$ sur $R$ réplications.
+\begin{itemize}
+    \item L'\textbf{effet principal} $e_j$ du facteur $j$ est la variation moyenne de la réponse lorsque $x_j$ passe de $-1$ à $+1$, moyennée sur toutes les combinaisons des $k-1$ autres facteurs :
+    \begin{equation}
+        \hat{e}_j = \frac{1}{2^{k-1}} \sum_{m=1}^{2^k} x_{mj} \bar{Y}_m.
+        \label{eq:effet_principal}
+    \end{equation}
+    \item L'\textbf{effet d'interaction à deux facteurs} $e_{jl}$ ($1 \le j < l \le k$) est la demi-différence entre l'effet moyen du facteur $j$ lorsque $x_l = +1$ et son effet moyen lorsque $x_l = -1$ :
+    \begin{equation}
+        \hat{e}_{jl} = \frac{1}{2^{k-1}} \sum_{m=1}^{2^k} (x_{mj} x_{ml}) \bar{Y}_m.
+        \label{eq:effet_interaction}
+    \end{equation}
+\end{itemize}
+\end{definition}
+
+Le lien avec un \emph{métamodèle de régression linéaire} est immédiat. En écrivant la réponse sous la forme polynomiale multilinéaire :
+\begin{equation}
+    \E[Y(\bm{x})] = \beta_0 + \sum_{j=1}^k \beta_j x_j + \sum_{1 \le j < l \le k} \beta_{jl} x_j x_l + \cdots + \beta_{12\dots k} x_1 x_2 \cdots x_k,
+    \label{eq:metamodel_2k}
+\end{equation}
+l'orthogonalité des colonnes de la matrice de signes $\bm{X} \in \{-1, +1\}^{2^k \times 2^k}$, qui vérifie $\bm{X}^\top \bm{X} = 2^k \bm{I}_{2^k}$, implique que l'estimateur des moindres carrés ordinaires $\hat{\bm{\beta}} = (\bm{X}^\top \bm{X})^{-1}\bm{X}^\top \bar{\bm{Y}} = 2^{-k} \bm{X}^\top \bar{\bm{Y}}$ satisfait :
+\[
+    \hat{\beta}_0 = \frac{1}{2^k} \sum_{m=1}^{2^k} \bar{Y}_m, \qquad \hat{\beta}_j = \frac{\hat{e}_j}{2}, \qquad \hat{\beta}_{jl} = \frac{\hat{e}_{jl}}{2}.
+\]
+Une variation de $x_j$ de $-1$ à $+1$ correspond à un déplacement $\Delta x_j = 2$, d'où la variation de réponse $\Delta \E[Y] = 2 \beta_j = e_j$. De plus, si l'on effectue $R$ réplications indépendantes du plan complet $2^k$, en notant $\hat{e}_j^{(r)}$ l'effet estimé lors de la réplication $r \in \{1, \dots, R\}$, on dispose d'un échantillon i.i.d.\ $\hat{e}_j^{(1)}, \dots, \hat{e}_j^{(R)}$ permettant de construire un intervalle de confiance de Student à $R-1$ degrés de liberté sur chaque effet $e_j$ (qui est pleinement compatible avec l'usage des CRN à travers les $2^k$ points de design au sein de chaque réplication $r$).
+
+\subsection{Plans factoriels fractionnaires \texorpdfstring{$2^{k-p}$}{2\^(k-p)} et surfaces de réponse}
+
+Lorsque le nombre de facteurs $k$ augmente, le nombre de points $2^k$ croît exponentiellement (par exemple $2^8 = 256$ configurations). Or, selon le \emph{principe de hiérarchie et de parcimonie des effets}, le comportement d'un système est principalement gouverné par les effets principaux et les interactions d'ordre~2, tandis que les interactions d'ordre~3 ou plus sont souvent négligeables.
+
+Un \emph{plan factoriel fractionnaire $2^{k-p}$} n'explore qu'une fraction $1/2^p$ des $2^k$ sommets de l'hypercube en affectant les $p$ derniers facteurs aux produits de colonnes des $k-p$ premiers facteurs (appelés \emph{générateurs d'alias}).
+\begin{exemple}[Plan demi-fractionnaire $2^{4-1}_{\text{IV}}$]
+Pour étudier $k = 4$ facteurs en seulement $2^{4-1} = 8$ configurations au lieu de $16$, on construit un plan complet $2^3$ sur $(x_1, x_2, x_3)$ et l'on pose $x_4 = x_1 x_2 x_3$. En multipliant par $x_4$ (sachant que $x_j^2 = +1$), on obtient la \emph{relation de définition} $I = x_1 x_2 x_3 x_4$. Chaque effet est alors \emph{confondu} (\emph{aliasé}) avec un autre :
+\begin{itemize}
+    \item les effets principaux sont confondus avec les interactions d'ordre 3 ($x_1 = x_2 x_3 x_4$, etc.) ;
+    \item les interactions d'ordre 2 sont confondues deux à deux ($x_1 x_2 = x_3 x_4$, $x_1 x_3 = x_2 x_4$, $x_1 x_4 = x_2 x_3$).
+\end{itemize}
+Ce plan est dit de \emph{résolution~IV} (longueur du mot le plus court dans la relation de définition) : aucun effet principal n'est confondu avec un autre effet principal ni avec une interaction à deux facteurs.
+\end{exemple}
+
+Enfin, lorsqu'on approche d'une zone optimale où la réponse présente une courbure marquée, le métamodèle multilinéaire~\eqref{eq:metamodel_2k} ne suffit plus. La \emph{méthodologie des surfaces de réponse} (\emph{Response Surface Methodology} --- RSM) ajuste alors un polynôme du second degré :
+\begin{equation}
+    \E[Y(\bm{x})] \approx \beta_0 + \sum_{j=1}^k \beta_j x_j + \sum_{1 \le j < l \le k} \beta_{jl} x_j x_l + \sum_{j=1}^k \beta_{jj} x_j^2,
+    \label{eq:rsm_quadratique}
+\end{equation}
+à l'aide d'un \emph{plan composite centré} (\emph{Central Composite Design} --- CCD), qui enrichit le plan $2^k$ (ou $2^{k-p}$) avec des points au centre $\bm{x} = \bm{0}$ et $2k$ points axiaux en étoile $\bm{x} = \pm \alpha_{\text{ax}} \bm{e}_j$.
+
+\subsection{Parallélisation multi-fils de campagnes d'expériences en Julia}
+
+Une campagne combinant un plan d'expériences ou la procédure de Rinott requiert l'exécution de centaines, voire de milliers de réplications indépendantes d'un simulateur \texttt{ConcurrentSim.jl}. Ce problème est dit \emph{embarrassingly parallel}, mais exige une discipline stricte quant à la gestion des générateurs de nombres aléatoires (\texttt{AbstractRNG}) en environnement multi-fils (\texttt{Threads.@threads}) :
+\begin{enumerate}
+    \item \textbf{Absence de partage d'état :} chaque exécution de simulation doit créer son propre environnement \texttt{Simulation()} et ses propres ressources (\texttt{Resource}, \texttt{Container}).
+    \item \textbf{Indépendance et reproductibilité des flux aléatoires :} deux fils d'exécution (\emph{threads}) ne doivent \emph{jamais} partager la même instance de générateur \texttt{Xoshiro} simultanément (condition de course qui corrompt l'état interne et détruit la reproductibilité). Le patron d'architecture recommandé consiste à instancier un générateur local \texttt{Xoshiro(seed)} déterministe, indexé uniquement par l'identifiant du point de design et le numéro de réplication $r$ (et \emph{jamais} par \texttt{Threads.threadid()}).
+\end{enumerate}
+
+Le listing~\ref{lst:chap13_rinott_factorial} illustre l'implémentation complète en Julia et \texttt{ConcurrentSim.jl} de la procédure de Rinott et d'un plan factoriel $2^3$ parallélisé avec \texttt{Threads.@threads} et nombres aléatoires communs.
+
+\begin{lstlisting}[caption={Sélection de Rinott et plan factoriel $2^3$ parallélisé sous \texttt{ConcurrentSim.jl}.}, label={lst:chap13_rinott_factorial}]
+using ConcurrentSim, ResumableFunctions
+using Random, Distributions, Statistics, Base.Threads
+
+# Modele SED : atelier a deux etapes en serie (Usinage -> Inspection)
+@resumable function piece_atelier(sim::Simulation, usinage::Resource,
+                                  inspection::Resource, mu_u::Float64,
+                                  mu_i::Float64, rng::AbstractRNG,
+                                  temps_sejour::Vector{Float64})
+    t_arr = now(sim)
+    @yield request(usinage)
+    @yield timeout(sim, rand(rng, Exponential(1.0 / mu_u)))
+    @yield release(usinage)
+
+    @yield request(inspection)
+    @yield timeout(sim, rand(rng, Exponential(1.0 / mu_i)))
+    @yield release(inspection)
+    push!(temps_sejour, now(sim) - t_arr)
+end
+
+@resumable function source_atelier(sim::Simulation, usinage::Resource,
+                                   inspection::Resource, lambda::Float64,
+                                   mu_u::Float64, mu_i::Float64,
+                                   rng_arr::AbstractRNG, rng_srv::AbstractRNG,
+                                   temps_sejour::Vector{Float64})
+    while true
+        @yield timeout(sim, rand(rng_arr, Exponential(1.0 / lambda)))
+        @process piece_atelier(sim, usinage, inspection, mu_u, mu_i,
+                               rng_srv, temps_sejour)
+    end
+end
+
+function simuler_atelier(c_u::Int, mu_u::Float64, c_i::Int, mu_i::Float64;
+                         lambda::Float64=4.0, horizon::Float64=500.0,
+                         seed_arr::Int=100, seed_srv::Int=200)
+    sim = Simulation()
+    usinage = Resource(sim, c_u)
+    inspection = Resource(sim, c_i)
+    rng_arr = Xoshiro(seed_arr)
+    rng_srv = Xoshiro(seed_srv)
+    temps_sejour = Float64[]
+    @process source_atelier(sim, usinage, inspection, lambda, mu_u, mu_i,
+                            rng_arr, rng_srv, temps_sejour)
+    run(sim, horizon)
+    return mean(temps_sejour)
+end
+
+# 1. Procedure a deux etapes de Rinott (replications independantes)
+function rinott_selection(configs, n0::Int, delta_star::Float64, h::Float64)
+    k = length(configs)
+    # Etape 1 : echantillon pilote de taille n0
+    Y_pilote = [ zeros(n0) for _ in 1:k ]
+    @threads for idx in 1:(k * n0)
+        i = div(idx - 1, n0) + 1
+        r = mod(idx - 1, n0) + 1
+        c_u, mu_u, c_i, mu_i = configs[i]
+        # Semences distinctes pour chaque couple (i, r) -> independance
+        seed_base = 10_000 * i + r
+        Y_pilote[i][r] = simuler_atelier(c_u, mu_u, c_i, mu_i;
+                                         seed_arr=seed_base,
+                                         seed_srv=seed_base + 500_000)
+    end
+
+    S2 = [ var(Y_pilote[i]) for i in 1:k ]
+    N = [ max(n0, ceil(Int, (h * sqrt(S2[i]) / delta_star)^2)) for i in 1:k ]
+
+    # Etape 2 : replications additionnelles
+    moyennes_finales = zeros(k)
+    for i in 1:k
+        n_add = N[i] - n0
+        if n_add > 0
+            Y_add = zeros(n_add)
+            c_u, mu_u, c_i, mu_i = configs[i]
+            @threads for r in 1:n_add
+                seed_base = 10_000 * i + (n0 + r)
+                Y_add[r] = simuler_atelier(c_u, mu_u, c_i, mu_i;
+                                           seed_arr=seed_base,
+                                           seed_srv=seed_base + 500_000)
+            end
+            moyennes_finales[i] = (sum(Y_pilote[i]) + sum(Y_add)) / N[i]
+        else
+            moyennes_finales[i] = mean(Y_pilote[i])
+        end
+    end
+    best_i = argmin(moyennes_finales)
+    return best_i, moyennes_finales, N, S2
+end
+
+# 2. Plan factoriel complet 2^3 avec CRN et parallelisation multi-fils
+function plan_factoriel_2_3(R::Int=30)
+    # Facteurs : x1 = c_u in {2, 3}, x2 = mu_u in {2.5, 3.5}, x3 = c_i in {1, 2}
+    points = [ (x1, x2, x3) for x3 in (-1, 1), x2 in (-1, 1), x1 in (-1, 1) ][:]
+    M = length(points) # 8 points de design
+    Y = zeros(M, R)
+
+    @threads for job in 1:(M * R)
+        m = mod(job - 1, M) + 1
+        r = div(job - 1, M) + 1
+        x1, x2, x3 = points[m]
+        c_u  = x1 == -1 ? 2 : 3
+        mu_u = x2 == -1 ? 2.5 : 3.5
+        c_i  = x3 == -1 ? 1 : 2
+        # Nombres aleatoires communs (CRN) : meme semence pour tout m a r fixe
+        Y[m, r] = simuler_atelier(c_u, mu_u, c_i, 5.0;
+                                  seed_arr=1000 + r, seed_srv=2000 + r)
+    end
+
+    Y_bar = vec(mean(Y, dims=2))
+    e1  = sum(points[m][1] * Y_bar[m] for m in 1:M) / 4.0
+    e2  = sum(points[m][2] * Y_bar[m] for m in 1:M) / 4.0
+    e3  = sum(points[m][3] * Y_bar[m] for m in 1:M) / 4.0
+    e12 = sum(points[m][1] * points[m][2] * Y_bar[m] for m in 1:M) / 4.0
+    return Y_bar, (e1=e1, e2=e2, e3=e3, e12=e12)
+end
+\end{lstlisting}
+
+% ==============================================================================
+\section{Exercices}
+\label{sec:exercices_chap13}
+
+\begin{exercice}[Comparaison appariée vs Welch-Satterthwaite]
+\label{ex:chap13_ex1}
+On souhaite comparer le temps moyen de séjour $\mu_1$ et $\mu_2$ de deux politiques de routage dans un centre de traitement de données. On effectue $R = 16$ réplications pour chaque système. Les variances empiriques observées sont $S_1^2 = 14{,}4$ et $S_2^2 = 8{,}1$, et les moyennes empiriques sont $\bar{Y}_1 = 22{,}5$~ms et $\bar{Y}_2 = 19{,}8$~ms.
+\begin{enumerate}
+    \item Supposons d'abord que les deux systèmes ont été simulés avec des flux aléatoires indépendants. Calculez le nombre de degrés de liberté effectifs $\hat{\nu}$ de Welch-Satterthwaite et construisez l'intervalle de confiance à $95\%$ pour $\mu_1 - \mu_2$ (on donne $t_{27, 0{,}975} = 2{,}052$ et $t_{28, 0{,}975} = 2{,}048$). Peut-on conclure à une différence statistiquement significative au seuil $\alpha = 5\%$ ?
+    \item Supposons maintenant que les réplications ont été couplées par nombres aléatoires communs (CRN), induisant une corrélation empirique $\hat{\rho}_{12} = 0{,}80$ entre $Y_{1r}$ et $Y_{2r}$. Calculez la variance empirique des différences appariées $S_D^2(16)$ et construisez l'intervalle de confiance de Student apparié à $95\%$ (on donne $t_{15, 0{,}975} = 2{,}131$). Comparez la conclusion avec la question~1.
+\end{enumerate}
+\end{exercice}
+
+\begin{exercice}[Comparaisons multiples et procédure de Rinott]
+\label{ex:chap13_ex2}
+Un ingénieur logistique compare $k = 5$ configurations d'entrepôt automatisé dans le but de minimiser le temps moyen de préparation d'une commande (exprimé en minutes). Il fixe $\alpha = 0{,}05$ et une zone d'indifférence $\delta^* = 0{,}5$~minute. Une étape pilote de $n_0 = 15$ réplications indépendantes par système fournit les résultats suivants :
+\begin{center}
+\begin{tabular}{@{}cccccc@{}}
+\toprule
+Système $i$ & $1$ & $2$ & $3$ & $4$ & $5$ \\
+\midrule
+$\bar{Y}_i(15)$ & $12{,}4$ & $11{,}1$ & $11{,}6$ & $13{,}0$ & $10{,}8$ \\
+$S_i(15)$ & $1{,}20$ & $2{,}10$ & $1{,}50$ & $0{,}90$ & $2{,}40$ \\
+\bottomrule
+\end{tabular}
+\end{center}
+\begin{enumerate}
+    \item Si l'on souhaite construire des intervalles de confiance simultanés pour comparer toutes les paires de systèmes avec un niveau de confiance global d'au moins $95\%$, combien d'intervalles $C$ doit-on construire et quel niveau individuel $\alpha_c$ la correction de Bonferroni impose-t-elle ?
+    \item Pour $k = 5$, $n_0 = 15$ ($\nu = 14$) et $1 - \alpha = 0{,}95$, la constante de Rinott vaut $h = 3{,}219$. Calculez la taille totale d'échantillon $N_i$ et le nombre de réplications additionnelles $N_i - n_0$ nécessaires pour chacun des $5$ systèmes. Expliquez pourquoi le système~$5$, bien qu'ayant la meilleure moyenne pilote, requiert le plus grand effort de simulation supplémentaire.
+\end{enumerate}
+\end{exercice}
+
+\begin{exercice}[Analyse complète d'un plan factoriel $2^3$]
+\label{ex:chap13_ex3}
+On étudie l'impact de trois facteurs sur le débit horaire moyen d'une ligne d'assemblage : la capacité du tampon intermédiaire ($x_1 \in \{-1, +1\}$ pour $5$ ou $15$ unités), la vitesse du robot de soudure ($x_2 \in \{-1, +1\}$), et la politique de maintenance préventive ($x_3 \in \{-1, +1\}$). Les réponses moyennes observées aux $8$ points du plan $2^3$ (dans l'ordre standard du tableau~\ref{tab:matrice_signes_2_3}) sont :
+\[
+    \bar{Y}_1 = 42, \quad \bar{Y}_2 = 50, \quad \bar{Y}_3 = 46, \quad \bar{Y}_4 = 62, \quad \bar{Y}_5 = 44, \quad \bar{Y}_6 = 52, \quad \bar{Y}_7 = 48, \quad \bar{Y}_8 = 64.
+\]
+\begin{enumerate}
+    \item Calculez les trois effets principaux $\hat{e}_1, \hat{e}_2, \hat{e}_3$, les trois interactions d'ordre deux $\hat{e}_{12}, \hat{e}_{13}, \hat{e}_{23}$ et l'interaction d'ordre trois $\hat{e}_{123}$.
+    \item Écrivez le métamodèle de régression polynomial correspondant et interprétez physiquement l'interaction $\hat{e}_{12}$.
+\end{enumerate}
+\end{exercice}
+
+\begin{exercice}[Plan factoriel fractionnaire $2^{5-1}$]
+\label{ex:chap13_ex4}
+On souhaite cribler $k = 5$ facteurs $(x_1, x_2, x_3, x_4, x_5)$ affectant le taux de blocage d'un réseau de télécommunications en n'exécutant que $16$ configurations au moyen d'un plan fractionnaire $2^{5-1}$ défini par le générateur $x_5 = x_1 x_2 x_3 x_4$.
+\begin{enumerate}
+    \item Quelle est la relation de définition et la résolution de ce plan ?
+    \item Déterminez avec quelles interactions sont confondus l'effet principal $e_1$ et l'interaction à deux facteurs $e_{12}$. Justifiez pourquoi un plan de résolution~V est particulièrement avantageux en simulation.
+\end{enumerate}
+\end{exercice}

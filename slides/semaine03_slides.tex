@@ -1,0 +1,319 @@
+\documentclass[aspectratio=169,10pt]{beamer}
+\input{preamble_beamer.tex}
+
+\title[Semaine 3 -- ConcurrentSim.jl : Fondements]{Simulation stochastique et à événements discrets}
+\subtitle{Semaine 3 : Programmation orientée processus avec \texttt{ConcurrentSim.jl} --- Fondements}
+\author{Département d'informatique et de recherche opérationnelle}
+\date{Automne 2026}
+
+\begin{document}
+
+% Slide 1
+\begin{frame}
+    \titlepage
+\end{frame}
+
+% Slide 2
+\begin{frame}{Objectifs et plan de la séance}
+    \begin{block}{Objectifs d'apprentissage de la Semaine 3}
+        \begin{itemize}
+            \item Comprendre l'architecture interne de \texttt{ConcurrentSim.jl} : \texttt{Simulation}, clés d'ordonnancement et cycle d'états d'un \texttt{AbstractEvent}.
+            \item Créer et orchestrer des processus concurrents avec \texttt{@resumable}, \texttt{@process}, \texttt{timeout}, \texttt{now} et \texttt{run}.
+            \item Synchroniser des processus par événements partagés (\texttt{Event}, \texttt{succeed}) et opérateurs logiques (\texttt{\&} / \texttt{AllOf}, \texttt{|} / \texttt{AnyOf}).
+            \item Modéliser les comportements d'abandon réalistes en file d'attente : \emph{balking} et \emph{reneging} (\texttt{cancel}).
+        \end{itemize}
+    \end{block}
+    \vspace{0.2cm}
+    \tableofcontents
+\end{frame}
+
+\section{Architecture interne de \texttt{ConcurrentSim.jl}}
+
+% Slide 3
+\begin{frame}{L'environnement \texttt{Simulation} et l'échéancier interne}
+    \begin{itemize}
+        \item Dans \texttt{ConcurrentSim.jl}, une simulation est représentée par un objet \texttt{sim = Simulation()} (sous-type de \texttt{Environment}).
+        \item \textbf{Horloge de simulation :} consultable via \texttt{now(sim)} (réel \texttt{Float64}, initialisé à $0.0$).
+        \item \textbf{Échéancier interne (FEL) :} file de priorité indexée par une clé composite \texttt{EventKey(time, priority, id)} :
+        \begin{enumerate}
+            \item \texttt{time::Float64} : date d'occurrence prévue de l'événement ;
+            \item \texttt{priority::Bool} : permet aux événements urgents (\texttt{priority=true}) de passer en tête à date égale ;
+            \item \texttt{id::UInt} : identifiant monotone garantissant l'ordre FIFO exact en cas d'égalité de date et de priorité.
+        \end{enumerate}
+    \end{itemize}
+\end{frame}
+
+% Slide 4
+\begin{frame}{Le type \texttt{AbstractEvent} et son cycle d'états}
+    \begin{block}{Principe unificateur de \texttt{ConcurrentSim.jl}}
+        \textbf{Tout est événement (\texttt{AbstractEvent}) :} un délai (\texttt{Timeout}), un signal (\texttt{Event}), un processus (\texttt{Process}), une requête (\texttt{Put}/\texttt{Get}) ou un opérateur logique (\texttt{AllOf}, \texttt{AnyOf}).
+    \end{block}
+    \vspace{0.2cm}
+    \centering
+    \begin{tikzpicture}[
+        node distance=2.2cm,
+        state/.style={rectangle, draw=bleuUni, fill=grisFond, very thick, rounded corners=4pt, minimum width=2.7cm, minimum height=0.9cm, align=center, font=\bfseries\footnotesize},
+        arrow/.style={-{Stealth[length=2.5mm]}, thick, draw=bleuUni}
+    ]
+        \node[state] (idle) {\texttt{idle}\\(créé, en attente)};
+        \node[state, right=2.4cm of idle] (sched) {\texttt{scheduled}\\(planifié dans la FEL)};
+        \node[state, right=2.4cm of sched] (proc) {\texttt{processed}\\(callbacks exécutés)};
+
+        \draw[arrow] (idle) -- node[above, font=\scriptsize] {\texttt{schedule(ev, dt)}} node[below, font=\scriptsize] {\texttt{succeed(ev)}} (sched);
+        \draw[arrow] (sched) -- node[above, font=\scriptsize] {Extraction FEL} node[below, font=\scriptsize] {à $t = t_e$} (proc);
+    \end{tikzpicture}
+\end{frame}
+
+% Slide 5
+\begin{frame}{Comment fonctionne \texttt{val = @yield ev} ?}
+    Lorsqu'un processus actif $P$ exécute \texttt{val = @yield ev} :
+    \begin{enumerate}
+        \item La machine à états de $P$ sauvegarde son point de reprise \texttt{\_state} et retourne \texttt{ev} au moteur \texttt{sim}.
+        \item Le moteur attache une fonction de rappel (\emph{callback}) \texttt{resume(P)} à la liste \texttt{ev.callbacks}.
+        \item Le processus $P$ reste suspendu tant que \texttt{ev} n'est pas extrait de la FEL (coût CPU nul !).
+        \item À l'instant $t_e$ où \texttt{ev} passe à l'état \texttt{processed}, tous ses \texttt{callbacks} sont appelés : $P$ reprend son exécution et reçoit \texttt{ev.value} dans la variable \texttt{val}.
+    \end{enumerate}
+\end{frame}
+
+\section{Processus, délais et flux d'arrivées}
+
+% Slide 6
+\begin{frame}[fragile]{Primitives de base : \texttt{timeout}, \texttt{@process}, \texttt{now}, \texttt{run}}
+\begin{lstlisting}
+using ConcurrentSim, ResumableFunctions
+
+@resumable function cycle_feux(sim::Environment)
+    while true
+        println("[t = ", now(sim), "] Feu VERT")
+        @yield timeout(sim, 30.0)
+        println("[t = ", now(sim), "] Feu JAUNE")
+        @yield timeout(sim, 5.0)
+        println("[t = ", now(sim), "] Feu ROUGE")
+        @yield timeout(sim, 25.0)
+    end
+end
+
+sim = Simulation()
+p = @process cycle_feux(sim) # Instancie et planifie le demarrage a t = 0.0
+run(sim, 120.0)              # Execute la simulation jusqu'a T = 120.0
+\end{lstlisting}
+\end{frame}
+
+% Slide 7
+\begin{frame}[fragile]{La file $M/M/1$ en approche orientée processus}
+    Comparons avec les 65 lignes du moteur événementiel de la Semaine 2 :
+\begin{lstlisting}
+using ConcurrentSim, ResumableFunctions, Random, Distributions
+
+@resumable function client_mm1(sim::Environment, srv::Resource, d_srv::Float64, wq::Vector{Float64})
+    t_arr = now(sim)
+    @yield request(srv)            # Attend son tour en file FIFO
+    push!(wq, now(sim) - t_arr)
+    @yield timeout(sim, d_srv)     # Duree du service
+    @yield release(srv)            # Libere le serveur
+end
+
+@resumable function source_mm1(sim::Environment, srv::Resource, lam::Float64, mu::Float64,
+                               wq::Vector{Float64}, rng::AbstractRNG)
+    while true
+        @yield timeout(sim, rand(rng, Exponential(1.0 / lam)))
+        @process client_mm1(sim, srv, rand(rng, Exponential(1.0 / mu)), wq)
+    end
+end
+\end{lstlisting}
+\end{frame}
+
+\section{Synchronisation et algèbre d'événements}
+
+% Slide 8
+\begin{frame}[fragile]{Synchronisation Maître--Ouvrier : attendre un autre \texttt{Process}}
+    Puisque \texttt{Process <: AbstractEvent}, un processus peut faire \texttt{@yield sous\_proc} :
+\begin{lstlisting}
+@resumable function verification_securite(sim::Environment, duree::Float64)
+    @yield timeout(sim, duree)
+    return :conforme # Valeur finale transmise a la terminaison du Process
+end
+
+@resumable function preparation_vol(sim::Environment)
+    println("[t = ", now(sim), "] Debut de l'inspection technique...")
+    p_insp = @process verification_securite(sim, 12.5)
+    statut = @yield p_insp # Attend la fin complete de p_insp !
+    println("[t = ", now(sim), "] Inspection terminee avec statut : ", statut)
+end
+\end{lstlisting}
+\end{frame}
+
+% Slide 9
+\begin{frame}[fragile]{Signaux partagés et barrières : \texttt{Event(sim)} et \texttt{succeed}}
+    Un \texttt{Event(sim)} naît à l'état \texttt{idle}. Plusieurs processus peuvent l'attendre simultanément (\emph{broadcast}) :
+\begin{lstlisting}
+@resumable function coureur(sim::Environment, dossard::Int, coup_envoi::Event)
+    println("[t = ", now(sim), "] Coureur ", dossard, " dans les starting-blocks.")
+    signal = @yield coup_envoi
+    println("[t = ", now(sim), "] Coureur ", dossard, " s'elance (", signal, ") !")
+end
+
+@resumable function starter(sim::Environment, coup_envoi::Event)
+    @yield timeout(sim, 3.0)
+    succeed(coup_envoi, value="PAN !") # Reveille tous les coureurs a t = 3.0
+end
+\end{lstlisting}
+\end{frame}
+
+% Slide 10
+\begin{frame}{Algèbre d'événements : opérateurs \texttt{\&} (\texttt{AllOf}) et \texttt{|} (\texttt{AnyOf})}
+    \begin{columns}[T]
+        \begin{column}{0.48\textwidth}
+            \begin{block}{Conjonction : \texttt{e1 \& e2} (\texttt{AllOf})}
+                \begin{itemize}
+                    \item Se réalise à $\max(t_{e_1}, t_{e_2})$, quand \textbf{tous} les événements sont terminés.
+                    \item Cas d'usage : assemblage industriel attendant 2 pièces produites en parallèle.
+                \end{itemize}
+            \end{block}
+        \end{column}
+        \begin{column}{0.48\textwidth}
+            \begin{alertblock}{Disjonction : \texttt{e1 | e2} (\texttt{AnyOf})}
+                \begin{itemize}
+                    \item Se réalise à $\min(t_{e_1}, t_{e_2})$, dès que \textbf{le premier} événement se produit.
+                    \item Cas d'usage : course entre l'obtention d'un serveur et un délai maximal de patience (\emph{timeout}).
+                \end{itemize}
+            \end{alertblock}
+        \end{column}
+    \end{columns}
+    \vspace{0.3cm}
+    \begin{itemize}
+        \item La valeur retournée par \texttt{res = @yield (e1 | e2)} est un dictionnaire des événements réalisés : \texttt{haskey(res, e1)} indique si \texttt{e1} est terminé !
+    \end{itemize}
+\end{frame}
+
+% Slide 11
+\begin{frame}[fragile]{Exemple de conjonction \texttt{\&} : poste d'assemblage parallèle}
+\begin{lstlisting}
+@resumable function fabriquer_composant(sim::Environment, duree::Float64)
+    @yield timeout(sim, duree)
+end
+
+@resumable function commande_assemblage(sim::Environment, dA::Float64, dB::Float64)
+    t0 = now(sim)
+    pA = @process fabriquer_composant(sim, dA)
+    pB = @process fabriquer_composant(sim, dB)
+
+    # Attend que les deux sous-processus pA ET pB soient termines :
+    @yield pA & pB
+
+    # Assemblage final de 1.5 minute :
+    @yield timeout(sim, 1.5)
+    println("Commande livree en ", now(sim) - t0, " min (attendu : ", max(dA, dB) + 1.5, ")")
+end
+\end{lstlisting}
+\end{frame}
+
+\section{Comportements d'impatience : \emph{Balking} et \emph{Reneging}}
+
+% Slide 12
+\begin{frame}{Comportements réalistes des clients : \emph{Balking} vs \emph{Reneging}}
+    \begin{columns}[T]
+        \begin{column}{0.48\textwidth}
+            \begin{block}{\emph{Balking} (Refus à l'entrée)}
+                \begin{itemize}
+                    \item Le client inspecte la longueur de la file \texttt{length(res.put\_queue)} à son arrivée.
+                    \item Si elle dépasse son seuil de tolérance $B_{\max}$, il repart immédiatement sans entrer en file.
+                \end{itemize}
+            \end{block}
+        \end{column}
+        \begin{column}{0.48\textwidth}
+            \begin{alertblock}{\emph{Reneging} (Abandon en file)}
+                \begin{itemize}
+                    \item Le client entre dans la file avec une patience maximale $T_{\text{pat}}$.
+                    \item Si son service n'a pas commencé à $t_{\text{arr}} + T_{\text{pat}}$, il quitte la file.
+                \end{itemize}
+            \end{alertblock}
+        \end{column}
+    \end{columns}
+    \vspace{0.3cm}
+    \centering
+    \begin{tikzpicture}[
+        node distance=1.4cm,
+        box/.style={rectangle, draw=bleuUni, fill=grisFond, thick, rounded corners=2pt, minimum width=2.4cm, minimum height=0.7cm, align=center, font=\footnotesize},
+        arr/.style={-{Stealth[length=2mm]}, thick}
+    ]
+        \node[box] (arr) {Arrivée $\lambda$};
+        \node[box, right=1.5cm of arr] (q) {File d'attente};
+        \node[box, right=1.5cm of q] (srv) {Serveurs ($c$)};
+        \draw[arr, bleuUni] (arr) -- (q);
+        \draw[arr, bleuUni] (q) -- (srv);
+        \draw[arr, briqueChaine] (arr.south) -- ++(0,-0.55) node[below, font=\scriptsize\bfseries] {Balking ($L_q \ge B_{\max}$)};
+        \draw[arr, briqueChaine] (q.south) -- ++(0,-0.55) node[below, font=\scriptsize\bfseries] {Reneging ($W_q > T_{\text{pat}}$)};
+    \end{tikzpicture}
+\end{frame}
+
+% Slide 13
+\begin{frame}[fragile]{Pattern du \emph{Reneging} : \texttt{req | timeout} et l'importance de \texttt{cancel}}
+\begin{lstlisting}
+@resumable function client_impatient(sim::Environment, guichet::Resource,
+                                     patience::Float64, d_service::Float64)
+    req = request(guichet)
+    res = @yield req | timeout(sim, patience)
+
+    if haskey(res, req)
+        # Succes : le client a obtenu le guichet avant la fin de sa patience
+        @yield timeout(sim, d_service)
+        @yield release(guichet)
+    else
+        # Abandon (Reneging) : la requete req est toujours dans guichet.put_queue !
+        # Il est OBLIGATOIRE de l'annuler avec cancel :
+        cancel(guichet, req)
+    end
+end
+\end{lstlisting}
+    \begin{alertblock}{Piège classique : oublier \texttt{cancel(guichet, req)}}
+        Sans \texttt{cancel}, la requête reste dans la file d'attente : lorsqu'un serveur se libère plus tard, il sera attribué à ce client déjà parti et restera bloqué pour toujours !
+    \end{alertblock}
+\end{frame}
+
+% Slide 14
+\begin{frame}{Le modèle $M/M/c + M$ (Erlang-A) et la stabilité par abandon}
+    \begin{itemize}
+        \item Dans une file $M/M/c$ standard sans abandon, le système explose ($L(t) \to \infty$) dès que $\lambda \ge c\mu$.
+        \item Dans une file $M/M/c + M$ (patience exponentielle de taux $\theta > 0$), lorsque la file compte $n_q$ clients en attente, le taux global de départ par abandon vaut $n_q \theta$, qui croît linéairement avec la congestion !
+        \item \textbf{Conséquence :} le système est \textbf{toujours ergodique} quels que soient $\lambda > 0$ et $c\mu > 0$, et vérifie la loi de conservation des flux en régime stationnaire :
+        \[
+            \lambda \bigl(1 - P_{\text{abandon}}\bigr) = c \mu \, \bar{U},
+        \]
+        où $\bar{U} \in [0,1]$ est le taux d'occupation moyen des $c$ serveurs.
+    \end{itemize}
+\end{frame}
+
+% Slide 15
+\begin{frame}[fragile]{Collecte de statistiques propres sans variables globales}
+    Passer une structure mutable dédiée en argument des processus :
+\begin{lstlisting}
+mutable struct StatsCentre
+    arrives::Int; balks::Int; reneges::Int; servis::Int
+    attente_totale::Float64
+    StatsCentre() = new(0, 0, 0, 0, 0.0)
+end
+
+# Permet de lancer N replications Monte-Carlo independantes en une ligne :
+res_taux_abandon = estimer_mc(rng -> begin
+    stats = simuler_une_journee(rng)
+    return (stats.balks + stats.reneges) / stats.arrives
+end, Xoshiro(2026), 500)
+\end{lstlisting}
+\end{frame}
+
+% Slide 16
+\begin{frame}{Synthèse de la Semaine 3 et travaux pratiques}
+    \begin{block}{Points clés à retenir}
+        \begin{itemize}
+            \item \texttt{ConcurrentSim.jl} unifie délais, signaux, processus et requêtes sous le type \texttt{AbstractEvent} (\texttt{idle} $\to$ \texttt{scheduled} $\to$ \texttt{processed}).
+            \item Les opérateurs \texttt{\&} (\texttt{AllOf}) et \texttt{|} (\texttt{AnyOf}) permettent d'exprimer toute logique de synchronisation parallèle ou de course temporelle.
+            \item Toujours appeler \texttt{cancel(res, req)} lorsqu'une requête perd la course dans un \texttt{@yield req | timeout(...)}.
+        \end{itemize}
+    \end{block}
+    \begin{exampleblock}{Au programme du Notebook Jupyter (\texttt{semaine03\_concurrentsim\_processus.ipynb})}
+        Exploration interactive des événements, cellule d'assemblage avec \texttt{\&}, simulation complète d'un centre d'appels avec \emph{balking} et \emph{reneging}, et étude du modèle d'Erlang-A.
+    \end{exampleblock}
+\end{frame}
+
+\end{document}

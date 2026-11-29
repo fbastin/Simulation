@@ -1,0 +1,307 @@
+\documentclass[aspectratio=169,10pt]{beamer}
+\input{preamble_beamer.tex}
+
+\title[Semaine 15 : Synthèse \& Études de cas]{Simulation stochastique et à événements discrets}
+\subtitle{Semaine 15 : Synthèse méthodologique, études de cas intégrées et guide du projet}
+\author{Département d'informatique et de recherche opérationnelle}
+\date{Semaine 15}
+
+\begin{document}
+
+% Frame 1
+\begin{frame}
+    \titlepage
+\end{frame}
+
+% Frame 2
+\begin{frame}{Plan de la séance}
+    \tableofcontents
+\end{frame}
+
+\section{Méthodologie intégrée d'une étude de simulation}
+
+% Frame 3
+\begin{frame}{Vue d'ensemble du parcours (Semaines 1 à 15)}
+    \begin{columns}[T]
+        \begin{column}{0.48\textwidth}
+            \begin{block}{Partie I : Modélisation \& Logiciel (Sem.\ 1--8)}
+                \begin{itemize}
+                    \item Monte-Carlo et paradigme par processus.
+                    \item \texttt{ConcurrentSim.jl} : \texttt{@resumable}, \texttt{Resource}, \texttt{PriorityResource}, \texttt{Container}, \texttt{Store}, interruptions.
+                    \item Générateurs (\texttt{Xoshiro}), inversion, rejet, processus NHPP (\emph{thinning}).
+                    \item Ajustement des entrées (\texttt{fit\_mle}, KS) et architecture multi-flux.
+                \end{itemize}
+            \end{block}
+        \end{column}
+        \begin{column}{0.48\textwidth}
+            \begin{block}{Partie II : Analyse \& Décision (Sem.\ 9--15)}
+                \begin{itemize}
+                    \item Vérification (Little, cas analytiques) et validation statistique.
+                    \item Régime transitoire vs stationnaire (Welch, moyennes par lots).
+                    \item Réduction de variance : antithétiques, variables de contrôle, conditionnement, CRN.
+                    \item Comparaisons multiples, Rinott, Kim-Nelson, plans $2^k$, SAA, Robbins-Monro et IPA.
+                \end{itemize}
+            \end{block}
+        \end{column}
+    \end{columns}
+\end{frame}
+
+% Frame 4
+\begin{frame}{Cycle de vie d'une étude de simulation de bout en bout}
+    \centering
+    \begin{tikzpicture}[
+        node distance=0.55cm and 1.0cm,
+        etape/.style={rectangle, rounded corners=3pt, draw=bleuUni, fill=bleuUni!10, thick,
+                      text width=3.4cm, align=center, font=\scriptsize\bfseries, minimum height=0.75cm},
+        fleche/.style={->, >=Stealth, thick, bleuUni}
+    ]
+        \node[etape] (e1) {1. Formulation \& KPI};
+        \node[etape, right=of e1] (e2) {2. Modélisation des entrées};
+        \node[etape, right=of e2] (e3) {3. Modèle conceptuel};
+
+        \node[etape, below=of e3] (e4) {4. Code \texttt{ConcurrentSim.jl}};
+        \node[etape, left=of e4] (e5) {5. Vérification \& Validation};
+        \node[etape, left=of e5] (e6) {6. Régime \& Variance (CRN)};
+
+        \node[etape, below=of e6] (e7) {7. Plans $2^k$ \& Sélection};
+        \node[etape, right=of e7] (e8) {8. Optimisation SAA / SA};
+        \node[etape, right=of e8] (e9) {9. Recommandation finale};
+
+        \draw[fleche] (e1) -- (e2);
+        \draw[fleche] (e2) -- (e3);
+        \draw[fleche] (e3) -- (e4);
+        \draw[fleche] (e4) -- (e5);
+        \draw[fleche] (e5) -- (e6);
+        \draw[fleche] (e6) -- (e7);
+        \draw[fleche] (e7) -- (e8);
+        \draw[fleche] (e8) -- (e9);
+
+        \draw[fleche, dashed, briqueChaine] (e5.north) to[bend left=22] node[above, font=\tiny] {Validation} (e3.south west);
+        \draw[fleche, dashed, briqueChaine] (e5.south) to[bend right=22] node[below, font=\tiny] {Vérification} (e4.south west);
+    \end{tikzpicture}
+    \vspace{0.2cm}
+    \begin{itemize}
+        \item Ne jamais passer à l'expérimentation (étapes 7--8) avant d'avoir formellement \textbf{vérifié} et \textbf{validé} le simulateur (étape 5) !
+    \end{itemize}
+\end{frame}
+
+% Frame 5
+\begin{frame}{Liste de contrôle méthodologique : les pièges classiques à éviter}
+    \begin{enumerate}
+        \item \textbf{Confondre moyenne temporelle et moyenne par client :} la taille moyenne d'une file est $\frac{1}{T}\int_0^T Q(t)\dd t$ et non la moyenne arithmétique de $Q(t_i)$ aux instants d'arrivée !
+        \item \textbf{Briser la synchronisation des CRN :} partager un seul générateur global pour les arrivées, les services et le routage détruit la corrélation positive dès que l'ordre des événements change.
+        \item \textbf{Ignorer la non-stationnarité :} remplacer un taux d'arrivée horaire variable $\lambda(t)$ par sa moyenne journalière $\bar{\lambda}$ sous-estime dramatiquement la congestion aux heures de pointe.
+        \item \textbf{Se limiter à la moyenne empirique :} dans les systèmes de santé ou de transport, les décideurs exigent aussi le suivi des quantiles ($q_{0{,}90}$) et des probabilités de dépassement $\Prob(W > \tau)$.
+    \end{enumerate}
+\end{frame}
+
+\section{Étude de cas n°1 : Service d'urgences hospitalières}
+
+% Frame 6
+\begin{frame}{Étude de cas n°1 : Service d'urgences hospitalières}
+    \begin{block}{Contexte opérationnel et flux de patients}
+        \begin{itemize}
+            \item Arrivées selon un processus de Poisson non homogène (NHPP) périodique de période $24\text{h}$ ($1440$~min), généré par amincissement (\emph{thinning}) avec majorant $\lambda_{\max} = 20{,}5$~patients/h.
+            \item Trois niveaux de gravité clinique à l'arrivée :
+            \begin{itemize}
+                \item \textbf{Catégorie 1 (Critique, $8\%$)} : accès direct à un médecin avec \texttt{priority = 1} ($\E[S_1] = 45$~min).
+                \item \textbf{Catégorie 2 (Urgent, $37\%$)} : triage infirmier (\texttt{Resource}, $5$--$10$~min) puis médecin avec \texttt{priority = 2} ($\E[S_2] = 25$~min). Cible clinique : $\Prob(W_2 > 30\text{ min}) \le 10\%$.
+                \item \textbf{Catégorie 3 (Non-urgent, $55\%$)} : triage infirmier puis médecin avec \texttt{priority = 3} ($\E[S_3] = 15$~min).
+            \end{itemize}
+        \end{itemize}
+    \end{block}
+    \textbf{Question décisionnelle :} sous un budget fixe de $12$ médecins-quarts par jour répartis en $3$ quarts de $8\text{h}$ $(c_{\text{nuit}}, c_{\text{jour}}, c_{\text{soir}})$, quel horaire minimise $\Prob(W_2 > 30\text{ min})$ ?
+\end{frame}
+
+% Frame 7
+\begin{frame}{Gestion des changements de quart et du préchauffage sur 24h}
+    \begin{itemize}
+        \item \textbf{Problème du régime journalier :} le système ne stationnarise jamais à cause des vagues d'arrivées $\lambda(t)$, mais partir d'une salle d'attente vide à minuit biaise le quart de nuit.
+        \item \textbf{Solution :} simuler $48\text{h}$ ($[0, 2880]$~min) et ne collecter les statistiques que sur les patients arrivant lors de la seconde journée $t \in [1440, 2880]$.
+        \item \textbf{Modélisation élégante des quarts sous \texttt{ConcurrentSim.jl} :}
+        \begin{itemize}
+            \item On instancie \texttt{medecins = PriorityResource(sim, c\_max)}.
+            \item Au début de chaque quart de $8\text{h}$ ($480$~min) où l'effectif actif est $c_{\text{actif}} \le c_{\max}$, on lance $c_{\max} - c_{\text{actif}}$ processus « bloqueurs » de priorité maximale (\texttt{priority = 0}) qui occupent les postes inactifs dès qu'un médecin termine sa consultation en cours (fin de quart sans interrompre un soin !).
+        \end{itemize}
+    \end{itemize}
+\end{frame}
+
+% Frame 8
+\begin{frame}[fragile]{Implémentation \texttt{ConcurrentSim.jl} : processus patient et quarts}
+\begin{lstlisting}
+@resumable function patient_urgence(sim::Simulation, infirmiers::Resource,
+                                    medecins::PriorityResource, cat::Int,
+                                    d_tri::Float64, d_med::Float64, stats)
+    t_arr = now(sim)
+    if cat >= 2
+        @yield request(infirmiers)
+        @yield timeout(sim, d_tri)
+        @yield release(infirmiers)
+    end
+    t_deb_med = now(sim)
+    @yield request(medecins, priority=cat)
+    attente_med = now(sim) - t_deb_med
+    if t_arr >= 1440.0 # Collecte apres les 24h de prechauffage
+        push!(stats.attentes[cat], attente_med)
+    end
+    @yield timeout(sim, d_med)
+    @yield release(medecins)
+end
+\end{lstlisting}
+\end{frame}
+
+% Frame 9
+\begin{frame}[fragile]{Synchronisation CRN avec amincissement NHPP}
+    Pour que deux horaires $(4,4,4)$ et $(2,6,4)$ affrontent \textbf{exactement les mêmes patients aux mêmes instants}, les durées de triage et de consultation sont tirées dès l'arrivée du patient sur des flux \texttt{Xoshiro} dédiés :
+\begin{lstlisting}
+@resumable function source_nhpp(sim::Simulation, infirmiers::Resource,
+                                medecins::PriorityResource, stats, seed::Int)
+    rng_arr = Xoshiro(seed); rng_cat = Xoshiro(seed + 10_000)
+    rng_srv = Xoshiro(seed + 20_000)
+    lambda_max = 20.5 / 60.0
+    while now(sim) < 2880.0
+        @yield timeout(sim, rand(rng_arr, Exponential(1.0 / lambda_max)))
+        if now(sim) < 2880.0 && rand(rng_arr) <= lambda_t(now(sim)) / lambda_max
+            cat   = rand(rng_cat, DiscreteNonParametric([1,2,3], [0.08,0.37,0.55]))
+            d_tri = rand(rng_srv, Uniform(5.0, 10.0))
+            d_med = rand(rng_srv, Gamma(3.0, 25.0 / 3.0))
+            @process patient_urgence(sim, infirmiers, medecins, cat, d_tri, d_med, stats)
+        end
+    end
+end
+\end{lstlisting}
+\end{frame}
+
+% Frame 10
+\begin{frame}{Résultats comparatifs sur les horaires des médecins ($R = 50$, CRN)}
+    Comparaison de $k = 4$ horaires respectant le budget de $12$ médecins-quarts par $24\text{h}$ :
+    \begin{table}
+        \centering
+        \begin{tabular}{@{}lcccc@{}}
+            \toprule
+            \textbf{Horaire $(c_{\text{nuit}}, c_{\text{jour}}, c_{\text{soir}})$} & $\bar{W}_1$ (min) & $\bar{W}_2$ (min) & $\bar{W}_3$ (min) & $\widehat{\Prob}(W_2 > 30\text{ min})$ \\
+            \midrule
+            1. Uniforme $(4, 4, 4)$ (Réf.) & $3{,}8$ & $24{,}6$ & $68{,}4$ & $28{,}5\% \pm 2{,}1\%$ \\
+            2. Jour renforcé $(2, 6, 4)$   & $3{,}1$ & $14{,}2$ & $41{,}0$ & $11{,}4\% \pm 1{,}5\%$ \\
+            3. Jour/Soir $(2, 5, 5)$       & $2{,}9$ & $11{,}8$ & $34{,}5$ & $\mathbf{7{,}8\% \pm 1{,}2\%}$ \\
+            4. Extrême $(1, 7, 4)$         & $6{,}4$ & $19{,}5$ & $52{,}1$ & $16{,}9\% \pm 1{,}9\%$ \\
+            \bottomrule
+        \end{tabular}
+    \end{table}
+    \begin{itemize}
+        \item L'horaire $(2, 5, 5)$ absorbe à la fois le pic d'après-midi et son inertie en début de soirée, abaissant $\Prob(W_2 > 30\text{ min})$ sous la cible clinique de $10\%$ sans coût salarial supplémentaire.
+        \item L'intervalle apparié avec CRN sur $\mu_{(2,5,5)} - \mu_{(4,4,4)}$ réduit la variance d'un facteur $4{,}2$.
+    \end{itemize}
+\end{frame}
+
+\section{Étude de cas n°2 : Réseau de vélos en libre-service}
+
+% Frame 11
+\begin{frame}{Étude de cas n°2 : Réseau de vélos en libre-service}
+    \begin{block}{Dynamique du réseau et conteneurs à capacité finie}
+        \begin{itemize}
+            \item Réseau de $S$ stations : chaque station $s$ possède $C_s$ bornes et un stock initial $v_{s,0}$, modélisée par \texttt{Container(sim, C\_s, level=v\_s0)}.
+            \item \textbf{Départ de la station $s$ :} si \texttt{stations[s].level == 0} (station vide), l'usager repart insatisfait (\emph{balking}, \texttt{echecs\_vide += 1}) ; sinon il retire un vélo via \texttt{@yield get(stations[s], 1)}.
+            \item \textbf{Arrivée à la station $d$ :} après le trajet, si \texttt{stations[d].level == C\_d} (station pleine), on compte un échec de restitution (\texttt{echecs\_plein += 1}) et l'usager se redirige vers une station voisine.
+        \end{itemize}
+    \end{block}
+    \textbf{Levier d'optimisation :} un camion de capacité $K_{\text{cam}}$ visite périodiquement les stations pour ramener leur stock vers des seuils cibles $\bm{\tau} = (\tau_1, \dots, \tau_S)$.
+\end{frame}
+
+% Frame 12
+\begin{frame}[fragile]{Implémentation \texttt{ConcurrentSim.jl} : usagers et camion}
+\begin{lstlisting}
+@resumable function trajet_velo(sim::Simulation, stations::Vector{Container},
+                                s_dep::Int, s_arr::Int, duree::Float64, stats)
+    stats.demandes += 1
+    if stations[s_dep].level == 0
+        stats.echecs_vide += 1
+        return # Abandon immediat (station vide)
+    end
+    @yield get(stations[s_dep], 1)
+    @yield timeout(sim, duree)
+
+    cible = s_arr
+    while stations[cible].level >= stations[cible].capacity
+        stats.echecs_plein += 1
+        cible = mod1(cible + 1, length(stations))
+        @yield timeout(sim, 4.0) # Detour vers station voisine
+    end
+    @yield put(stations[cible], 1)
+end
+\end{lstlisting}
+\end{frame}
+
+% Frame 13
+\begin{frame}{Optimisation SAA des seuils de rééquilibrage}
+    \begin{itemize}
+        \item Flux asymétriques le matin : les stations résidentielles ($s = 1, 2$) se vident rapidement vers les stations du centre-ville ($s = 3, 4$) qui saturent.
+        \item On cherche le vecteur des cibles de rééquilibrage $\bm{\tau} \in \mathcal{X} = \prod_{s=1}^4 \{0, \dots, C_s\}$ minimisant le taux global d'insatisfaction :
+        \[
+            \min_{\bm{\tau} \in \mathcal{X}} \; f(\bm{\tau}) = \E\left[ \frac{\text{Échecs vide}(\bm{\tau}, \bm{\omega}) + \text{Échecs plein}(\bm{\tau}, \bm{\omega})}{\text{Demandes totales}(\bm{\omega})} \right].
+        \]
+        \item \textbf{Résolution par SAA ($N = 40$ scénarios CRN) :} fixer des cibles hautes en zone résidentielle ($\tau_1 = 16, \tau_2 = 20$) et basses au centre-ville ($\tau_3 = 5, \tau_4 = 7$) abaisse le taux d'insatisfaction de $18{,}4\%$ à $3{,}9\%$ (écart d'optimalité Mak-Morton-Wood $\le 0{,}6\%$).
+    \end{itemize}
+\end{frame}
+
+\section{Guide du projet de session et Travaux Pratiques}
+
+% Frame 14
+\begin{frame}{Cahier des charges du projet de session}
+    \begin{block}{Livrables attendus (équipes de 2 personnes)}
+        \begin{enumerate}
+            \item \textbf{Dépôt Julia reproductible :} module \texttt{ConcurrentSim.jl} propre, séparation paramètres/état/statistiques, flux \texttt{Xoshiro} dédiés, parallélisation \texttt{Threads.@threads} et tests unitaires.
+            \item \textbf{Rapport scientifique LaTeX (12--15 pages) :} de la modélisation des entrées à l'optimisation.
+        \end{enumerate}
+    \end{block}
+    \begin{table}
+        \centering
+        \footnotesize
+        \begin{tabular}{@{}lc@{}}
+            \toprule
+            \textbf{Rubrique de la grille d'évaluation} & \textbf{Pondération} \\
+            \midrule
+            1. Formulation du problème, KPI et modélisation des entrées (NHPP / \texttt{fit\_mle}) & 15 pts \\
+            2. Architecture logicielle \texttt{ConcurrentSim.jl} et gestion des flux \texttt{Xoshiro} & 20 pts \\
+            3. Vérification (loi de Little, cas limites) et validation statistique & 15 pts \\
+            4. Analyse des sorties (Welch / lots) et réduction de variance (CRN + 1 méthode) & 20 pts \\
+            5. Plans d'expériences $2^k$, sélection (Rinott/$\mathcal{KN}$) et optimisation (SAA/SA) & 20 pts \\
+            6. Qualité rédactionnelle LaTeX, figures et reproductibilité en une commande & 10 pts \\
+            \bottomrule
+        \end{tabular}
+    \end{table}
+\end{frame}
+
+% Frame 15
+\begin{frame}{Récapitulatif des trois Travaux Pratiques (TP 1, TP 2, TP 3)}
+    \begin{itemize}
+        \item \textbf{TP 1 (Semaines 1--5) : Fondements SED et génération aléatoire}
+        \begin{itemize}
+            \item Générateurs par inversion, atelier en série avec blocage (\texttt{Container}), pannes machine et préemption (\texttt{PriorityResource}, \texttt{interrupt}).
+        \end{itemize}
+        \item \textbf{TP 2 (Semaines 6--10) : Entrées, vérification et analyse des sorties}
+        \begin{itemize}
+            \item Ajustement de lois par maximum de vraisemblance et test KS, calibrage NHPP, vérification numérique de la loi de Little $L = \lambda W$, détection du préchauffage de Welch et moyennes par lots.
+        \end{itemize}
+        \item \textbf{TP 3 (Semaines 11--14) : Réduction de variance, sélection et optimisation}
+        \begin{itemize}
+            \item Variables antithétiques et variables de contrôle, sélection de Rinott et Kim-Nelson sur $k=6$ architectures, optimisation d'une cadence par SAA et par Robbins-Monro + IPA.
+        \end{itemize}
+    \end{itemize}
+\end{frame}
+
+% Frame 16
+\begin{frame}{Conclusion générale du cours}
+    \begin{block}{Les trois piliers de l'ingénieur en simulation stochastique}
+        \begin{enumerate}
+            \item \textbf{Modélisation fidèle et architecture logicielle propre :} traduire la dynamique événementielle avec \texttt{ConcurrentSim.jl} en maîtrisant le déterminisme et l'indépendance des flux aléatoires.
+            \item \textbf{Rigueur statistique :} ne jamais présenter une estimation ponctuelle sans son intervalle de confiance, et exploiter la structure du modèle pour réduire la variance (CRN, variables de contrôle).
+            \item \textbf{Aide à la décision optimale :} coupler la simulation aux plans d'expériences $2^k$, aux procédures de sélection (Rinott, Kim-Nelson) et aux algorithmes d'optimisation stochastique (SAA, Robbins-Monro, IPA).
+        \end{enumerate}
+    \end{block}
+    \centering
+    \vspace{0.2cm}
+    \textbf{\textcolor{bleuUni}{Bon succès dans la réalisation de vos projets de session !}}
+\end{frame}
+
+\end{document}

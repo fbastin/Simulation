@@ -1,0 +1,361 @@
+\chapter{Programmation orientée processus avec \texttt{ConcurrentSim.jl} : fondements}
+\label{chap:concurrentsim_fondements}
+
+Inspiré de la bibliothèque Python \texttt{SimPy} mais entièrement repensé en Julia au-dessus de \texttt{ResumableFunctions.jl} pour offrir des performances proches du C, le paquet \texttt{ConcurrentSim.jl} (anciennement \texttt{SimJulia.jl}) fournit un cadre expressif et rigoureux pour la simulation à événements discrets orientée processus. Dans ce chapitre, nous étudions l'architecture interne de \texttt{ConcurrentSim.jl}, le cycle de vie des événements et des processus, les mécanismes de synchronisation inter-processus par algèbre d'événements, ainsi que la modélisation des comportements d'impatience (\emph{balking} et \emph{reneging}) dans les systèmes d'attente.
+
+\section{Architecture interne de \texttt{ConcurrentSim.jl}}
+
+\subsection{Environnement de simulation et échéancier interne}
+
+Toute simulation dans \texttt{ConcurrentSim.jl} est orchestrée par une instance de la structure \texttt{Simulation} (qui hérite du type abstrait \texttt{Environment}). Cet objet encapsule :
+\begin{itemize}
+    \item \textbf{L'horloge de simulation courante} (\texttt{sim.time::Float64}), consultable à tout instant via la fonction \texttt{now(sim)} ;
+    \item \textbf{L'échéancier interne (FEL)}, implémenté comme une file de priorité associant chaque événement planifié à une clé d'ordonnancement \texttt{EventKey(time, priority, id)} où :
+    \begin{enumerate}
+        \item \texttt{time::Float64} est la date d'occurrence prévue de l'événement ;
+        \item \texttt{priority::Bool} permet de placer certains événements urgents (comme des interruptions ou libérations prioritaires) en tête à date égale ;
+        \item \texttt{id::UInt} est un compteur strictement croissant garantissant l'ordre FIFO déterministe lorsque deux événements partagent la même date et la même priorité ;
+    \end{enumerate}
+    \item \textbf{Le processus actif courant} (\texttt{active\_process(sim)}), lorsqu'une coroutine est en cours d'exécution.
+\end{itemize}
+
+\subsection{Le type \texttt{AbstractEvent} et son cycle d'états}
+
+Dans \texttt{ConcurrentSim.jl}, \textbf{tout mécanisme de synchronisation est un événement} dérivant du type abstrait \texttt{AbstractEvent} : un délai (\texttt{Timeout}), un événement générique (\texttt{Event}), un processus lui-même (\texttt{Process}), une requête de ressource (\texttt{Put}/\texttt{Get}), ou une combinaison logique d'événements (\texttt{AllOf}, \texttt{AnyOf}).
+
+Chaque événement possède une structure interne \texttt{BaseEvent} contenant une liste de fonctions de rappel (\texttt{callbacks::Vector{Function}}), une valeur de retour (\texttt{value::Any}) et un état (\texttt{state::EVENT\_STATE}) qui évolue de manière monotone à travers trois états possibles (Figure~\ref{fig:cycle_event}) :
+\begin{enumerate}[label=\textbf{\arabic*.}]
+    \item \texttt{idle} : l'événement vient d'être créé mais n'est pas encore inscrit dans l'échéancier de la simulation (par exemple un \texttt{Event(sim)} en attente d'un signal externe ou une requête de ressource bloquée en file d'attente).
+    \item \texttt{scheduled} : l'événement a été programmé dans l'échéancier de \texttt{sim} à une date précise $t_e \ge \texttt{now(sim)}$ et attend d'être extrait par la boucle principale.
+    \item \texttt{processed} : l'événement a été extrait de l'échéancier à l'instant $t_e$ ; toutes ses fonctions de rappel (\emph{callbacks}) ont été exécutées (ce qui réveille les processus qui attendaient sur lui via \texttt{@yield}), et l'événement est désormais terminé.
+\end{enumerate}
+
+\begin{figure}[htbp]
+\centering
+\begin{tikzpicture}[
+    node distance=2.6cm,
+    state/.style={rectangle, draw=bleuUni, fill=grisFond, very thick, rounded corners=4pt, minimum width=2.8cm, minimum height=1.0cm, align=center, font=\bfseries\small},
+    arrow/.style={-{Stealth[length=2.8mm]}, thick, draw=bleuUni}
+]
+    \node[state] (idle) {\texttt{idle}\\(créé, non planifié)};
+    \node[state, right=2.8cm of idle] (sched) {\texttt{scheduled}\\(dans la FEL à $t_e$)};
+    \node[state, right=2.8cm of sched] (proc) {\texttt{processed}\\(callbacks exécutés)};
+
+    \draw[arrow] (idle) -- node[above, font=\footnotesize] {\texttt{schedule(ev, delay)}} node[below, font=\footnotesize] {\texttt{succeed(ev)} / \texttt{fail(ev)}} (sched);
+    \draw[arrow] (sched) -- node[above, font=\footnotesize] {Extraction FEL} node[below, font=\footnotesize] {à $t = t_e$} (proc);
+\end{tikzpicture}
+\caption{Cycle d'états monotone d'un \texttt{AbstractEvent} dans \texttt{ConcurrentSim.jl}.}
+\label{fig:cycle_event}
+\end{figure}
+
+\begin{definition}[Mécanisme de suspension et reprise par \emph{Callback}]
+Lorsqu'un processus $P$ exécute l'instruction \texttt{val = @yield ev} :
+\begin{enumerate}
+    \item La machine à états finis de $P$ sauvegarde son état courant \texttt{\_state} et retourne l'objet \texttt{ev} au moteur de \texttt{ConcurrentSim.jl}.
+    \item Si \texttt{state(ev) != processed}, le moteur ajoute une fonction de rappel \texttt{resume(P)} dans la liste \texttt{ev.callbacks}, et la coroutine $P$ reste suspendue.
+    \item Dès que \texttt{ev} est extrait de l'échéancier et passe à l'état \texttt{processed}, il exécute séquentiellement tous ses \texttt{callbacks}. L'appel de \texttt{resume(P)} relance la machine à états de $P$ en lui transmettant \texttt{ev.value} (qui est affecté à \texttt{val}). Si \texttt{ev.value} est une exception (suite à \texttt{fail(ev, exc)} ou \texttt{interrupt}), cette exception est levée directement à l'intérieur de $P$ au point exact du \texttt{@yield} !
+\end{enumerate}
+\end{definition}
+
+\section{Processus, avancement du temps et exécution}
+
+\subsection{Définition et lancement de processus (\texttt{@resumable}, \texttt{@process})}
+
+Un processus dans \texttt{ConcurrentSim.jl} est défini par une fonction annotée par \texttt{@resumable} prenant \texttt{sim::Environment} (ou \texttt{sim::Simulation}) comme premier argument :
+\begin{itemize}
+    \item \texttt{timeout(sim, delay; priority=false, value=nothing)} crée et planifie immédiatement dans la FEL un événement de type \texttt{Timeout} à la date $\texttt{now(sim)} + \texttt{delay}$.
+    \item \texttt{p = @process ma\_fonction(sim, args...)} instancie la coroutine, l'encapsule dans un objet \texttt{Process} (qui est lui-même un sous-type de \texttt{AbstractEvent} !), et planifie son démarrage immédiat à l'instant courant $\texttt{now(sim)}$.
+    \item \texttt{run(sim, until)} exécute la boucle d'événements de la simulation jusqu'à ce que la FEL soit vide ou que l'horloge atteigne la date d'arrêt \texttt{until} (qui peut être un réel $T_{\max}$ ou un événement quelconque).
+\end{itemize}
+
+\begin{lstlisting}[caption={Premier modèle orienté processus dans \texttt{ConcurrentSim.jl} : alternance d'états d'un feu ou d'une machine.}, label={lst:cs_basic_process}]
+using ConcurrentSim, ResumableFunctions
+
+@resumable function cycle_machine(sim::Environment, id::Int, duree_travail::Float64, duree_pause::Float64)
+    while true
+        println("[t = ", now(sim), "] Machine ", id, " demarre un cycle de production.")
+        @yield timeout(sim, duree_travail)
+        println("[t = ", now(sim), "] Machine ", id, " entre en refroidissement.")
+        @yield timeout(sim, duree_pause)
+    end
+end
+
+sim = Simulation()
+@process cycle_machine(sim, 1, 4.0, 1.5)
+@process cycle_machine(sim, 2, 3.0, 2.0)
+
+# Execution de la simulation sur l'horizon [0, 10]
+run(sim, 10.0)
+\end{lstlisting}
+
+\subsection{Générateurs d'arrivées dynamiques}
+
+Pour modéliser un flux ouvert de clients (par exemple un processus de Poisson de taux $\lambda$), on ne crée jamais tous les clients à $t=0$ : on écrit un processus \textbf{générateur de sources} qui tourne en boucle, attend le temps inter-arrivée suivant via \texttt{@yield timeout(sim, dt)}, puis lance un nouveau processus client via \texttt{@process}. Ainsi, à tout instant, seul le prochain événement d'arrivée est présent dans la FEL, ce qui maintient une empreinte mémoire minimale $\mathcal{O}(1)$ pour le flux d'entrée.
+
+\section{Synchronisation inter-processus et algèbre d'événements}
+
+\subsection{Attendre la fin d'un autre processus (Modèle Maître / Ouvrier)}
+
+Puisque le type \texttt{Process} dérive de \texttt{AbstractEvent}, un processus $P_1$ peut attendre la terminaison complète d'un sous-processus $P_2$ simplement en écrivant :
+\begin{equation}
+    \texttt{p2 = @process sous\_tache(sim, ...)} \qquad \text{puis} \qquad \texttt{resultat = @yield p2}.
+\end{equation}
+Lorsque la fonction \texttt{sous\_tache} se termine par \texttt{return val}, l'événement \texttt{p2} passe à l'état \texttt{processed} avec la valeur \texttt{val}, ce qui réveille automatiquement le processus parent $P_1$.
+
+\subsection{Événements partagés : \texttt{Event(sim)}, \texttt{succeed} et \texttt{fail}}
+
+Un objet \texttt{ev = Event(sim)} est un signal de synchronisation pur créé à l'état \texttt{idle}. Plusieurs processus peuvent se suspendre dessus simultanément via \texttt{@yield ev} (diffusion ou \emph{broadcast}, comme l'ouverture d'une barrière ou un signal de départ groupé). Dès qu'un processus tiers appelle \texttt{succeed(ev; priority=false, value=v)}, l'événement \texttt{ev} est planifié à l'instant courant $\texttt{now(sim)}$ et réveille l'ensemble des processus en attente en leur transmettant la valeur \texttt{v}.
+
+\begin{lstlisting}[caption={Synchronisation par barrière d'événement partagé (\texttt{Event}, \texttt{succeed}) et attente de sous-processus.}, label={lst:cs_shared_event}]
+using ConcurrentSim, ResumableFunctions
+
+@resumable function passager(sim::Environment, id::Int, signal_embarquement::Event)
+    println("[t = ", now(sim), "] Passager ", id, " attend en salle d'embarquement.")
+    porte = @yield signal_embarquement
+    println("[t = ", now(sim), "] Passager ", id, " embarque par la porte ", porte)
+end
+
+@resumable function controle_vol(sim::Environment, signal_embarquement::Event)
+    @yield timeout(sim, 15.0) # Preparation de l'appareil
+    println("[t = ", now(sim), "] Ouverture de l'embarquement !")
+    succeed(signal_embarquement, value="A12")
+end
+
+sim = Simulation()
+barriere = Event(sim)
+for i in 1:3
+    @process passager(sim, i, barriere)
+end
+@process controle_vol(sim, barriere)
+run(sim)
+\end{lstlisting}
+
+\subsection{Opérateurs logiques d'événements : conjonction (\texttt{\&}) et disjonction (\texttt{|})}
+
+L'une des fonctionnalités les plus puissantes de \texttt{ConcurrentSim.jl} est la possibilité de combiner des événements quelconques $e_1, e_2 \in \texttt{AbstractEvent}$ à l'aide d'opérateurs logiques :
+
+\begin{enumerate}
+    \item \textbf{Conjonction \texttt{e1 \& e2} (type \texttt{AllOf}) :} L'événement composé \texttt{e1 \& e2} passe à l'état \texttt{processed} à l'instant $\max(t_{e_1}, t_{e_2})$, c'est-à-dire dès que \textbf{tous} les événements qui le composent sont réalisés. C'est l'outil idéal pour modéliser un poste d'assemblage qui doit attendre simultanément l'arrivée de deux sous-composants fabriqués en parallèle.
+    \item \textbf{Disjonction \texttt{e1 | e2} (type \texttt{AnyOf}) :} L'événement composé \texttt{e1 | e2} passe à l'état \texttt{processed} à l'instant $\min(t_{e_1}, t_{e_2})$, c'est-à-dire dès que \textbf{le premier} des événements se réalise.
+\end{enumerate}
+
+Lorsqu'un processus reprend après \texttt{res = @yield (e1 | e2)}, la valeur retournée \texttt{res} est un dictionnaire immuable associant à chaque événement effectivement réalisé à cet instant un tuple contenant sa valeur (\texttt{haskey(res, e1)} permet donc de tester immédiatement si c'est l'événement \texttt{e1} qui a gagné la course, ou bien on peut vérifier \texttt{state(e1) == ConcurrentSim.processed}).
+
+\begin{figure}[htbp]
+\centering
+\begin{tikzpicture}[
+    node distance=0.9cm and 1.8cm,
+    ev/.style={rectangle, draw=bleuUni, fill=grisFond, thick, rounded corners=2pt, minimum width=2.4cm, minimum height=0.7cm, align=center, font=\footnotesize},
+    gate/.style={circle, draw=violetMotCle, fill=grisFond, very thick, minimum size=9mm, font=\bfseries\small},
+    out/.style={rectangle, draw=vertCode, fill=grisFond, thick, rounded corners=2pt, minimum width=3.2cm, minimum height=0.7cm, align=center, font=\footnotesize},
+    arr/.style={-{Stealth[length=2mm]}, thick}
+]
+    % AllOf
+    \node[ev] (a1) at (0, 0.6) {Événement $e_1$ ($t_1$)};
+    \node[ev] (a2) at (0, -0.6) {Événement $e_2$ ($t_2$)};
+    \node[gate] (and) at (2.4, 0) {\texttt{\&}};
+    \node[out] (out_and) at (5.0, 0) {\texttt{AllOf} : $\max(t_1, t_2)$};
+    \draw[arr] (a1) -- (and);
+    \draw[arr] (a2) -- (and);
+    \draw[arr] (and) -- (out_and);
+
+    % AnyOf
+    \node[ev] (b1) at (8.0, 0.6) {Événement $e_1$ ($t_1$)};
+    \node[ev] (b2) at (8.0, -0.6) {Événement $e_2$ ($t_2$)};
+    \node[gate] (or) at (10.4, 0) {\texttt{|}};
+    \node[out] (out_or) at (13.0, 0) {\texttt{AnyOf} : $\min(t_1, t_2)$};
+    \draw[arr] (b1) -- (or);
+    \draw[arr] (b2) -- (or);
+    \draw[arr] (or) -- (out_or);
+\end{tikzpicture}
+\caption{Opérateurs d'algèbre d'événements : conjonction \texttt{e1 \& e2} (\texttt{AllOf}) et disjonction \texttt{e1 | e2} (\texttt{AnyOf}).}
+\label{fig:algebre_evenements}
+\end{figure}
+
+\section{Modélisation de comportements réalistes en file d'attente}
+
+Dans les systèmes réels de services (centres d'appels téléphoniques, urgences médicales, commerce en ligne), les clients ne font pas preuve d'une patience infinie. On distingue deux comportements d'abandon majeurs :
+
+\begin{definition}[\emph{Balking} (refus d'entrer) et \emph{Reneging} (abandon en cours d'attente)]
+\begin{itemize}
+    \item \textbf{Le refus d'entrer (\emph{Balking}) :} À son instant d'arrivée $t$, le client observe la longueur de la file d'attente $L_q(t)$ (ou l'occupation de la ressource). Si $L_q(t) \ge B_{\max}$, le client renonce immédiatement à entrer dans le système sans même formuler de requête.
+    \item \textbf{L'abandon par impatience (\emph{Reneging}) :} Le client entre dans la file d'attente mais dispose d'un délai de patience maximal $T_{\text{pat}} \ge 0$ (fixe ou aléatoire). Si son service n'a pas débuté avant l'instant $t + T_{\text{pat}}$, il quitte définitivement la file d'attente.
+\end{itemize}
+\end{definition}
+
+\subsection{Implémentation du \emph{Reneging} avec \texttt{req | timeout} et \texttt{cancel}}
+
+Avec \texttt{ConcurrentSim.jl}, la modélisation d'un client impatient face à une ressource \texttt{res = Resource(sim, c)} s'écrit de manière remarquablement élégante grâce à l'opérateur disjonctif \texttt{|} :
+\begin{enumerate}
+    \item Le client émet une requête d'acquisition \texttt{req = request(res)}.
+    \item Il attend simultanément l'obtention de la ressource ou l'expiration de sa patience :
+    \begin{equation}
+        \texttt{resultat = @yield req | timeout(sim, max\_patience)}.
+    \end{equation}
+    \item Lorsque le processus se réveille :
+    \begin{itemize}
+        \item \textbf{Cas 1 (\texttt{haskey(resultat, req)}) :} La requête \texttt{req} a été satisfaite à temps ! Le client occupe désormais une unité de la ressource \texttt{res}, effectue son service via \texttt{@yield timeout(sim, d\_service)}, puis libère impérativement la ressource via \texttt{@yield release(res)}.
+        \item \textbf{Cas 2 (\texttt{!haskey(resultat, req)}) :} C'est le délai de patience qui a expiré en premier ! \textbf{Attention :} la requête \texttt{req} se trouve toujours inscrite dans la file d'attente interne de \texttt{res}. Il est alors \emph{indispensable} d'appeler \texttt{cancel(res, req)} pour retirer proprement la requête de la file de \texttt{res} ; sans cet appel à \texttt{cancel}, la ressource finirait par être allouée plus tard à un client fantôme déjà parti, bloquant définitivement un serveur !
+    \end{itemize}
+\end{enumerate}
+
+\begin{lstlisting}[caption={Centre d'appels avec refus à l'entrée (\emph{balking}) et abandon par impatience (\emph{reneging}) dans \texttt{ConcurrentSim.jl}.}, label={lst:cs_balking_reneging}]
+using ConcurrentSim, ResumableFunctions, Random, Distributions
+
+mutable struct StatsCentreAppels
+    nb_arrives::Int
+    nb_balking::Int
+    nb_reneging::Int
+    nb_servis::Int
+    somme_attente_servis::Float64
+    StatsCentreAppels() = new(0, 0, 0, 0, 0.0)
+end
+
+@resumable function client_appel(sim::Environment, id::Int, agents::Resource,
+                                 stats::StatsCentreAppels, rng::AbstractRNG,
+                                 seuil_balking::Int, loi_patience::Distribution,
+                                 loi_service::Distribution)
+    t_arr = now(sim)
+    stats.nb_arrives += 1
+
+    # 1. Verification du Balking (taille actuelle de la file d'attente de la ressource)
+    if length(agents.put_queue) >= seuil_balking
+        stats.nb_balking += 1
+        return
+    end
+
+    # 2. Entree en file avec patience limitee (Reneging)
+    req = request(agents)
+    patience = rand(rng, loi_patience)
+    ev_patience = timeout(sim, patience)
+
+    res = @yield req | ev_patience
+
+    if haskey(res, req)
+        # Le client a obtenu un agent avant l'expiration de sa patience
+        attente = now(sim) - t_arr
+        stats.nb_servis += 1
+        stats.somme_attente_servis += attente
+
+        duree_appel = rand(rng, loi_service)
+        @yield timeout(sim, duree_appel)
+        @yield release(agents)
+    else
+        # Le client a perdu patience : annuler imperativement la requete en file !
+        cancel(agents, req)
+        stats.nb_reneging += 1
+    end
+end
+
+@resumable function source_appels(sim::Environment, agents::Resource,
+                                  stats::StatsCentreAppels, rng::AbstractRNG,
+                                  loi_inter::Distribution, seuil_balking::Int,
+                                  loi_patience::Distribution, loi_service::Distribution)
+    id = 0
+    while true
+        @yield timeout(sim, rand(rng, loi_inter))
+        id += 1
+        @process client_appel(sim, id, agents, stats, rng,
+                              seuil_balking, loi_patience, loi_service)
+    end
+end
+
+function simuler_centre_appels(; horizon::Float64=10_000.0, seed::Int=2026)
+    rng = Xoshiro(seed)
+    sim = Simulation()
+    agents = Resource(sim, 3) # 3 teleconseillers en parallele
+    stats  = StatsCentreAppels()
+
+    loi_inter    = Exponential(1.0 / 2.5) # lambda = 2.5 appels / min
+    loi_service  = Exponential(1.5)       # duree moyenne de service = 1.5 min (mu = 2/3)
+    loi_patience = Exponential(2.0)       # patience moyenne = 2.0 min
+    seuil_balk   = 6                      # balking si >= 6 clients deja en attente
+
+    @process source_appels(sim, agents, stats, rng, loi_inter,
+                           seuil_balk, loi_patience, loi_service)
+    run(sim, horizon)
+    return stats
+end
+\end{lstlisting}
+
+\subsection{Retour sur la file $M/M/1$ : comparaison avec l'approche par événements}
+
+Avant d'introduire les comportements d'abandon, illustrons la concision du paradigme orienté processus sur la file $M/M/1$ classique étudiée à la Section~2.2 du Chapitre~\ref{chap:sed_evenements_processus}. Au lieu de gérer manuellement deux types d'événements et une file explicite de dates d'arrivée, chaque client est représenté par une coroutine séquentielle de quelques lignes qui demande une unité de \texttt{Resource(sim, 1)}.
+
+\begin{lstlisting}[caption={File d'attente $M/M/1$ complète en approche orientée processus avec \texttt{ConcurrentSim.jl}.}, label={lst:cs_mm1_simple}]
+using ConcurrentSim, ResumableFunctions, Random, Distributions, Statistics
+
+@resumable function client_mm1(sim::Environment, serveur::Resource,
+                               duree_service::Float64, attentes::Vector{Float64})
+    t_arrivee = now(sim)
+    @yield request(serveur)              # Attente en file FIFO si le serveur est occupe
+    push!(attentes, now(sim) - t_arrivee)
+    @yield timeout(sim, duree_service)   # Execution du service
+    @yield release(serveur)              # Liberation du serveur pour le client suivant
+end
+
+@resumable function source_mm1(sim::Environment, serveur::Resource,
+                               lambda::Float64, mu::Float64,
+                               attentes::Vector{Float64}, rng::AbstractRNG)
+    loi_arr  = Exponential(1.0 / lambda)
+    loi_serv = Exponential(1.0 / mu)
+    while true
+        @yield timeout(sim, rand(rng, loi_arr))
+        @process client_mm1(sim, serveur, rand(rng, loi_serv), attentes)
+    end
+end
+
+function simuler_mm1_processus(lambda::Float64, mu::Float64, T_max::Float64; seed::Int=42)
+    rng = Xoshiro(seed)
+    sim = Simulation()
+    serveur  = Resource(sim, 1)
+    attentes = Float64[]
+    @process source_mm1(sim, serveur, lambda, mu, attentes, rng)
+    run(sim, T_max)
+    return (Wq = mean(attentes), servis = length(attentes))
+end
+\end{lstlisting}
+
+\section{Exercices}
+
+\begin{exercice}[Cellule d'assemblage industriel avec opérateur \texttt{\&} (\texttt{AllOf})]
+Un atelier d'assemblage fabrique un produit électronique à partir de deux sous-ensembles A et B produits en parallèle à la demande pour chaque commande :
+\begin{itemize}
+    \item La fabrication du module A prend un temps $T_A \sim \mathrm{Gamma}(3.0, 2.0)$ minutes.
+    \item La fabrication du module B prend un temps $T_B \sim \mathrm{Uniform}(2.0, 9.0)$ minutes.
+    \item Dès que les deux modules A et B d'une même commande sont prêts, l'assemblage final dure exactement $1{,}5$ minute.
+\end{itemize}
+\begin{enumerate}
+    \item Exprimer mathématiquement le temps total de réalisation d'une commande $T_{\text{tot}}$ en fonction de $T_A$ et $T_B$.
+    \item Implémenter ce système dans \texttt{ConcurrentSim.jl} en représentant la fabrication de A et de B par deux sous-processus synchronisés via l'opérateur \texttt{pA \& pB}.
+    \item Simuler $10\,000$ commandes et estimer le temps moyen de cycle ainsi que la proportion des commandes pour lesquelles le module A est le chemin critique ($T_A > T_B$).
+\end{enumerate}
+\end{exercice}
+
+\begin{exercice}[Transmission réseau avec accusé de réception et temporisation (\emph{Timeout Retry})]
+Dans un protocole de communication sans fil bruité, un émetteur envoie un paquet de données et attend soit un accusé de réception (\texttt{ACK}), soit l'expiration d'un chien de garde (\emph{watchdog timeout}) fixé à $T_{\text{out}} = 5{,}0$ ms :
+\begin{itemize}
+    \item À chaque tentative d'envoi, le paquet est perdu avec une probabilité $p_{\text{perte}} = 0{,}25$.
+    \item S'il n'est pas perdu, le temps d'aller-retour (\emph{Round-Trip Time}) avant réception de l'\texttt{ACK} suit une loi log-normale ou uniforme $\mathcal{U}(1{,}0,\, 6{,}5)$ ms (noter qu'un \texttt{ACK} valide peut donc arriver \emph{après} l'expiration de $T_{\text{out}}$ !).
+    \item Si le délai $T_{\text{out}}$ expire avant la réception de l'\texttt{ACK}, l'émetteur retransmet immédiatement le paquet, jusqu'à un maximum de $K_{\max} = 4$ tentatives au total.
+\end{itemize}
+Modéliser ce mécanisme dans \texttt{ConcurrentSim.jl} à l'aide d'un événement \texttt{ack\_ev = Event(sim)} combiné par \texttt{ack\_ev | timeout(sim, T\_out)}, et estimer sur $20\,000$ paquets le délai moyen de livraison réussie ainsi que le taux d'échec définitif après $4$ tentatives.
+\end{exercice}
+
+\begin{exercice}[Analyse de sensibilité d'une file $M/M/c + M$ (modèle d'Erlang-A avec \emph{reneging})]
+Dans la théorie des files d'attente, le modèle $M/M/c + M$ (dit modèle d'\textbf{Erlang-A} pour \emph{Abandonment}) désigne un système à $c$ serveurs de taux $\mu$, arrivées Poisson de taux $\lambda$, et délais de patience individuels exponentiels de taux $\theta$ (moyenne $1/\theta$), sans limite de file ($B_{\max} = \infty$).
+\begin{enumerate}
+    \item Pourquoi un système $M/M/c + M$ avec $\theta > 0$ reste-t-il stable (ergodique) même lorsque l'intensité de trafic offerte dépasse la capacité de service ($\lambda > c\mu$) ?
+    \item En utilisant et adaptant le Listing~\ref{lst:cs_balking_reneging} pour $\lambda = 12$, $\mu = 3$, $c = 3$ (noter que $\lambda / (c\mu) = 4/3 > 1$) et $B_{\max} = 10^9$, simuler le système pour différentes valeurs de la patience moyenne $1/\theta \in \{0.5, 1.0, 2.0, 5.0, 10.0\}$ minutes.
+    \item Tracer ou tabuler l'évolution de la probabilité d'abandon $P_{\text{ab}}$ et du temps d'attente moyen des clients servis $\E[W_q \mid \text{servi}]$ en fonction de $1/\theta$, et vérifier par un bilan de conservation des flux que $\lambda (1 - P_{\text{ab}}) \approx c \mu \, \bar{U}$, où $\bar{U}$ est le taux d'occupation moyen des serveurs.
+\end{enumerate}
+\end{exercice}
+
+\begin{exercice}[Synchronisation par barrière d'embarquement de navettes autonomes]
+Un terminal aéroportuaire utilise des navettes autonomes de capacité $B = 8$ passagers. Les passagers arrivent selon un processus de Poisson de taux $\lambda = 0{,}8$ passager/minute. Une navette à quai part dès que l'une des deux conditions suivantes est remplie :
+\begin{itemize}
+    \item $B = 8$ passagers sont montés à bord (événement \texttt{navette\_pleine = Event(sim)}) ;
+    \item $T_{\max} = 10{,}0$ minutes se sont écoulées depuis l'arrivée du \emph{premier} passager à bord de cette navette (pour éviter une attente excessive en heures creuses).
+\end{itemize}
+Implémenter cette politique de départ conditionnel à l'aide de l'opérateur \texttt{navette\_pleine | timeout(sim, 10.0)} et estimer le remplissage moyen des navettes ainsi que le temps d'attente moyen des passagers sur un horizon de $5\,000$ minutes.
+\end{exercice}

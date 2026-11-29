@@ -1,0 +1,65 @@
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage[french]{babel}
+\usepackage{amsmath,amssymb,mathtools}
+\usepackage{bm}
+\usepackage{booktabs}
+\usepackage{xcolor}
+\usepackage{listings}
+\usepackage{tikz}
+\usetikzlibrary{arrows.meta,positioning,shapes.geometric,calc}
+
+\usetheme{Madrid}
+\usecolortheme{whale}
+\setbeamertemplate{navigation symbols}{}
+\setbeamertemplate{footline}[frame number]
+
+\definecolor{bleuUni}{RGB}{0,60,113}
+\definecolor{vertCode}{RGB}{34,139,34}
+\definecolor{grisFond}{RGB}{248,249,250}
+\definecolor{grisCadre}{RGB}{210,215,220}
+\definecolor{violetMotCle}{RGB}{128,0,128}
+\definecolor{briqueChaine}{RGB}{163,21,21}
+
+\setbeamercolor{structure}{fg=bleuUni}
+\setbeamercolor{palette primary}{bg=bleuUni,fg=white}
+
+\lstdefinelanguage{Julia}{
+    morekeywords=[1]{abstract,break,case,catch,const,continue,do,else,elseif,end,export,false,for,function,immutable,import,importall,if,in,macro,module,mutable,otherwise,quote,return,switch,true,try,type,typealias,using,while,struct,where,begin,let,local,global},
+    morekeywords=[2]{@resumable,@yield,@process,@threads,@assert,Simulation,Resource,PriorityResource,Container,Store,Process,AbstractRNG,Xoshiro,Distribution,Exponential,Normal,Uniform,Gamma,Poisson,DiscreteNonParametric,request,release,timeout,now,run,put,get,cancel,interrupt,state,fit_mle},
+    sensitive=true,
+    morecomment=[l]{\#},
+    morecomment=[n]{\#=}{=\#},
+    morestring=[b]",
+    morestring=[b]',
+    literate=
+        {à}{{\`a}}1 {â}{{\^a}}1 {é}{{\'e}}1 {è}{{\`e}}1 {ê}{{\^e}}1 {ë}{{\"e}}1
+        {î}{{\^i}}1 {ï}{{\"i}}1 {ô}{{\^o}}1 {ù}{{\`u}}1 {û}{{\^u}}1 {ç}{{\c{c}}}1
+        {À}{{\`A}}1 {É}{{\'E}}1 {È}{{\`E}}1 {Ê}{{\^E}}1
+}
+
+\lstset{
+    language=Julia,
+    backgroundcolor=\color{grisFond},
+    basicstyle=\ttfamily\scriptsize,
+    keywordstyle=[1]\color{bleuUni}\bfseries,
+    keywordstyle=[2]\color{violetMotCle}\bfseries,
+    commentstyle=\color{vertCode}\itshape,
+    stringstyle=\color{briqueChaine},
+    frame=single,
+    rulecolor=\color{grisCadre},
+    breaklines=true,
+    showstringspaces=false,
+    tabsize=4
+}
+
+\newcommand{\E}{\mathbb{E}}
+\newcommand{\Var}{\mathrm{Var}}
+\newcommand{\Cov}{\mathrm{Cov}}
+\newcommand{\Corr}{\mathrm{Corr}}
+\newcommand{\Prob}{\mathbb{P}}
+\newcommand{\R}{\mathbb{R}}
+\newcommand{\N}{\mathbb{N}}
+\newcommand{\Z}{\mathbb{Z}}
+\newcommand{\ind}{\mathbb{I}}
+\newcommand{\dd}{\,\mathrm{d}}
