@@ -20,7 +20,8 @@
             \item Comprendre l'architecture interne de \texttt{ConcurrentSim.jl} : \texttt{Simulation}, clés d'ordonnancement et cycle d'états d'un \texttt{AbstractEvent}.
             \item Créer et orchestrer des processus concurrents avec \texttt{@resumable}, \texttt{@process}, \texttt{timeout}, \texttt{now} et \texttt{run}.
             \item Synchroniser des processus par événements partagés (\texttt{Event}, \texttt{succeed}) et opérateurs logiques (\texttt{\&} / \texttt{AllOf}, \texttt{|} / \texttt{AnyOf}).
-            \item Modéliser les comportements d'abandon réalistes en file d'attente : \emph{balking} et \emph{reneging} (\texttt{cancel}).
+            \item Modéliser un service web en grappe : contrôle d'admission (\emph{balking}) et expiration des clients (\emph{reneging}, \texttt{cancel}).
+            \item Mesurer à la main des moyennes pondérées par le temps (utilisation, longueur de file) et valider contre $M/M/c$.
         \end{itemize}
     \end{block}
     \vspace{0.2cm}
@@ -80,22 +81,22 @@
 % Slide 6
 \begin{frame}[fragile]{Primitives de base : \texttt{timeout}, \texttt{@process}, \texttt{now}, \texttt{run}}
 \begin{lstlisting}
-using ConcurrentSim, ResumableFunctions
+using ConcurrentSim, ResumableFunctions, Printf
 
-@resumable function cycle_feux(sim::Environment)
+@resumable function tache_periodique(sim::Environment, nom::String,
+                                     periode::Float64, duree::Float64)
     while true
-        println("[t = ", now(sim), "] Feu VERT")
-        @yield timeout(sim, 30.0)
-        println("[t = ", now(sim), "] Feu JAUNE")
-        @yield timeout(sim, 5.0)
-        println("[t = ", now(sim), "] Feu ROUGE")
-        @yield timeout(sim, 25.0)
+        @yield timeout(sim, periode)
+        @printf("[t = %5.2f h] %s : debut\n", now(sim), nom)
+        @yield timeout(sim, duree)
+        @printf("[t = %5.2f h] %s : fin\n", now(sim), nom)
     end
 end
 
 sim = Simulation()
-p = @process cycle_feux(sim) # Instancie et planifie le demarrage a t = 0.0
-run(sim, 120.0)              # Execute la simulation jusqu'a T = 120.0
+@process tache_periodique(sim, "sauvegarde", 4.0, 0.5)            # planifie a t = 0
+@process tache_periodique(sim, "rotation des journaux", 3.0, 0.25)
+run(sim, 10.0)                                                     # jusqu'a T = 10 h
 \end{lstlisting}
 \end{frame}
 
@@ -129,22 +130,272 @@ end
 \begin{frame}[fragile]{Synchronisation Maître--Ouvrier : attendre un autre \texttt{Process}}
     Puisque \texttt{Process <: AbstractEvent}, un processus peut faire \texttt{@yield sous\_proc} :
 \begin{lstlisting}
-@resumable function verification_securite(sim::Environment, duree::Float64)
+@resumable function tests_integration(sim::Environment, duree::Float64)
     @yield timeout(sim, duree)
-    return :conforme # Valeur finale transmise a la terminaison du Process
+    return :reussis # Valeur finale transmise a la terminaison du Process
 end
 
-@resumable function preparation_vol(sim::Environment)
-    println("[t = ", now(sim), "] Debut de l'inspection technique...")
-    p_insp = @process verification_securite(sim, 12.5)
-    statut = @yield p_insp # Attend la fin complete de p_insp !
-    println("[t = ", now(sim), "] Inspection terminee avec statut : ", statut)
+@resumable function deploiement(sim::Environment)
+    println("[t = ", now(sim), "] Lancement des tests d'integration...")
+    p_tests = @process tests_integration(sim, 12.5)
+    statut = @yield p_tests # Attend la fin complete de p_tests !
+    println("[t = ", now(sim), "] Tests ", statut, " : mise en production")
 end
 \end{lstlisting}
 \end{frame}
 
 % Slide 9
 \begin{frame}[fragile]{Signaux partagés et barrières : \texttt{Event(sim)} et \texttt{succeed}}
+    Un \texttt{Event(sim)} naît à l'état \texttt{idle}. Plusieurs processus peuvent l'attendre simultanément (\emph{broadcast}) :
+\begin{lstlisting}
+@resumable function serveur_au_demarrage(sim::Environment, id::Int, pret::Event)
+    println("[t = ", now(sim), "] serveur ", id, " attend la base de donnees")
+    version = @yield pret
+    println("[t = ", now(sim), "] serveur ", id, " accepte le trafic (", version, ")")
+end
+
+@resumable function migration(sim::Environment, pret::Event)
+    @yield timeout(sim, 12.0)
+    succeed(pret, value = "v42")   # reveille tous les serveurs a t = 12
+end
+\end{lstlisting}
+\end{frame}
+
+% Slide 10
+\begin{frame}{Algèbre d'événements : opérateurs \texttt{\&} (\texttt{AllOf}) et \texttt{|} (\texttt{AnyOf})}
+    \begin{columns}[T]
+        \begin{column}{0.48\textwidth}
+            \begin{block}{Conjonction : \texttt{e1 \& e2} (\texttt{AllOf})}
+                \begin{itemize}
+                    \item Se réalise à $\max(t_{e_1}, t_{e_2})$, quand \textbf{tous} les événements sont terminés.
+                    \item Cas d'usage : un frontal interroge deux microservices en parallèle et attend les deux réponses (\emph{fan-out}).
+                \end{itemize}
+            \end{block}
+        \end{column}
+        \begin{column}{0.48\textwidth}
+            \begin{alertblock}{Disjonction : \texttt{e1 | e2} (\texttt{AnyOf})}
+                \begin{itemize}
+                    \item Se réalise à $\min(t_{e_1}, t_{e_2})$, dès que \textbf{le premier} événement se produit.
+                    \item Cas d'usage : course entre l'obtention d'un serveur et l'expiration du client ; requête envoyée à deux répliques (\emph{hedged request}).
+                \end{itemize}
+            \end{alertblock}
+        \end{column}
+    \end{columns}
+    \vspace{0.3cm}
+    \begin{itemize}
+        \item \textbf{Piège :} \texttt{res = @yield (e1 | e2)} renvoie un dictionnaire contenant \emph{tous} les composants, réalisés ou non : \texttt{haskey(res, e1)} est toujours vrai ! On teste l'état : \texttt{state(e1) == ConcurrentSim.idle} $\Rightarrow$ \texttt{e1} pas encore déclenché.
+    \end{itemize}
+\end{frame}
+
+% Slide 11
+\begin{frame}[fragile]{Fan-out (\texttt{\&}) et requête couverte (\texttt{|})}
+    \begin{columns}[T]
+        \begin{column}{0.56\textwidth}
+\begin{lstlisting}
+@resumable function appel_service(sim, latence)
+    @yield timeout(sim, latence)
+    return latence
+end
+
+@resumable function frontal_fan_out(sim, rng, lat, res)
+    t0 = now(sim)
+    pA = @process appel_service(sim, rand(rng, lat))
+    pB = @process appel_service(sim, rand(rng, lat))
+    @yield pA & pB        # les DEUX reponses
+    push!(res, now(sim) - t0)
+end
+
+@resumable function requete_couverte(sim, rng, lat, res)
+    t0 = now(sim)
+    p1 = @process appel_service(sim, rand(rng, lat))
+    p2 = @process appel_service(sim, rand(rng, lat))
+    @yield p1 | p2        # la PREMIERE reponse
+    push!(res, now(sim) - t0)
+end
+\end{lstlisting}
+        \end{column}
+        \begin{column}{0.41\textwidth}
+            \begin{exampleblock}{Latence log-normale (médiane 20 ms)}
+                \footnotesize
+                \begin{tabular}{lcc}
+                     & médiane & p99 \\
+                    \midrule
+                    simple & 20,1 & 81,2 \\
+                    fan-out & 27,9 & 95,1 \\
+                    couverte & 14,4 & 42,9 \\
+                \end{tabular}
+            \end{exampleblock}
+            \begin{itemize}
+                \item Fan-out : le \textbf{maximum} des latences.
+                \item Couverte : le \textbf{minimum}, latence de queue divisée par 2, mais travail doublé.
+                \item Mesurer les centiles, pas seulement la moyenne.
+            \end{itemize}
+        \end{column}
+    \end{columns}
+\end{frame}
+
+\section{Comportements d'impatience : \emph{Balking} et \emph{Reneging}}
+
+% Slide 12
+\begin{frame}{Comportements réalistes des clients : \emph{Balking} vs \emph{Reneging}}
+    \begin{columns}[T]
+        \begin{column}{0.48\textwidth}
+            \begin{block}{\emph{Balking} (Refus à l'entrée)}
+                \begin{itemize}
+                    \item À l'arrivée, on inspecte la longueur de la file \texttt{length(res.put\_queue)}.
+                    \item Si elle atteint $B_{\max}$, la requête est rejetée immédiatement (contrôle d'admission, HTTP 503).
+                \end{itemize}
+            \end{block}
+        \end{column}
+        \begin{column}{0.48\textwidth}
+            \begin{alertblock}{\emph{Reneging} (Abandon en file)}
+                \begin{itemize}
+                    \item La requête entre en file ; le client a un délai d'expiration $T_{\text{pat}}$.
+                    \item Si le traitement n'a pas commencé à $t_{\text{arr}} + T_{\text{pat}}$, le client abandonne.
+                \end{itemize}
+            \end{alertblock}
+        \end{column}
+    \end{columns}
+    \vspace{0.3cm}
+    \centering
+    \begin{tikzpicture}[
+        node distance=1.4cm,
+        box/.style={rectangle, draw=bleuUni, fill=grisFond, thick, rounded corners=2pt, minimum width=2.4cm, minimum height=0.7cm, align=center, font=\footnotesize},
+        arr/.style={-{Stealth[length=2mm]}, thick}
+    ]
+        \node[box] (arr) {Requêtes $\lambda$};
+        \node[box, right=1.5cm of arr] (q) {File d'attente};
+        \node[box, right=1.5cm of q] (srv) {Serveurs ($c$)};
+        \draw[arr, bleuUni] (arr) -- (q);
+        \draw[arr, bleuUni] (q) -- (srv);
+        \draw[arr, briqueChaine] (arr.south) -- ++(0,-0.55) node[below, font=\scriptsize\bfseries] {Rejet 503 ($L_q \ge B_{\max}$)};
+        \draw[arr, briqueChaine] (q.south) -- ++(0,-0.55) node[below, font=\scriptsize\bfseries] {Expiration ($W_q > T_{\text{pat}}$)};
+    \end{tikzpicture}
+\end{frame}
+
+% Slide 13
+\begin{frame}[fragile]{Pattern du \emph{Reneging} : \texttt{req | timeout} et l'importance de \texttt{cancel}}
+\begin{lstlisting}
+@resumable function client_impatient(sim::Environment, serveurs::Resource,
+                                     patience::Float64, d_service::Float64)
+    req = request(serveurs)
+    @yield req | timeout(sim, patience)
+
+    if state(req) == ConcurrentSim.idle
+        # Expiration : la requete req est toujours dans serveurs.put_queue !
+        # Il est OBLIGATOIRE de l'annuler avec cancel :
+        cancel(serveurs, req)
+    else
+        # Serveur obtenu (eventuellement au meme instant que l'expiration)
+        @yield timeout(sim, d_service)
+        @yield release(serveurs)
+    end
+end
+\end{lstlisting}
+    \begin{alertblock}{Deux pièges classiques}
+        \begin{itemize}
+            \item Oublier \texttt{cancel(serveurs, req)} : la requête reste en file et un serveur sera plus tard attribué à ce client déjà parti, puis bloqué pour toujours.
+            \item Tester \texttt{processed} au lieu de \texttt{idle} : si le serveur est accordé \emph{au même instant} que l'expiration, la requête peut n'être que \texttt{triggered} ; le client détient le serveur mais serait compté comme abandon.
+        \end{itemize}
+    \end{alertblock}
+\end{frame}
+
+% Slide 14
+\begin{frame}{Le modèle $M/M/c + M$ (Erlang-A) et la stabilité par abandon}
+    \begin{itemize}
+        \item Dans une file $M/M/c$ standard sans abandon, le système explose ($L(t) \to \infty$) dès que $\lambda \ge c\mu$.
+        \item Dans une file $M/M/c + M$ (patience exponentielle de taux $\theta > 0$), lorsque la file compte $n_q$ clients en attente, le taux global de départ par abandon vaut $n_q \theta$, qui croît linéairement avec la congestion !
+        \item \textbf{Conséquence :} le système est \textbf{toujours ergodique} quels que soient $\lambda > 0$ et $c\mu > 0$, et vérifie la loi de conservation des flux en régime stationnaire :
+        \[
+            \lambda \bigl(1 - P_{\text{abandon}}\bigr) = c \mu \, \bar{U},
+        \]
+        où $\bar{U} \in [0,1]$ est le taux d'occupation moyen des $c$ serveurs.
+    \end{itemize}
+\end{frame}
+
+% Slide 15
+\begin{frame}[fragile]{Mesurer l'utilisation et la file : un intégrateur fait main}
+    \begin{columns}[T]
+        \begin{column}{0.55\textwidth}
+\begin{lstlisting}
+mutable struct Integrateur
+    t_debut::Float64; t_dernier::Float64
+    niveau::Float64;  aire::Float64
+end
+function maj!(acc::Integrateur, t, nouveau)
+    acc.aire += acc.niveau * (t - acc.t_dernier)
+    acc.t_dernier = t
+    acc.niveau = nouveau
+    return acc
+end
+moyenne_temporelle(acc, t_fin) =
+    (acc.aire + acc.niveau * (t_fin - acc.t_dernier)) /
+    (t_fin - acc.t_debut)
+
+# a CHAQUE changement d'etat de la ressource :
+maj!(occupation, now(sim), serveurs.level)
+maj!(file, now(sim), length(serveurs.put_queue))
+\end{lstlisting}
+        \end{column}
+        \begin{column}{0.42\textwidth}
+            \begin{alertblock}{Où appeler \texttt{maj!} ?}
+                Création de la requête, obtention d'un serveur, \texttt{cancel}, \texttt{release}. Un oubli ne plante pas : il donne un résultat \textbf{faux}.
+            \end{alertblock}
+            \begin{exampleblock}{Test sur $M/M/3$ ($\lambda = 2{,}4$, $\mu = 1$)}
+                \footnotesize
+                $U = 0{,}795$ (théorie $0{,}8$), $L_q = 2{,}50$ (Erlang C : $2{,}59$).\\
+                Surcharge $\lambda = 3{,}6$, $B_{\max} = 5$, délai moyen 2 :
+                $\lambda P(\text{servie}) = 2{,}649 \approx c\mu U = 2{,}637$.
+            \end{exampleblock}
+            \footnotesize Semaine 8 : le paquet \texttt{SimCollectors.jl} remplace ce code.
+        \end{column}
+    \end{columns}
+\end{frame}
+
+% Slide 16
+\begin{frame}{Synthèse de la Semaine 3 et travaux pratiques}
+    \begin{block}{Points clés à retenir}
+        \begin{itemize}
+            \item \texttt{ConcurrentSim.jl} unifie délais, signaux, processus et requêtes sous le type \texttt{AbstractEvent} (\texttt{idle} $\to$ \texttt{scheduled} $\to$ \texttt{processed}).
+            \item Les opérateurs \texttt{\&} (\texttt{AllOf}) et \texttt{|} (\texttt{AnyOf}) permettent d'exprimer toute logique de synchronisation parallèle ou de course temporelle.
+            \item Toujours appeler \texttt{cancel(res, req)} lorsqu'une requête perd la course dans un \texttt{@yield req | timeout(...)}.
+            \item Une moyenne pondérée par le temps exige une mise à jour à \emph{chaque} changement d'état : la tester sur un cas connu ($M/M/c$).
+        \end{itemize}
+    \end{block}
+    \begin{exampleblock}{Au programme du Notebook Jupyter (\texttt{semaine03\_concurrentsim\_processus.ipynb})}
+        Tâches périodiques, fan-out et requêtes couvertes, barrière de démarrage, service web avec contrôle d'admission et expiration, validation $M/M/3$, protocole avec accusé de réception, modèle d'Erlang-A.
+    \end{exampleblock}
+\end{frame}
+
+\appendix
+\section{Matériel supplémentaire}
+
+% Slide 6
+\begin{frame}[fragile]
+    \suppframetitle{Un feu de circulation}
+\begin{lstlisting}
+using ConcurrentSim, ResumableFunctions
+
+@resumable function cycle_feux(sim::Environment)
+    while true
+        println("[t = ", now(sim), "] Feu VERT")
+        @yield timeout(sim, 30.0)
+        println("[t = ", now(sim), "] Feu JAUNE")
+        @yield timeout(sim, 5.0)
+        println("[t = ", now(sim), "] Feu ROUGE")
+        @yield timeout(sim, 25.0)
+    end
+end
+
+sim = Simulation()
+p = @process cycle_feux(sim) # Instancie et planifie le demarrage a t = 0.0
+run(sim, 120.0)              # Execute la simulation jusqu'a T = 120.0
+\end{lstlisting}
+\end{frame}
+
+% Slide 9
+\begin{frame}[fragile]
+    \suppframetitle{Barrière : départ d'une course}
     Un \texttt{Event(sim)} naît à l'état \texttt{idle}. Plusieurs processus peuvent l'attendre simultanément (\emph{broadcast}) :
 \begin{lstlisting}
 @resumable function coureur(sim::Environment, dossard::Int, coup_envoi::Event)
@@ -160,34 +411,9 @@ end
 \end{lstlisting}
 \end{frame}
 
-% Slide 10
-\begin{frame}{Algèbre d'événements : opérateurs \texttt{\&} (\texttt{AllOf}) et \texttt{|} (\texttt{AnyOf})}
-    \begin{columns}[T]
-        \begin{column}{0.48\textwidth}
-            \begin{block}{Conjonction : \texttt{e1 \& e2} (\texttt{AllOf})}
-                \begin{itemize}
-                    \item Se réalise à $\max(t_{e_1}, t_{e_2})$, quand \textbf{tous} les événements sont terminés.
-                    \item Cas d'usage : assemblage industriel attendant 2 pièces produites en parallèle.
-                \end{itemize}
-            \end{block}
-        \end{column}
-        \begin{column}{0.48\textwidth}
-            \begin{alertblock}{Disjonction : \texttt{e1 | e2} (\texttt{AnyOf})}
-                \begin{itemize}
-                    \item Se réalise à $\min(t_{e_1}, t_{e_2})$, dès que \textbf{le premier} événement se produit.
-                    \item Cas d'usage : course entre l'obtention d'un serveur et un délai maximal de patience (\emph{timeout}).
-                \end{itemize}
-            \end{alertblock}
-        \end{column}
-    \end{columns}
-    \vspace{0.3cm}
-    \begin{itemize}
-        \item \textbf{Piège :} \texttt{res = @yield (e1 | e2)} renvoie un dictionnaire contenant \emph{tous} les composants, réalisés ou non : \texttt{haskey(res, e1)} est toujours vrai ! On teste l'état : \texttt{state(e1) == ConcurrentSim.idle} $\Rightarrow$ \texttt{e1} pas encore déclenché.
-    \end{itemize}
-\end{frame}
-
 % Slide 11
-\begin{frame}[fragile]{Exemple de conjonction \texttt{\&} : poste d'assemblage parallèle}
+\begin{frame}[fragile]
+    \suppframetitle{Conjonction \texttt{\&} : poste d'assemblage parallèle}
 \begin{lstlisting}
 @resumable function fabriquer_composant(sim::Environment, duree::Float64)
     @yield timeout(sim, duree)
@@ -208,117 +434,12 @@ end
 \end{lstlisting}
 \end{frame}
 
-\section{Comportements d'impatience : \emph{Balking} et \emph{Reneging}}
-
-% Slide 12
-\begin{frame}{Comportements réalistes des clients : \emph{Balking} vs \emph{Reneging}}
-    \begin{columns}[T]
-        \begin{column}{0.48\textwidth}
-            \begin{block}{\emph{Balking} (Refus à l'entrée)}
-                \begin{itemize}
-                    \item Le client inspecte la longueur de la file \texttt{length(res.put\_queue)} à son arrivée.
-                    \item Si elle dépasse son seuil de tolérance $B_{\max}$, il repart immédiatement sans entrer en file.
-                \end{itemize}
-            \end{block}
-        \end{column}
-        \begin{column}{0.48\textwidth}
-            \begin{alertblock}{\emph{Reneging} (Abandon en file)}
-                \begin{itemize}
-                    \item Le client entre dans la file avec une patience maximale $T_{\text{pat}}$.
-                    \item Si son service n'a pas commencé à $t_{\text{arr}} + T_{\text{pat}}$, il quitte la file.
-                \end{itemize}
-            \end{alertblock}
-        \end{column}
-    \end{columns}
-    \vspace{0.3cm}
-    \centering
-    \begin{tikzpicture}[
-        node distance=1.4cm,
-        box/.style={rectangle, draw=bleuUni, fill=grisFond, thick, rounded corners=2pt, minimum width=2.4cm, minimum height=0.7cm, align=center, font=\footnotesize},
-        arr/.style={-{Stealth[length=2mm]}, thick}
-    ]
-        \node[box] (arr) {Arrivée $\lambda$};
-        \node[box, right=1.5cm of arr] (q) {File d'attente};
-        \node[box, right=1.5cm of q] (srv) {Serveurs ($c$)};
-        \draw[arr, bleuUni] (arr) -- (q);
-        \draw[arr, bleuUni] (q) -- (srv);
-        \draw[arr, briqueChaine] (arr.south) -- ++(0,-0.55) node[below, font=\scriptsize\bfseries] {Balking ($L_q \ge B_{\max}$)};
-        \draw[arr, briqueChaine] (q.south) -- ++(0,-0.55) node[below, font=\scriptsize\bfseries] {Reneging ($W_q > T_{\text{pat}}$)};
-    \end{tikzpicture}
-\end{frame}
-
-% Slide 13
-\begin{frame}[fragile]{Pattern du \emph{Reneging} : \texttt{req | timeout} et l'importance de \texttt{cancel}}
-\begin{lstlisting}
-@resumable function client_impatient(sim::Environment, guichet::Resource,
-                                     patience::Float64, d_service::Float64)
-    req = request(guichet)
-    @yield req | timeout(sim, patience)
-
-    if state(req) == ConcurrentSim.idle
-        # Abandon (Reneging) : la requete req est toujours dans guichet.put_queue !
-        # Il est OBLIGATOIRE de l'annuler avec cancel :
-        cancel(guichet, req)
-    else
-        # Guichet obtenu (eventuellement au meme instant que la fin de patience)
-        @yield timeout(sim, d_service)
-        @yield release(guichet)
-    end
-end
-\end{lstlisting}
-    \begin{alertblock}{Deux pièges classiques}
-        \begin{itemize}
-            \item Oublier \texttt{cancel(guichet, req)} : la requête reste en file et un serveur sera plus tard attribué à ce client déjà parti, puis bloqué pour toujours.
-            \item Tester \texttt{processed} au lieu de \texttt{idle} : si le guichet est accordé \emph{au même instant} que la fin de patience, la requête peut n'être que \texttt{triggered} ; le client détient le guichet mais serait compté comme abandon.
-        \end{itemize}
-    \end{alertblock}
-\end{frame}
-
-% Slide 14
-\begin{frame}{Le modèle $M/M/c + M$ (Erlang-A) et la stabilité par abandon}
+\begin{frame}
+    \suppframetitle{Le même modèle : un centre d'appels}
     \begin{itemize}
-        \item Dans une file $M/M/c$ standard sans abandon, le système explose ($L(t) \to \infty$) dès que $\lambda \ge c\mu$.
-        \item Dans une file $M/M/c + M$ (patience exponentielle de taux $\theta > 0$), lorsque la file compte $n_q$ clients en attente, le taux global de départ par abandon vaut $n_q \theta$, qui croît linéairement avec la congestion !
-        \item \textbf{Conséquence :} le système est \textbf{toujours ergodique} quels que soient $\lambda > 0$ et $c\mu > 0$, et vérifie la loi de conservation des flux en régime stationnaire :
-        \[
-            \lambda \bigl(1 - P_{\text{abandon}}\bigr) = c \mu \, \bar{U},
-        \]
-        où $\bar{U} \in [0,1]$ est le taux d'occupation moyen des $c$ serveurs.
+        \item Agents = serveurs ; patience des appelants = délai d'expiration ; seuil de \emph{balking} = contrôle d'admission.
+        \item Code complet : listing du matériel supplémentaire du chapitre 3 des notes et section S3 du notebook.
     \end{itemize}
-\end{frame}
-
-% Slide 15
-\begin{frame}[fragile]{Collecte de statistiques propres sans variables globales}
-    Passer une structure mutable dédiée en argument des processus :
-\begin{lstlisting}
-mutable struct StatsCentre
-    arrives::Int; balks::Int; reneges::Int; servis::Int
-    attente_totale::Float64
-    StatsCentre() = new(0, 0, 0, 0, 0.0)
-end
-
-# simuler_une_journee(rng) : modele du centre d'appels (cf. notes, chap. 3)
-# qui remplit et renvoie un StatsCentre.
-# N replications Monte-Carlo independantes en une ligne :
-res_taux_abandon = estimer_mc(rng -> begin
-    stats = simuler_une_journee(rng)
-    return (stats.balks + stats.reneges) / stats.arrives
-end, next_stream!(MRG32k3aGen(2026)), 500)
-\end{lstlisting}
-\end{frame}
-
-% Slide 16
-\begin{frame}{Synthèse de la Semaine 3 et travaux pratiques}
-    \begin{block}{Points clés à retenir}
-        \begin{itemize}
-            \item \texttt{ConcurrentSim.jl} unifie délais, signaux, processus et requêtes sous le type \texttt{AbstractEvent} (\texttt{idle} $\to$ \texttt{scheduled} $\to$ \texttt{processed}).
-            \item Les opérateurs \texttt{\&} (\texttt{AllOf}) et \texttt{|} (\texttt{AnyOf}) permettent d'exprimer toute logique de synchronisation parallèle ou de course temporelle.
-            \item Toujours appeler \texttt{cancel(res, req)} lorsqu'une requête perd la course dans un \texttt{@yield req | timeout(...)}.
-        \end{itemize}
-    \end{block}
-    \begin{exampleblock}{Au programme du Notebook Jupyter (\texttt{semaine03\_concurrentsim\_processus.ipynb})}
-        Exploration interactive des événements, cellule d'assemblage avec \texttt{\&}, simulation complète d'un centre d'appels avec \emph{balking} et \emph{reneging}, et étude du modèle d'Erlang-A.
-    \end{exampleblock}
 \end{frame}
 
 \end{document}

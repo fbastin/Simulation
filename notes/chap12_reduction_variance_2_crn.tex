@@ -1,64 +1,45 @@
-\chapter{Techniques de réduction de la variance (Partie 2) : Nombres aléatoires communs (CRN), stratification et événements rares}
+\chapter[Réduction de la variance (2)]{Techniques de réduction de la variance (Partie 2) : Nombres aléatoires communs (CRN), stratification et événements rares}
 \label{chap:reduction_variance_2_crn}
 
-\section{Comparaison de systèmes par nombres aléatoires communs (CRN)}
+\section{Comparer deux systèmes avec des nombres aléatoires communs}
 
-En ingénierie des systèmes, le but ultime d'une étude de simulation est rarement d'estimer la performance absolue $\mu_1$ d'une configuration isolée : il s'agit presque toujours de \textbf{comparer deux ou plusieurs configurations alternatives} (par exemple, ajouter un serveur supplémentaire, modifier une règle de priorité, ou remplacer une machine par un modèle plus rapide) afin d'estimer la différence de performance :
+En pratique, on simule rarement un système pour connaître sa performance absolue : on veut \textbf{comparer} des variantes. Quelle politique de répartition de charge choisir ? Faut-il un troisième serveur ? Le nouveau cache vaut-il la peine ? La quantité d'intérêt est une différence
 \begin{equation}
     \Delta = \mu_1 - \mu_2 = \E[Y_1] - \E[Y_2].
 \end{equation}
-La méthode des \textbf{nombres aléatoires communs} (\emph{Common Random Numbers} — CRN) est sans conteste la technique de réduction de variance la plus utilisée et la plus puissante en simulation à événements discrets.
+La méthode des \textbf{nombres aléatoires communs} (\emph{common random numbers}, CRN) est la technique de réduction de variance la plus utilisée en simulation à événements discrets, parce qu'elle s'applique à presque toute comparaison et ne coûte rien de plus.
 
-\subsection{Formulation mathématique et condition de corrélation positive}
+\subsection{Principe}
 
-Exécutons $R$ réplications des deux systèmes, produisant des couples de réponses $(Y_{1,r}, Y_{2,r})$ indépendamment pour $r = 1, \dots, R$, et posons la différence appariée :
+On exécute $R$ réplications de chaque système et on forme les différences appariées $D_r = Y_{1,r} - Y_{2,r}$. Leur moyenne estime $\Delta$ sans biais, que les $Y_{1,r}$ et $Y_{2,r}$ soient indépendants ou non. Mais
 \begin{equation}
-    D_r = Y_{1,r} - Y_{2,r}, \qquad \hat{\Delta}_R = \bar{D}_R = \frac{1}{R} \sum_{r=1}^R D_r = \bar{Y}_{1,R} - \bar{Y}_{2,R}.
-\end{equation}
-Par linéarité de l'espérance, $\E[D_r] = \mu_1 - \mu_2 = \Delta$, que $Y_{1,r}$ et $Y_{2,r}$ soient indépendants ou corrélés. En revanche, la variance d'une différence $D_r$ s'écrit :
-\begin{align}
-    \Var(D_r) &= \Var(Y_{1,r} - Y_{2,r}) \nonumber \\
-    &= \Var(Y_1) + \Var(Y_2) - 2\Cov(Y_1, Y_2) \nonumber \\
-    &= \sigma_1^2 + \sigma_2^2 - 2 \sigma_1 \sigma_2 \Corr(Y_1, Y_2).
+    \Var(D_r) = \Var(Y_1) + \Var(Y_2) - 2\Cov(Y_1, Y_2).
     \label{eq:crn_variance}
-\end{align}
-Si les deux configurations sont simulées avec des graines pseudo-aléatoires indépendantes ($\Cov(Y_1, Y_2) = 0$), les variances s'additionnent : $\Var(D_r^{\text{ind}}) = \sigma_1^2 + \sigma_2^2$. En revanche, si l'on soumet les deux configurations \textbf{exactement aux mêmes aléas} (mêmes instants d'arrivée des clients, mêmes demandes de travail), on induit une covariance positive :
-\begin{equation}
-    \Cov(Y_1, Y_2) > 0 \iff \Var(D_r^{\text{CRN}}) < \Var(D_r^{\text{ind}}).
 \end{equation}
-L'intuition physique est fondamentale : pour comparer équitablement deux conceptions de système, il faut les tester dans les \textbf{mêmes conditions météorologiques stochastiques} (« comparer des pommes avec des pommes »). Si la réplication $r$ génère par hasard une vague intense d'arrivées, $Y_{1,r}$ et $Y_{2,r}$ seront tous deux élevés, mais leur différence $D_r = Y_{1,r} - Y_{2,r}$ restera très stable autour de $\Delta$ !
+Si l'on soumet les deux systèmes \textbf{aux mêmes aléas} (mêmes instants d'arrivée, mêmes quantités de travail), une réplication où arrive par hasard un pic de requêtes rend $Y_1$ et $Y_2$ grands \emph{ensemble} : la covariance est positive et la différence est stable. On compare les deux systèmes « dans les mêmes conditions ».
 
-\begin{theoreme}[Garantie de covariance positive par monotonie conjointe]
+\begin{theoreme}[Monotonie de même sens et covariance positive]
 \label{thm:crn_monotone}
-Soit $\bm{U} = (U_1, \dots, U_m)$ un vecteur de variables aléatoires indépendantes $\mathcal{U}([0, 1])$. Si les réponses des deux configurations s'écrivent $Y_1 = h_1(\bm{U})$ et $Y_2 = h_2(\bm{U})$ où $h_1$ et $h_2$ sont toutes deux \textbf{monotones de même sens} (toutes deux croissantes ou toutes deux décroissantes) par rapport à chaque coordonnée $U_j$, alors :
-\begin{equation}
-    \Cov\big(h_1(\bm{U}), \, h_2(\bm{U})\big) \ge 0.
-\end{equation}
+Si $Y_1 = h_1(\bm{U})$ et $Y_2 = h_2(\bm{U})$, où $\bm{U}$ est un vecteur d'uniformes indépendantes et où $h_1$ et $h_2$ sont monotones \emph{dans le même sens} en chaque coordonnée, alors $\Cov(Y_1, Y_2) \ge 0$. \voirannexe{sec:annexe-ch12}
 \end{theoreme}
 
-\begin{proof}
-La démonstration est l'exacte symétrique de celle du Théorème~\ref{thm:monotone_antithetic} (inégalité de Chebyshev--Harris) : pour deux fonctions $h_1, h_2$ croissantes d'une variable uniforme, $\big(h_1(U) - h_1(V)\big)\big(h_2(U) - h_2(V)\big) \ge 0$ presque sûrement pour tout couple indépendant $(U, V)$, dont l'espérance vaut $2\Cov(h_1(U), h_2(U)) \ge 0$. Le cas multivarié s'obtient par récurrence sur $m$ par conditionnement successif.
-\end{proof}
-
-L'intervalle de confiance de niveau $1 - \alpha$ pour $\Delta = \mu_1 - \mu_2$ se construit alors par le \textbf{test $t$ apparié} (\emph{paired-$t$ confidence interval}) appliqué directement à l'échantillon i.i.d.\ $D_1, \dots, D_R$ :
+Les différences $D_r$ sont i.i.d. ; l'intervalle de confiance est celui du \textbf{test $t$ apparié} :
 \begin{equation}
-    \mathrm{IC}_{1-\alpha}(\Delta) = \left[ \bar{D}_R - t_{R-1,\, 1-\alpha/2} \frac{S_D(R)}{\sqrt{R}}, \; \bar{D}_R + t_{R-1,\, 1-\alpha/2} \frac{S_D(R)}{\sqrt{R}} \right],
+    \bar{D}_R \pm t_{R-1,\,1-\alpha/2} \frac{S_D}{\sqrt{R}}.
     \label{eq:paired_t_ci}
 \end{equation}
-où $S_D^2(R) = \frac{1}{R-1}\sum_{r=1}^R (D_r - \bar{D}_R)^2$.
+Avec \texttt{SimCollectors}, c'est un \texttt{Tally} des différences et \texttt{confint}. Si l'intervalle ne contient pas $0$, la différence est significative.
 
-\subsection{Le défi de la synchronisation dans \texttt{ConcurrentSim.jl}}
+\subsection{Le défi de la synchronisation}
 
-Une erreur classique consiste à croire qu'il suffit de réinitialiser un unique flux aléatoire (par exemple \texttt{rng = next\_stream!(MRG32k3aGen(germe))}) au début de chaque réplication pour bénéficier des nombres aléatoires communs. \textbf{Dans un simulateur à événements discrets orienté processus, un flux aléatoire unique partagé se désynchronise presque instantanément dès que les deux configurations diffèrent !}
+Il ne suffit pas de redémarrer le même générateur pour les deux systèmes. \textbf{Dans un simulateur orienté processus, un flux unique partagé par toutes les sources d'aléa se désynchronise presque immédiatement dès que les systèmes diffèrent.}
 
-Expliquons pourquoi sur un exemple concret : supposons que l'on compare une file avec $c = 1$ serveur rapide ($\mu_1 = 1{,}2$) à une file avec $c = 2$ serveurs plus lents ($\mu_2 = 0{,}65$), en utilisant un seul générateur \texttt{rng} appelé au fil de l'eau (lors de chaque arrivée pour tirer le prochain temps inter-arrivée, et lors de chaque entrée en service pour tirer la durée de service).
+Exemple : on compare deux politiques de répartition devant deux serveurs, avec un seul générateur, et chaque requête tire sa durée de service \emph{au début de son service}.
 \begin{enumerate}[label=\arabic*.]
-    \item Dans le système 1 ($c=1$), lorsque le client~2 arrive pendant que le client~1 est servi, le client~2 doit attendre en file : il ne tire pas encore sa durée de service. Le prochain appel à \texttt{rand(rng)} sera donc utilisé par le processus générateur pour tirer le temps inter-arrivée du client~3 !
-    \item Dans le système 2 ($c=2$), le second serveur est libre : dès que le client~2 arrive, il entre immédiatement en service et appelle \texttt{rand(rng)} pour tirer sa durée de service !
-    \item À partir de cet instant précis, le nombre uniforme $U_k$ qui servait à générer un temps inter-arrivée dans le système~1 sert à générer un temps de service dans le système~2. Toute la suite pseudo-aléatoire est décalée (\emph{déphasée}) : les deux systèmes vivent désormais des histoires totalement différentes et $\Cov(Y_1, Y_2)$ retombe près de $0$.
+    \item Avec la politique~1, la requête~2 attend derrière la requête~1 : elle ne tire pas encore sa durée de service. Le prochain nombre aléatoire sert au temps avant l'arrivée~3.
+    \item Avec la politique~2, la requête~2 est envoyée à l'autre serveur, libre : elle tire immédiatement sa durée de service.
+    \item À partir de là, le même nombre $U_k$ sert à un temps entre arrivées dans un système et à une durée de service dans l'autre. Les deux trajectoires n'ont plus rien en commun et $\Cov(Y_1, Y_2)$ retombe près de $0$.
 \end{enumerate}
-
-La figure~\ref{fig:crn_sync} illustre ce phénomène de désynchronisation et la solution architecturale qui restaure un alignement parfait.
 
 \begin{figure}[htbp]
 \centering
@@ -67,379 +48,294 @@ La figure~\ref{fig:crn_sync} illustre ce phénomène de désynchronisation et la
     boxA/.style={rectangle, draw=bleuUni, fill=bleuUni!12, minimum width=1.3cm, minimum height=0.65cm, font=\scriptsize\bfseries},
     boxS/.style={rectangle, draw=briqueChaine, fill=briqueChaine!12, minimum width=1.3cm, minimum height=0.65cm, font=\scriptsize\bfseries}
 ]
-    % Partie gauche : Flux unique desynchronise
-    \node[font=\small\bfseries, text=briqueChaine] at (2.6, 2.7) {Mauvaise pratique : un seul \texttt{rng} partagé};
-    \node[left, font=\footnotesize\bfseries] at (0, 1.9) {Config.\ 1 ($c=1$) :};
+    \node[font=\small\bfseries, text=briqueChaine] at (2.6, 2.7) {Mauvaise pratique : un seul flux partagé};
+    \node[left, font=\footnotesize\bfseries] at (0, 1.9) {Politique 1 :};
     \node[boxA] at (0.8, 1.9) {$U_1 \to A_1$};
     \node[boxS] at (2.2, 1.9) {$U_2 \to S_1$};
     \node[boxA] at (3.6, 1.9) {$U_3 \to A_2$};
     \node[boxA] at (5.0, 1.9) {$U_4 \to A_3$};
-
-    \node[left, font=\footnotesize\bfseries] at (0, 0.8) {Config.\ 2 ($c=2$) :};
+    \node[left, font=\footnotesize\bfseries] at (0, 0.8) {Politique 2 :};
     \node[boxA] at (0.8, 0.8) {$U_1 \to A_1$};
     \node[boxS] at (2.2, 0.8) {$U_2 \to S_1$};
     \node[boxA] at (3.6, 0.8) {$U_3 \to A_2$};
     \node[boxS] at (5.0, 0.8) {$U_4 \to S_2$};
-
     \draw[{Stealth[length=2mm]}-{Stealth[length=2mm]}, very thick, briqueChaine] (5.0, 1.52) -- (5.0, 1.18);
-    \node[below, font=\scriptsize\bfseries, text=briqueChaine] at (3.8, 0.3) {Désynchronisation dès $U_4$ ($A_3 \neq S_2$) !};
-
-    % Ligne separatrice
+    \node[below, font=\scriptsize\bfseries, text=briqueChaine] at (3.8, 0.3) {Désynchronisation dès $U_4$ !};
     \draw[dashed, thick, gray] (6.3, 0.1) -- (6.3, 2.9);
-
-    % Partie droite : Flux separes et pre-attribution
     \node[font=\small\bfseries, text=vertCode!80!black] at (9.8, 2.7) {Bonne pratique : flux dédiés + pré-attribution};
-    \node[left, font=\footnotesize\bfseries] at (8.2, 1.9) {\texttt{rng\_arr} :};
+    \node[left, font=\footnotesize\bfseries] at (8.2, 1.9) {\texttt{flux\_arr} :};
     \node[boxA] at (9.0, 1.9) {$U_{A,1}\!\to\! A_1$};
     \node[boxA] at (10.5, 1.9) {$U_{A,2}\!\to\! A_2$};
     \node[boxA] at (12.0, 1.9) {$U_{A,3}\!\to\! A_3$};
-
-    \node[left, font=\footnotesize\bfseries] at (8.2, 0.8) {\texttt{rng\_srv} :};
+    \node[left, font=\footnotesize\bfseries] at (8.2, 0.8) {\texttt{flux\_srv} :};
     \node[boxS] at (9.0, 0.8) {$U_{S,1}\!\to\! S_1$};
     \node[boxS] at (10.5, 0.8) {$U_{S,2}\!\to\! S_2$};
     \node[boxS] at (12.0, 0.8) {$U_{S,3}\!\to\! S_3$};
-
-    \node[below, font=\scriptsize\bfseries, text=vertCode!80!black] at (10.2, 0.3) {Le client $i$ reçoit toujours le même couple $(A_i, S_i)$.};
+    \node[below, font=\scriptsize\bfseries, text=vertCode!80!black] at (10.2, 0.3) {La requête $i$ reçoit toujours $(A_i, S_i)$.};
 \end{tikzpicture}
-\caption{Désynchronisation d'un flux aléatoire unique contre synchronisation stricte par flux séparés et pré-génération à l'arrivée.}
+\caption{Un flux unique se désynchronise ; des flux dédiés et une pré-attribution des aléas à chaque requête maintiennent l'alignement.}
 \label{fig:crn_sync}
 \end{figure}
 
-\begin{algorithme}[Règles d'or de synchronisation CRN dans \texttt{ConcurrentSim.jl}]
+\begin{algorithme}[Règles de synchronisation des CRN]
 \label{algo:crn_sync_rules}
-Pour garantir une synchronisation parfaite entre deux configurations de système :
 \begin{enumerate}[label=\arabic*.]
-    \item \textbf{Séparation des flux (\emph{One stream per source of randomness}) :} Attribuer un flux \texttt{MRG32k3a} distinct (obtenu par \texttt{next\_stream!(gen)} de \texttt{RandomDataStreams.jl}) à chaque source d'aléa du modèle (\texttt{rng\_arr} pour les inter-arrivées, \texttt{rng\_serv} pour les besoins de service, \texttt{rng\_patience} pour les abandons, etc.).
-    \item \textbf{Pré-génération des attributs à la création de l'entité :} Dès qu'un client $i$ est créé par le générateur d'arrivées, tirer \emph{immédiatement} tous ses attributs stochastiques intrinsèques (par exemple sa quantité de travail requise $W_{\text{travail}, i} \sim \mathrm{Exponential}(1)$ ou son quantile uniforme $U_{S,i} \in [0, 1]$) et les passer en arguments à la coroutine \texttt{@resumable function client(...)}. Ainsi, même si deux clients sont servis dans un ordre différent entre le système~1 et le système~2, l'attribution des nombres aléatoires aux clients reste strictement invariante !
-    \item \textbf{Utiliser l'inversion $F^{-1}(U)$ :} Stocker $U_{S,i} = \texttt{rand(rng\_serv)}$ permet de transformer ce même aléa en durée de service $S_{1,i} = F_{S_1}^{-1}(U_{S,i})$ dans le système~1 et $S_{2,i} = F_{S_2}^{-1}(U_{S,i})$ dans le système~2.
+    \item \textbf{Un flux par source d'aléa :} un flux \texttt{MRG32k3a} distinct (\texttt{next\_stream!(gen)}) pour les arrivées, les durées de service, les patiences, les choix aléatoires, etc.
+    \item \textbf{Pré-attribution :} dès qu'une requête est créée, tirer \emph{tous} ses attributs aléatoires (durée de travail, patience, uniforme de choix) et les passer en arguments au processus. Même si les requêtes sont servies dans un ordre différent, chacune garde ses aléas. Tirer un attribut \emph{même si} une des variantes ne l'utilise pas.
+    \item \textbf{Inversion :} conserver l'uniforme et la transformer par $F^{-1}$ dans chaque variante, si les lois diffèrent (par exemple deux vitesses de serveur).
+    \item \textbf{Même sous-flux pour les deux variantes} dans la réplication $r$ : simuler la variante~1, \texttt{reset\_substream!} sur chaque flux, simuler la variante~2, puis \texttt{next\_substream!}.
 \end{enumerate}
 \end{algorithme}
 
-\section{Échantillonnage stratifié (\emph{Stratified Sampling})}
+\subsection{Application : choisir une politique de répartition de charge}
 
-L'échantillonnage stratifié consiste à partitionner l'espace de probabilité $\Omega$ en $K$ sous-ensembles disjoints $\Omega_1, \dots, \Omega_K$ appelés \textbf{strates}, définis par les valeurs d'une variable aléatoire auxiliaire $Z$ dont la distribution est connue :
-\begin{equation}
-    p_k = \Prob(Z \in \Omega_k) > 0, \qquad \text{avec } \sum_{k=1}^K p_k = 1.
-\end{equation}
-Par la formule de l'espérance totale, la quantité à estimer $\mu = \E[Y]$ se décompose en :
-\begin{equation}
-    \mu = \sum_{k=1}^K p_k \E[Y \mid Z \in \Omega_k] = \sum_{k=1}^K p_k \mu_k,
-\end{equation}
-où $\mu_k = \E[Y \mid Z \in \Omega_k]$ et $\sigma_k^2 = \Var(Y \mid Z \in \Omega_k)$ désignent la moyenne et la variance de $Y$ conditionnellement à l'appartenance à la strate $k$. D'après la loi de la variance totale~\eqref{eq:law_total_variance}, la variance non conditionnelle de $Y$ est la somme de la variance \emph{intra-strate} et de la variance \emph{inter-strates} :
-\begin{equation}
-    \Var(Y) = \underbrace{\sum_{k=1}^K p_k \sigma_k^2}_{\text{variance intra-strate}} + \underbrace{\sum_{k=1}^K p_k (\mu_k - \mu)^2}_{\text{variance inter-strates}}.
-    \label{eq:strat_total_var}
-\end{equation}
+Deux serveurs ($\mu = 1$) ont chacun leur file FIFO ; un répartiteur reçoit $\lambda = 1{,}6$ requêtes/s pendant $T = 500$~s ($\rho = 0{,}8$) et choisit un serveur selon l'une de trois politiques : \emph{aléatoire}, \emph{tourniquet} (1, 2, 1, 2\dots) ou \emph{file la plus courte} (JSQ, \emph{join the shortest queue}). La réponse $Y$ est le temps de séjour moyen. Le listing~\ref{lst:ch12_crn} applique l'algorithme~\ref{algo:crn_sync_rules} ; la longueur d'une file se lit dans la ressource elle-même (\texttt{res.level + length(res.put\_queue)}).
 
-Au lieu de laisser le hasard décider combien de réplications tombent dans chaque strate, l'estimateur stratifié fixe \emph{déterministement} le nombre de tirages $n_k$ effectués dans la strate $k$ (avec $\sum_{k=1}^K n_k = n$), et calcule :
-\begin{equation}
-    \hat{\mu}_{\text{strat}} = \sum_{k=1}^K p_k \bar{Y}_k, \qquad \text{où } \bar{Y}_k = \frac{1}{n_k} \sum_{j=1}^{n_k} Y_{k,j} \text{ avec } Y_{k,j} \sim (Y \mid Z \in \Omega_k).
-    \label{eq:strat_estimator}
-\end{equation}
-Comme les tirages dans les différentes strates sont indépendants, $\E[\hat{\mu}_{\text{strat}}] = \sum_{k=1}^K p_k \mu_k = \mu$ et :
-\begin{equation}
-    \Var(\hat{\mu}_{\text{strat}}) = \sum_{k=1}^K p_k^2 \frac{\sigma_k^2}{n_k}.
-    \label{eq:strat_var}
-\end{equation}
+\begin{lstlisting}[caption={Comparaison de politiques de répartition avec des CRN synchronisés.}, label={lst:ch12_crn}]
+using ConcurrentSim, ResumableFunctions, Distributions, RandomDataStreams
+using Random, Statistics, Printf, SimCollectors
 
-\subsection{Allocation proportionnelle contre allocation optimale de Neyman}
+charge(r::Resource) = r.level + length(r.put_queue)     # en service + en attente
 
-Comment répartir le budget total de $n$ simulations entre les $K$ strates ($n_1 + \dots + n_K = n$) ?
-
-\begin{theoreme}[Allocations proportionnelle et de Neyman]
-\label{thm:neyman_allocation}
-Pour un budget total de $n$ réplications :
-\begin{enumerate}[label=\arabic*.]
-    \item \textbf{Allocation proportionnelle ($n_k = n p_k$) :} En allouant à chaque strate une fraction de l'échantillon égale à sa probabilité théorique $p_k$, la variance inter-strates est intégralement éliminée :
-    \begin{equation}
-        \Var(\hat{\mu}_{\text{prop}}) = \frac{1}{n} \sum_{k=1}^K p_k \sigma_k^2 = \frac{\Var(Y)}{n} - \frac{1}{n}\sum_{k=1}^K p_k (\mu_k - \mu)^2 \le \Var(\hat{\mu}_{\text{MC}}).
-    \end{equation}
-    \item \textbf{Allocation optimale de Neyman :} La variance~\eqref{eq:strat_var} est minimisée sous la contrainte $\sum_{k=1}^K n_k = n$ lorsque la taille d'échantillon $n_k$ est proportionnelle au produit $p_k \sigma_k$ :
-    \begin{equation}
-        n_k^* = n \, \frac{p_k \sigma_k}{\sum_{j=1}^K p_j \sigma_j}, \qquad k = 1, \dots, K.
-        \label{eq:neyman_n}
-    \end{equation}
-    La variance minimale correspondante vaut :
-    \begin{equation}
-        \Var(\hat{\mu}_{\text{Neyman}}) = \frac{1}{n} \left( \sum_{k=1}^K p_k \sigma_k \right)^2 \le \Var(\hat{\mu}_{\text{prop}}) \le \Var(\hat{\mu}_{\text{MC}}).
-        \label{eq:neyman_var}
-    \end{equation}
-\end{enumerate}
-\end{theoreme}
-
-\begin{proof}
-Pour déterminer l'allocation optimale, formons le lagrangien $\mathcal{L}(n_1, \dots, n_K, \lambda) = \sum_{k=1}^K \frac{p_k^2 \sigma_k^2}{n_k} + \lambda \left(\sum_{k=1}^K n_k - n\right)$. L'annulation des dérivées partielles donne :
-\[
-    \frac{\partial \mathcal{L}}{\partial n_k} = -\frac{p_k^2 \sigma_k^2}{n_k^2} + \lambda = 0 \implies n_k = \frac{p_k \sigma_k}{\sqrt{\lambda}}.
-\]
-En sommant sur $k = 1, \dots, K$ et en utilisant $\sum_{k=1}^K n_k = n$, on obtient $\frac{1}{\sqrt{\lambda}} = \frac{n}{\sum_{j=1}^K p_j \sigma_j}$, d'où~\eqref{eq:neyman_n}. En substituant $n_k^*$ dans~\eqref{eq:strat_var}, on trouve~\eqref{eq:neyman_var}. Enfin, l'inégalité de Cauchy-Schwarz (ou de Jensen pour la fonction convexe $x \mapsto x^2$) assure $\left(\sum_{k=1}^K p_k \sigma_k\right)^2 \le \sum_{k=1}^K p_k \sigma_k^2$.
-\end{proof}
-
-En pratique, comme les écarts-types intra-strates $\sigma_k$ sont inconnus a priori, on réalise une courte étude pilote de $n_0$ réplications pour estimer les $\hat{\sigma}_k$, puis on répartit le reste du budget selon la formule de Neyman~\eqref{eq:neyman_n}.
-
-\section{Échantillonnage préférentiel (\emph{Importance Sampling}) et événements rares}
-
-\subsection{Le mur statistique des événements rares}
-
-Dans les systèmes critiques (télécommunications, aéronautique, réseaux électriques, finance quantitative), on cherche souvent à estimer la très faible probabilité $p = \Prob(X \in A) = \E[\ind\{X \in A\}]$ d'une défaillance catastrophique (par exemple, un débordement de mémoire tampon $p \approx 10^{-6}$).
-
-Avec l'estimateur de Monte-Carlo standard $\hat{p}_{\text{MC}} = \frac{1}{R}\sum_{r=1}^R \ind\{X_r \in A\}$, la variance vaut $p(1-p)/R \approx p/R$. Or, pour une probabilité très petite, c'est l'\textbf{erreur relative} (le coefficient de variation de l'estimateur) qui mesure la qualité de l'estimation :
-\begin{equation}
-    \mathrm{RE}(\hat{p}_{\text{MC}}) = \frac{\sqrt{\Var(\hat{p}_{\text{MC}})}}{p} = \sqrt{\frac{1 - p}{R \, p}} \approx \frac{1}{\sqrt{R \, p}}.
-\end{equation}
-Pour obtenir une erreur relative de $\pm 10\,\%$ au niveau $95\,\%$ ($\mathrm{RE} \approx 0{,}05$) lorsque $p = 10^{-6}$, il faut $R \approx \frac{1}{0{,}05^2 \times 10^{-6}} = 4 \times 10^8$ réplications ! Sur la quasi-totalité des trajectoires simulées, l'événement rare ne se produit jamais ($\ind\{X_r \in A\} = 0$) et l'effort CPU est gaspillé.
-
-\subsection{Changement de mesure et rapport de vraisemblance}
-
-L'\textbf{échantillonnage préférentiel} (\emph{Importance Sampling} — IS) consiste à remplacer la densité de probabilité originale $f(\bm{x})$ du système par une nouvelle densité biaisée $g(\bm{x})$ (appelée \emph{densité d'importance}) qui rend l'événement rare beaucoup plus fréquent, puis à corriger exactement ce biais en pondérant chaque observation par le \textbf{rapport de vraisemblance}.
-
-\begin{theoreme}[Identité fondamentale de l'échantillonnage préférentiel]
-\label{thm:importance_sampling}
-Soit $\bm{X}$ un vecteur aléatoire de densité $f(\bm{x})$ sur $\R^d$, et soit $h(\bm{x})$ une fonction intégrable dont on cherche l'espérance $\mu = \E_f[h(\bm{X})]$. Soit $g(\bm{x})$ une autre densité de probabilité sur $\R^d$ telle que $g(\bm{x}) > 0$ pour tout $\bm{x}$ vérifiant $h(\bm{x}) f(\bm{x}) \neq 0$. En définissant le \textbf{rapport de vraisemblance} (\emph{likelihood ratio}) par :
-\begin{equation}
-    L(\bm{x}) = \frac{f(\bm{x})}{g(\bm{x})},
-    \label{eq:likelihood_ratio}
-\end{equation}
-on a l'identité :
-\begin{equation}
-    \mu = \E_f[h(\bm{X})] = \int_{\R^d} h(\bm{x}) f(\bm{x}) \dd \bm{x} = \int_{\R^d} h(\bm{x}) \frac{f(\bm{x})}{g(\bm{x})} g(\bm{x}) \dd \bm{x} = \E_g\big[h(\bm{X}) \, L(\bm{X})\big].
-\end{equation}
-Ainsi, si $\bm{X}_1, \dots, \bm{X}_R$ sont tirés i.i.d.\ selon la loi d'importance $g$, l'estimateur :
-\begin{equation}
-    \hat{\mu}_{\text{IS}} = \frac{1}{R} \sum_{r=1}^R h(\bm{X}_r) \, L(\bm{X}_r)
-    \label{eq:is_estimator}
-\end{equation}
-est un estimateur \textbf{sans biais} de $\mu$, de variance par réplication :
-\begin{equation}
-    \Var_g\big(h(\bm{X}) L(\bm{X})\big) = \E_g\big[h(\bm{X})^2 L(\bm{X})^2\big] - \mu^2 = \E_f\big[h(\bm{X})^2 L(\bm{X})\big] - \mu^2.
-    \label{eq:is_variance}
-\end{equation}
-\end{theoreme}
-
-\begin{remarque}[Densité optimale à variance nulle et principe de sélection de $g$]
-Si $h(\bm{x}) \ge 0$, choisir $g^*(\bm{x}) = \frac{h(\bm{x}) f(\bm{x})}{\mu}$ donne $h(\bm{X}) L(\bm{X}) = h(\bm{X}) \frac{f(\bm{X})\mu}{h(\bm{X})f(\bm{X})} = \mu$ presque sûrement, soit une \textbf{variance strictement nulle} ! Bien sûr, $g^*$ est inutilisable directement car sa constante de normalisation est précisément l'inconnue $\mu$. Néanmoins, cette formule dicte la règle de conception d'une bonne densité $g$ : $g(\bm{x})$ doit concentrer sa masse de probabilité dans la région où $|h(\bm{x})| f(\bm{x})$ est grand, et posséder des queues au moins aussi lourdes que $f(\bm{x})$ (pour éviter que $L(\bm{x}) = f(\bm{x})/g(\bm{x})$ n'explose vers $+\infty$).
-\end{remarque}
-
-\subsection{Basculement exponentiel (\emph{Exponential Tilting}) et débordement de file}
-
-Comment construire systématiquement une famille paramétrique de densités d'importance $g_\theta$ à partir d'une densité $f$ ? La méthode canonique de la théorie des grandes déviations est le \textbf{basculement exponentiel} (ou transformation d'Esscher).
-
-\begin{definition}[Famille exponentiellement basculée]
-Soit $X$ une variable aléatoire de densité $f(x)$ et de fonction génératrice des moments $M_X(\theta) = \E_f[e^{\theta X}] < \infty$ pour $\theta$ dans un voisinage de $0$. En notant $\psi(\theta) = \ln M_X(\theta)$ la fonction génératrice des cumulants, la densité basculée de paramètre $\theta$ est définie par :
-\begin{equation}
-    g_\theta(x) = \frac{e^{\theta x}}{M_X(\theta)} f(x) = e^{\theta x - \psi(\theta)} f(x).
-    \label{eq:exp_tilting}
-\end{equation}
-Le rapport de vraisemblance pour une observation $x$ tirée selon $g_\theta$ s'écrit simplement :
-\begin{equation}
-    L_\theta(x) = \frac{f(x)}{g_\theta(x)} = M_X(\theta) e^{-\theta x} = e^{\psi(\theta) - \theta x}.
-\end{equation}
-\end{definition}
-
-\begin{exemple}[Basculement d'une loi exponentielle et d'une file $M/M/1$]
-Pour $X \sim \mathrm{Exponential}(\lambda)$ de densité $f(x) = \lambda e^{-\lambda x}$ ($x \ge 0$), on a $M_X(\theta) = \frac{\lambda}{\lambda - \theta}$ pour tout $\theta < \lambda$. La densité basculée vaut alors :
-\[
-    g_\theta(x) = \frac{\lambda - \theta}{\lambda} e^{\theta x} \lambda e^{-\lambda x} = (\lambda - \theta) e^{-(\lambda - \theta)x}.
-\]
-Autrement dit, \textbf{basculer exponentiellement une loi exponentielle de taux $\lambda$ produit encore une loi exponentielle, de nouveau taux $\tilde{\lambda} = \lambda - \theta$} !
-
-Considérons maintenant une file $M/M/1$ stable ($\lambda < \mu$) démarrant avec 1 client, et cherchons la probabilité très rare $p_B$ que la file atteigne un seuil critique $B \gg 1$ avant de revenir à l'état vide $0$ (probabilité de débordement au cours d'un cycle d'occupation). Sous la mesure originale ($\lambda < \mu$), le système dérive vers $0$. En basculant les taux d'arrivée et de service par permutation symétrique :
-\begin{equation}
-    \tilde{\lambda} = \mu \qquad \text{et} \qquad \tilde{\mu} = \lambda \qquad (\text{soit } \tilde{\rho} = \tilde{\lambda}/\tilde{\mu} = 1/\rho > 1),
-    \label{eq:mm1_interchange}
-\end{equation}
-la file simulée sous la mesure biaisée $(\tilde{\lambda}, \tilde{\mu})$ dérive désormais vers le haut et atteint la barrière $B$ avec une forte probabilité ! Sur un cycle comportant $n_A$ inter-arrivées $A_i$ et $n_S$ services $S_j$ (ou sur $m$ transitions de la chaîne de Markov incluse), le rapport de vraisemblance global de la trajectoire est le produit des rapports de vraisemblance individuels :
-\begin{equation}
-    L_{\text{traj}} = \prod_{i=1}^{n_A} \frac{\lambda e^{-\lambda A_i}}{\tilde{\lambda} e^{-\tilde{\lambda} A_i}} \prod_{j=1}^{n_S} \frac{\mu e^{-\mu S_j}}{\tilde{\mu} e^{-\tilde{\mu} S_j}}.
-\end{equation}
-On démontre que cet échange $(\tilde{\lambda}, \tilde{\mu}) = (\mu, \lambda)$ est \textbf{asymptotiquement optimal} lorsque $B \to \infty$ : le nombre de réplications nécessaires reste borné indépendamment de la petitesse de $p_B$ !
-\end{exemple}
-
-\section{Mise en \oe{}uvre complète dans \texttt{ConcurrentSim.jl}}
-
-Nous illustrons ci-dessous deux réalisations concrètes en Julia : d'abord la comparaison de deux configurations d'un centre de service ($c=2$ contre $c=3$ serveurs) par nombres aléatoires communs parfaitement synchronisés dans \texttt{ConcurrentSim.jl} ; ensuite l'estimation par échantillonnage préférentiel d'une probabilité d'événement rare ($p \approx 10^{-5}$).
-
-\begin{lstlisting}[caption={Synchronisation CRN dans \texttt{ConcurrentSim.jl} et échantillonnage préférentiel (IS).}]
-using ConcurrentSim, ResumableFunctions, RandomDataStreams, Distributions, Random, Statistics
-
-# Structure pre-attribuant les aleas a chaque client des sa creation
-struct SyncedCustomer
-    id::Int
-    u_service::Float64
-    u_patience::Float64
-end
-
-@resumable function synced_client_proc(sim::Simulation, srv::Resource,
-                                       cust::SyncedCustomer, dist_s::Distribution,
-                                       max_wait::Float64, waits::Vector{Float64})
-    t_arr = now(sim)
-    req = request(srv)
-    # Attente bornee par la patience du client
-    patience = quantile(Exponential(max_wait), cust.u_patience)
-    @yield req | timeout(sim, patience)
-    if state(req) == ConcurrentSim.idle
-        # La requete est toujours en file : la patience est epuisee
-        cancel(srv, req) # Abandon du client impatient
-        push!(waits, patience)
-    else
-        # Serveur obtenu (eventuellement au meme instant que l'echeance)
-        w = now(sim) - t_arr
-        push!(waits, w)
-        s_dur = quantile(dist_s, cust.u_service)
-        @yield timeout(sim, s_dur)
-        @yield release(srv)
+function choisir(politique, serveurs, u, compteur)
+    if politique == :aleatoire
+        return u < 0.5 ? 1 : 2
+    elseif politique == :tourniquet
+        compteur[] += 1
+        return isodd(compteur[]) ? 1 : 2
+    else                                  # :jsq ; égalité départagée par u
+        c1, c2 = charge(serveurs[1]), charge(serveurs[2])
+        return c1 < c2 ? 1 : c2 < c1 ? 2 : (u < 0.5 ? 1 : 2)
     end
 end
 
-@resumable function synced_generator(sim::Simulation, srv::Resource,
-                                     dist_a::Distribution, dist_s::Distribution,
-                                     max_wait::Float64, rng_a::AbstractRNG,
-                                     rng_s::AbstractRNG, rng_p::AbstractRNG,
-                                     waits::Vector{Float64})
-    id = 0
+@resumable function requete(sim, srv, travail, sejours)
+    t0 = now(sim)
+    @yield request(srv)
+    @yield timeout(sim, travail)
+    @yield release(srv)
+    add!(sejours, now(sim) - t0)
+end
+@resumable function repartiteur(sim, serveurs, politique, lambda, mu, fa, fs, fc, sejours)
+    compteur = Ref(0)
     while true
-        ia = quantile(dist_a, rand(rng_a))
-        @yield timeout(sim, ia)
-        id += 1
-        # Pre-generation immediate des attributs du client id
-        cust = SyncedCustomer(id, rand(rng_s), rand(rng_p))
-        @process synced_client_proc(sim, srv, cust, dist_s, max_wait, waits)
+        @yield timeout(sim, rand(fa, Exponential(1 / lambda)))
+        travail = rand(fs, Exponential(1 / mu))   # tiré à l'arrivée, flux dédié
+        u = rand(fc)                              # tiré même si la politique l'ignore
+        k = choisir(politique, serveurs, u, compteur)
+        @process requete(sim, serveurs[k], travail, sejours)
     end
 end
-
-# flux = (arrivees, services, patiences) : un flux MRG32k3a par source d'alea
-function run_config(c_servers::Int, mean_s::Float64, T::Float64, flux)
-    rng_a, rng_s, rng_p = flux
+function simuler(politique, flux; lambda = 1.6, mu = 1.0, T = 500.0)
     sim = Simulation()
-    srv = Resource(sim, c_servers)
-    waits = Float64[]
-    @process synced_generator(sim, srv, Exponential(0.5), Gamma(2.0, mean_s / 2.0),
-                              5.0, rng_a, rng_s, rng_p, waits)
+    serveurs = [Resource(sim, 1), Resource(sim, 1)]
+    sejours = Tally()
+    @process repartiteur(sim, serveurs, politique, lambda, mu, flux..., sejours)
     run(sim, T)
-    return mean(waits)
+    return mean(sejours)
 end
 
-function compare_configs_crn(R::Int = 300, T::Float64 = 400.0; germe::Int = 2027)
-    # Comparaison : Config 1 (2 serveurs rapides, E[S]=0.9) vs Config 2 (3 serveurs, E[S]=1.3)
-    gen = MRG32k3aGen(germe)
-
-    # A. Replications independantes : chaque configuration a ses propres flux
-    flux1 = Tuple(next_stream!(gen, 3))
-    flux2 = Tuple(next_stream!(gen, 3))
-    d_ind = zeros(R)
+function comparer_crn(p1, p2; R = 200)
+    flux = Tuple(next_stream!(MRG32k3aGen(2026), 3))   # arrivées, travail, choix
+    D = Tally("difference")
     for r in 1:R
-        d_ind[r] = run_config(2, 0.9, T, flux1) - run_config(3, 1.3, T, flux2)
-        foreach(next_substream!, flux1); foreach(next_substream!, flux2)
+        a = simuler(p1, flux); foreach(reset_substream!, flux)  # même sous-flux r
+        b = simuler(p2, flux); foreach(next_substream!, flux)   # sous-flux r + 1
+        add!(D, a - b)
     end
-
-    # B. Nombres aleatoires communs : la replication r utilise le sous-flux r ;
-    #    la configuration 2 rejoue exactement les memes sous-flux que la 1.
-    flux = Tuple(next_stream!(gen, 3))
-    y1_crn = zeros(R); y2_crn = zeros(R)
-    for r in 1:R
-        y1_crn[r] = run_config(2, 0.9, T, flux)
-        foreach(reset_substream!, flux)          # retour au debut du sous-flux r
-        y2_crn[r] = run_config(3, 1.3, T, flux)
-        foreach(next_substream!, flux)           # sous-flux r + 1
-    end
-    d_crn = y1_crn .- y2_crn
-
-    return (
-        corr_crn = cor(y1_crn, y2_crn),
-        delta_crn = mean(d_crn),
-        var_ind = var(d_ind) / R,
-        var_crn = var(d_crn) / R,
-        vrf = var(d_ind) / var(d_crn)
-    )
-end
-
-# C. Echantillonnage preferentiel (Importance Sampling) pour debordement M/M/1
-# Probabilite que la file atteigne B clients avant de se vider (partant de 1 client)
-function mm1_overflow_is(lambda::Float64, mu::Float64, B::Int, R::Int = 20_000, germe::Int = 42)
-    rng = next_stream!(MRG32k3aGen(germe))
-    p_up = lambda / (lambda + mu)       # Probabilite originale d'une arrivee
-    q_up = mu / (lambda + mu)           # Probabilite biaisee (echange lambda <-> mu)
-    lr_up = p_up / q_up                 # Rapport de vraisemblance pour +1
-    lr_down = (1.0 - p_up) / (1.0 - q_up) # Rapport de vraisemblance pour -1
-
-    estimates = zeros(Float64, R)
-    for r in 1:R
-        n = 1
-        lr = 1.0
-        while 0 < n < B
-            if rand(rng) < q_up
-                n += 1
-                lr *= lr_up
-            else
-                n -= 1
-                lr *= lr_down
-            end
-        end
-        estimates[r] = (n == B) ? lr : 0.0
-    end
-    rho = lambda / mu
-    p_exact = (1.0 - rho) / (1.0 - rho^B) * rho^(B - 1)
-    return (p_exact = p_exact, p_is = mean(estimates),
-            se_is = std(estimates) / sqrt(R),
-            rel_err = (std(estimates) / sqrt(R)) / mean(estimates))
+    return mean(D), confint(D)
 end
 \end{lstlisting}
 
-\section{Synthèse comparative des techniques de réduction de la variance}
+Le notebook compare aussi des réplications indépendantes (chaque politique a ses propres flux) et une version naïve (un seul flux, durée de service tirée au début du service). Résultats sur $R = 200$ réplications :
 
-Le tableau~\ref{tab:vrt_summary} résume le mécanisme mathématique, les prérequis d'implémentation et les ordres de grandeur typiques du facteur de réduction de variance (VRF) des méthodes étudiées aux Chapitres~11 et~12.
+\begin{center}
+\begin{tabular}{llccc}
+\toprule
+Comparaison & Méthode & $\hat{\Delta}$ & IC à $95\,\%$ & VRF \\
+\midrule
+aléatoire $-$ JSQ & indépendantes & $1{,}864$ & $[1{,}660 ; 2{,}069]$ & $1$ \\
+ & CRN naïf & $1{,}933$ & $[1{,}710 ; 2{,}155]$ & $0{,}8$ \\
+ & CRN synchronisé & $1{,}724$ & $[1{,}615 ; 1{,}832]$ & $3{,}6$ \\
+\midrule
+tourniquet $-$ JSQ & indépendantes & $0{,}859$ & $[0{,}688 ; 1{,}030]$ & $1$ \\
+ & CRN naïf & $0{,}744$ & $[0{,}589 ; 0{,}899]$ & $1{,}2$ \\
+ & CRN synchronisé & $0{,}761$ & $[0{,}710 ; 0{,}812]$ & $11{,}4$ \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+La politique JSQ est nettement meilleure, et le tourniquet, qui régularise les arrivées sur chaque serveur, est meilleur que le hasard. Les CRN synchronisés rendent les deux trajectoires fortement corrélées ($0{,}84$ et $0{,}95$) : pour la comparaison la plus fine (tourniquet contre JSQ), ils valent $11$ fois plus de réplications indépendantes. Le CRN naïf ne gagne rien : \textbf{la synchronisation est une affaire de conception logicielle}, pas de germe.
+
+\begin{remarque}[Les CRN peuvent nuire]
+Si une variante répond en sens inverse aux mêmes aléas (par exemple, un mécanisme qui profite des pics de charge), la covariance devient négative et les CRN \emph{augmentent} la variance. On le détecte en estimant $\widehat{\Corr}(Y_1, Y_2)$, ce qui ne coûte rien.
+\end{remarque}
+
+\section{Stratification}
+
+La stratification découpe l'aléa selon une variable auxiliaire $Z$ de loi connue, en $K$ \textbf{strates} de probabilités $p_k$ connues, et fixe à l'avance le nombre $n_k$ de simulations dans chaque strate, au lieu de le laisser au hasard. L'estimateur
+\begin{equation}
+    \hat{\mu}_{\text{strat}} = \sum_{k=1}^K p_k \bar{Y}_k, \qquad \Var(\hat{\mu}_{\text{strat}}) = \sum_{k=1}^K p_k^2 \frac{\sigma_k^2}{n_k},
+    \label{eq:strat_var}
+\end{equation}
+est sans biais, où $\bar{Y}_k$ et $\sigma_k^2$ sont la moyenne et la variance de $Y$ dans la strate $k$.
+
+\begin{theoreme}[Allocations proportionnelle et de Neyman]
+\label{thm:neyman_allocation}
+\begin{enumerate}[label=\arabic*.]
+    \item Avec l'\textbf{allocation proportionnelle} $n_k = n p_k$, la variance vaut $\frac{1}{n}\sum_k p_k \sigma_k^2$ : elle n'est jamais supérieure à celle du Monte-Carlo, dont on retire toute la variance \emph{entre} strates.
+    \item L'\textbf{allocation de Neyman} $n_k \propto p_k \sigma_k$ minimise~\eqref{eq:strat_var} ; la variance vaut alors $\frac{1}{n}\big(\sum_k p_k\sigma_k\big)^2$.
+\end{enumerate}
+\voirannexe{sec:annexe-ch12}
+\end{theoreme}
+Les $\sigma_k$ sont inconnus : on les estime sur une petite étude pilote.
+
+\begin{exemple}[Nombre de requêtes d'une fenêtre]
+Fenêtre de $10$~s, $\lambda = 0{,}8$, un serveur ; $Y$ est l'attente moyenne de la fenêtre. Le nombre d'arrivées $N \sim \mathrm{Poisson}(8)$ est connu en loi : on stratifie selon $N$ en $4$ strates ($0$--$5$, $6$--$8$, $9$--$11$, $12$ et plus). Sachant $N = m$, les instants d'arrivée sont $m$ uniformes triées sur la fenêtre. Avec $n = 2\,000$ simulations, l'allocation proportionnelle donne un VRF de $1{,}41$, et l'allocation de Neyman un VRF prévu de $1{,}59$. Le gain est modeste parce que l'essentiel de la variabilité vient des durées de service, que la strate ne fixe pas.
+\end{exemple}
+
+\section{Introduction aux événements rares}
+
+\subsection{Le mur des événements rares}
+
+Débordement du tampon d'un routeur, panne simultanée de toutes les répliques d'un service, violation d'un délai critique : les systèmes informatiques fiables ont des probabilités de défaillance très petites, $p = 10^{-6}$ ou moins. Avec le Monte-Carlo direct, l'\textbf{erreur relative} vaut
+\begin{equation}
+    \frac{\sqrt{\Var(\hat{p})}}{p} = \sqrt{\frac{1 - p}{Rp}} \approx \frac{1}{\sqrt{Rp}}.
+\end{equation}
+Pour $10\,\%$ d'erreur relative avec $p = 10^{-6}$, il faut $R \approx 10^{8}$ trajectoires, et presque aucune ne montre l'événement.
+
+\subsection{Échantillonnage préférentiel}
+
+L'\textbf{échantillonnage préférentiel} (\emph{importance sampling}, IS) simule sous une autre loi $g$, qui rend l'événement fréquent, puis corrige chaque observation par le \textbf{rapport de vraisemblance} $L = f/g$ :
+\begin{equation}
+    \E_f[h(\bm{X})] = \E_g\big[h(\bm{X}) \, L(\bm{X})\big], \qquad L(\bm{x}) = \frac{f(\bm{x})}{g(\bm{x})},
+    \label{eq:is_identity}
+\end{equation}
+à condition que $g > 0$ partout où $h f \neq 0$. \voirannexe{sec:annexe-ch12} Pour une trajectoire, $L$ est le produit des rapports de vraisemblance de chaque tirage : il se calcule au fil de la simulation, en une multiplication par tirage.
+
+\begin{exemple}[Débordement du tampon d'un routeur]
+Un routeur reçoit des paquets au taux $\lambda = 0{,}4$ et les transmet au taux $\mu = 1$. Partant d'un paquet en attente, on cherche la probabilité $p_B$ que le tampon atteigne $B = 20$ paquets avant de se vider. Seule compte la suite des transitions : $+1$ (une arrivée, probabilité $\lambda/(\lambda + \mu)$) ou $-1$ (un départ). C'est le problème de la ruine du joueur, et $p_B = \frac{1-\rho}{1-\rho^B}\rho^{B-1} \approx 1{,}65 \cdot 10^{-8}$.
+
+Sous la loi d'importance, on \textbf{échange $\lambda$ et $\mu$} : le tampon dérive alors vers le haut et déborde souvent. Chaque transition multiplie $L$ par $p/q$ (montée) ou $(1-p)/(1-q)$ (descente), où $p$ et $q$ sont les probabilités de montée sous les deux lois. Avec $20\,000$ trajectoires, on obtient $1{,}652 \cdot 10^{-8}$ avec $0{,}6\,\%$ d'erreur relative : un VRF d'environ $10^8$. Le Monte-Carlo direct demanderait $6 \cdot 10^{11}$ trajectoires pour $1\,\%$ d'erreur.
+\end{exemple}
+
+\begin{remarque}[Un outil puissant mais délicat]
+Une mauvaise loi $g$ peut \emph{augmenter} la variance de façon spectaculaire, voire la rendre infinie, sans que l'échantillon ne le montre clairement. Le choix de $g$ (ici, l'échange de $\lambda$ et $\mu$, qui est asymptotiquement optimal) relève de la théorie des grandes déviations ; le matériel supplémentaire présente le \emph{basculement exponentiel}, qui le généralise.
+\end{remarque}
+
+\begin{lstlisting}[caption={Échantillonnage préférentiel pour le débordement d'un tampon.}, label={lst:ch12_is}]
+function debordement_is(lambda, mu, B; R = 20_000, germe = 42)
+    rng = next_stream!(MRG32k3aGen(germe))
+    p_haut = lambda / (lambda + mu)      # loi d'origine
+    q_haut = mu / (lambda + mu)          # loi d'importance (lambda <-> mu)
+    L_haut, L_bas = p_haut / q_haut, (1 - p_haut) / (1 - q_haut)
+    est = Tally("IS")
+    for _ in 1:R
+        n, L = 1, 1.0
+        while 0 < n < B
+            if rand(rng) < q_haut
+                n += 1; L *= L_haut
+            else
+                n -= 1; L *= L_bas
+            end
+        end
+        add!(est, n == B ? L : 0.0)      # h(X) L(X)
+    end
+    return mean(est), confint(est)
+end
+\end{lstlisting}
+
+\section{Synthèse des techniques de réduction de la variance}
 
 \begin{table}[htbp]
 \centering
-\caption{Comparaison synthétique des principales techniques de réduction de la variance.}
+\caption{Les techniques des chapitres~11 et~12.}
 \label{tab:vrt_summary}
-\renewcommand{\arraystretch}{1.35}
-\begin{tabularx}{\textwidth}{l l X l}
+\renewcommand{\arraystretch}{1.3}
+\begin{tabularx}{\textwidth}{l X X}
 \toprule
-\textbf{Technique} & \textbf{Principe clé} & \textbf{Condition de succès / Prérequis} & \textbf{VRF typique} \\
+\textbf{Technique} & \textbf{Condition de succès} & \textbf{Exigence logicielle} \\
 \midrule
-Variables antithétiques (AV) & Paires $(U, 1-U)$ & Réponse monotone en $U$, génération par inversion $F^{-1}(U)$ et flux synchronisés & $1{,}5$ à $4$ \\
-Variables de contrôle (CV) & $Y - \bm{\beta}^\top(\bm{C} - \bm{\mu}_C)$ & Forte corrélation linéaire $|\rho_{YC}|$ avec des entrées moyennes observées & $2$ à $10+$ \\
-Conditionnement (CMC) & $\tilde{Y} = \E[Y \mid Z]$ & Espérance conditionnelle $\E[Y \mid Z]$ calculable analytiquement & $2$ à $50+$ \\
-Nombres aléatoires communs (CRN) & Comparer $Y_1(\bm{U}) - Y_2(\bm{U})$ & Même sens de monotonie ($\Cov(Y_1,Y_2) > 0$), flux dédiés et pré-attribution & $3$ à $50+$ \\
-Stratification & Partition $\Omega = \bigsqcup \Omega_k$ & Probabilités des strates $p_k$ connues ; allocation proportionnelle ou de Neyman & $1{,}5$ à $8$ \\
-Échantillonnage préférentiel (IS) & Changement $f \to g$, poids $L = f/g$ & Événements rares ($p \ll 10^{-3}$), basculement exponentiel adapté & $10^2$ à $10^6+$ \\
+Antithétiques & Réponse monotone en les uniformes & Inversion, flux synchronisés \\
+Contrôles & Forte corrélation avec des entrées d'espérance exacte & Collecter les moyennes des entrées \\
+Conditionnement & $\E[Y \mid Z]$ calculable & Observer $Z$ dans le modèle \\
+CRN & Variantes qui réagissent dans le même sens & Un flux par source, pré-attribution, rejouer les sous-flux \\
+Stratification & Variable auxiliaire de loi connue qui explique $Y$ & Simuler conditionnellement à la strate \\
+Échantillonnage préférentiel & Événement rare, bonne loi $g$ & Calculer $L$ au fil de la simulation \\
 \bottomrule
 \end{tabularx}
 \end{table}
 
 \section{Exercices}
 
-\begin{exercice}[Démonstration de la perte d'efficacité CRN par désynchronisation]
-On souhaite comparer le temps d'attente moyen sur $T = 200$ entre une file $M/M/1$ ($\lambda = 0{,}8$, $\mu_1 = 1{,}0$) et une file $M/M/2$ ($\lambda = 0{,}8$, $\mu_2 = 0{,}55$ par serveur).
+\begin{exercice}[Désynchronisation]
+Avec le listing~\ref{lst:ch12_crn} :
 \begin{enumerate}[label=\arabic*.]
-    \item Écrivez une première version « naïve » dans \texttt{ConcurrentSim.jl} où un seul flux \texttt{rng} est partagé entre le processus d'arrivée et les processus clients (les durées de service étant tirées après l'obtention du serveur). Sur $R = 300$ paires de réplications utilisant le même flux initial, calculez la corrélation empirique $\widehat{\Corr}(Y_1, Y_2)$ et le VRF par rapport à des réplications indépendantes.
-    \item Réécrivez la simulation en appliquant l'Algorithme~\ref{algo:crn_sync_rules} (deux flux \texttt{MRG32k3a} distincts \texttt{rng\_arr} et \texttt{rng\_srv}, et tirage du quantile uniforme de service dès l'arrivée du client). Recalculez $\widehat{\Corr}(Y_1, Y_2)$ et le VRF, et commentez l'écart spectaculaire entre les deux implémentations.
+    \item Écrivez la version naïve (un seul flux, durée de service tirée au début du service) et retrouvez les VRF du tableau.
+    \item Ne gardez que la règle~1 de l'algorithme~\ref{algo:crn_sync_rules} (flux dédiés, mais durée tirée au début du service). Quel VRF obtenez-vous ? Puis seulement la règle~2. Laquelle compte le plus ici ?
+    \item Supprimez le tirage de l'uniforme de choix pour la politique JSQ. Que se passe-t-il pour la comparaison aléatoire contre JSQ ?
 \end{enumerate}
 \end{exercice}
 
-\begin{exercice}[Échantillonnage stratifié et allocation de Neyman sur le nombre d'arrivées]
-Considérons une file $M/M/1$ observée sur un petit horizon fixe $T = 10$ heures, avec $\lambda = 0{,}8$/h et $\mu = 1{,}0$/h. Le nombre total d'arrivées sur $[0, T]$ suit une loi de Poisson $N(T) \sim \mathrm{Poisson}(\lambda T = 8)$.
+\begin{exercice}[Ajouter un serveur ou changer de politique ?]
+Comparez avec des CRN : (a) deux serveurs avec JSQ ; (b) trois serveurs avec répartition aléatoire, à $\lambda = 1{,}6$. Les durées de service doivent rester synchronisées alors que le nombre de serveurs change : expliquez pourquoi la pré-attribution le permet.
+\end{exercice}
+
+\begin{exercice}[Stratification]
+Dans l'exemple de la fenêtre de $10$~s, stratifiez plutôt selon la \emph{somme} des durées de service (approximée par sa loi Gamma). Le VRF est-il meilleur ? Pourquoi ?
+\end{exercice}
+
+\begin{exercice}[Échantillonnage préférentiel]
 \begin{enumerate}[label=\arabic*.]
-    \item Partitionnez l'espace selon $K = 4$ strates portant sur la valeur de $N(T)$ : $\Omega_1 = \{0, \dots, 5\}$, $\Omega_2 = \{6, 7, 8\}$, $\Omega_3 = \{9, 10, 11\}$, $\Omega_4 = \{12, 13, \dots\}$. Calculez exactement les probabilités théoriques $p_1, p_2, p_3, p_4$ à l'aide de \texttt{Distributions.jl}.
-    \item Sachant que conditionnellement à $N(T) = m$, les $m$ instants d'arrivée sur $[0, T]$ sont distribués comme les statistiques d'ordre de $m$ variables i.i.d.\ uniformes sur $[0, T]$, écrivez une fonction qui simule directement une trajectoire conditionnellement à $N(T) \in \Omega_k$.
-    \item Comparez sur un budget total de $n = 1\,000$ réplications la variance de l'estimateur de Monte-Carlo standard, de l'allocation proportionnelle et de l'allocation optimale de Neyman.
+    \item Vérifiez la formule de $p_B$ par la ruine du joueur.
+    \item Exécutez le listing~\ref{lst:ch12_is} pour $B \in \{10, 20, 40\}$ et tracez l'erreur relative en fonction de $B$ à $R$ fixé.
+    \item Essayez une loi d'importance intermédiaire ($q = 0{,}5$) et une loi exagérée ($q = 0{,}95$). Commentez.
 \end{enumerate}
 \end{exercice}
 
-\begin{exercice}[Basculement exponentiel pour une somme de variables aléatoires]
-Soit $S_n = \sum_{i=1}^n X_i$ la somme de $n = 20$ variables i.i.d.\ suivant une loi exponentielle de taux $\lambda = 1$ ($\E[S_{20}] = 20$, $\mathrm{Std}(S_{20}) = \sqrt{20} \approx 4{,}47$). On souhaite estimer la probabilité rare $p = \Prob(S_{20} \ge 50)$.
-\begin{enumerate}[label=\arabic*.]
-    \item Calculez la valeur exacte de $p = 1 - F_{\mathrm{Gamma}(20, 1)}(50)$. Combien de réplications de Monte-Carlo standard faudrait-il pour obtenir une erreur relative de $5\,\%$ ?
-    \item En appliquant le basculement exponentiel~\eqref{eq:exp_tilting}, déterminez le paramètre $\theta^* \in ]0, 1[$ (et donc le nouveau taux exponentiel $\tilde{\lambda} = 1 - \theta^*$) tel que la nouvelle espérance sous la loi biaisée vérifie $\E_{\theta^*}[S_{20}] = 50$ (condition du point de selle).
-    \item Implémentez cet estimateur d'échantillonnage préférentiel en Julia avec $R = 10\,000$ réplications et vérifiez que la valeur exacte est retrouvée avec une erreur relative inférieure à $2\,\%$.
-\end{enumerate}
-\end{exercice}
+\section{Matériel supplémentaire}
+\label{sec:supp-ch12}
+\supplementaire
 
-\begin{exercice}[Débordement de tampon dans une file $M/M/1$ par Importance Sampling]
-Pour une file $M/M/1$ avec $\lambda = 0{,}4$ et $\mu = 1{,}0$ ($\rho = 0{,}4$), on s'intéresse à la probabilité $p_B$ que le nombre de clients atteigne $B = 20$ au cours d'une période d'occupation (avant que le système ne revienne à $0$, en partant de $N(0) = 1$).
-\begin{enumerate}[label=\arabic*.]
-    \item Vérifiez analytiquement par la formule de ruine du joueur que $p_B = \frac{1 - \rho}{1 - \rho^B} \rho^{B-1}$, et évaluez numériquement $p_{20}$.
-    \item Exécutez la fonction \texttt{mm1\_overflow\_is} du cours avec $R = 10\,000$ réplications. Comparez la variance empirique de l'estimateur IS à la variance théorique $p_{20}(1 - p_{20})/R$ de Monte-Carlo standard : quel est le facteur de réduction de variance (VRF) obtenu ?
-\end{enumerate}
-\end{exercice}
+\subsection{Exemple classique : centre d'appels avec abandons}
+
+Un centre d'appels hésite entre deux configurations : $c = 2$ agents rapides (durée moyenne $0{,}9$) et $c = 3$ agents plus lents (durée moyenne $1{,}3$). Les appels arrivent au taux $2$, et un client abandonne si sa patience (exponentielle de moyenne $5$) est épuisée avant le début du service ; on utilise le motif d'abandon du chapitre~3 (\texttt{req | timeout}, puis \texttt{state(req) == ConcurrentSim.idle} et \texttt{cancel}). Chaque appel reçoit à sa création deux uniformes, pour la durée de service et la patience ; la durée est obtenue par inversion dans chaque configuration. Sur $300$ réplications de $400$ unités de temps, la différence des attentes moyennes vaut $0{,}108 \pm 0{,}013$ avec des flux indépendants et $0{,}108 \pm 0{,}003$ avec des CRN, soit un VRF de $23$.
+
+\subsection{Basculement exponentiel}
+
+Comment choisir systématiquement la loi d'importance $g$ ? Pour une variable $X$ de densité $f$ et de fonction génératrice des moments $M(\theta) = \E[e^{\theta X}]$, la \textbf{densité basculée} est
+\begin{equation}
+    g_\theta(x) = \frac{e^{\theta x}}{M(\theta)} f(x), \qquad L_\theta(x) = \frac{f(x)}{g_\theta(x)} = M(\theta) e^{-\theta x}.
+    \label{eq:exp_tilting}
+\end{equation}
+Pour une loi exponentielle de taux $\lambda$, $M(\theta) = \lambda/(\lambda - \theta)$ et $g_\theta$ est encore exponentielle, de taux $\lambda - \theta$. L'échange $\lambda \leftrightarrow \mu$ de la file $M/M/1$ est un basculement de ce type.
+
+\begin{exemple}[Grande somme]
+Soit $S_{20} = \sum_{i=1}^{20} X_i$ avec $X_i \sim \mathrm{Exp}(1)$ ; on veut $p = \Prob(S_{20} \ge 50) \approx 4{,}79 \cdot 10^{-7}$. On choisit $\theta$ pour que la moyenne de $S_{20}$ sous $g_\theta$ soit $50$ : taux basculé $\tilde{\lambda} = 20/50 = 0{,}4$. Le rapport de vraisemblance d'une trajectoire est $L = \tilde{\lambda}^{-20} e^{-(1 - \tilde{\lambda}) S_{20}}$. Avec $20\,000$ tirages, l'erreur relative est de $2\,\%$, soit un VRF d'environ $3 \cdot 10^5$.
+\end{exemple}
+
+\section{Annexe : démonstrations}
+\label{sec:annexe-ch12}
+\annexepreuves
+
+\begin{proof}[Démonstration du théorème~\ref{thm:crn_monotone}]
+Même argument que pour le théorème~\ref{thm:monotone_antithetic}. Pour $m = 1$ et $h_1, h_2$ croissantes, $(h_1(U) - h_1(V))(h_2(U) - h_2(V)) \ge 0$ pour tout couple indépendant $(U, V)$ ; l'espérance vaut $2\Cov(h_1(U), h_2(U)) \ge 0$. Le cas général s'obtient par récurrence sur $m$ avec la formule de la covariance totale, comme au chapitre~11.
+\end{proof}
+
+\begin{proof}[Démonstration du théorème~\ref{thm:neyman_allocation}]
+\emph{Proportionnelle.} Avec $n_k = n p_k$, $\Var(\hat{\mu}_{\text{strat}}) = \frac{1}{n}\sum_k p_k\sigma_k^2$. La décomposition de la variance totale~\eqref{eq:law_total_variance} selon la strate donne $\Var(Y) = \sum_k p_k \sigma_k^2 + \sum_k p_k(\mu_k - \mu)^2$, d'où $\Var(\hat{\mu}_{\text{prop}}) = \Var(\hat{\mu}_{\text{MC}}) - \frac{1}{n}\sum_k p_k(\mu_k - \mu)^2 \le \Var(\hat{\mu}_{\text{MC}})$.
+
+\emph{Neyman.} On minimise $\sum_k p_k^2\sigma_k^2/n_k$ sous $\sum_k n_k = n$. Le lagrangien donne $p_k^2\sigma_k^2/n_k^2 = \lambda$, soit $n_k \propto p_k\sigma_k$, puis $n_k = n p_k\sigma_k/\sum_j p_j\sigma_j$ et une variance $\frac{1}{n}(\sum_k p_k\sigma_k)^2$. Par l'inégalité de Cauchy-Schwarz (ou de Jensen), $(\sum_k p_k\sigma_k)^2 \le \sum_k p_k\sigma_k^2$ : Neyman fait au moins aussi bien que l'allocation proportionnelle.
+\end{proof}
+
+\begin{proof}[Démonstration de l'identité~\eqref{eq:is_identity}]
+Si $g(\bm{x}) > 0$ partout où $h(\bm{x})f(\bm{x}) \neq 0$,
+\[
+    \E_f[h(\bm{X})] = \int h(\bm{x}) f(\bm{x}) \dd\bm{x} = \int h(\bm{x}) \frac{f(\bm{x})}{g(\bm{x})} g(\bm{x}) \dd\bm{x} = \E_g[h(\bm{X})L(\bm{X})].
+\]
+L'estimateur $\frac{1}{R}\sum_r h(\bm{X}_r)L(\bm{X}_r)$, avec $\bm{X}_r$ i.i.d.\ selon $g$, est donc sans biais, de variance par tirage $\E_f[h^2 L] - \mu^2$. Si $h \ge 0$, la densité $g^* = hf/\mu$ rend $hL$ constant égal à $\mu$ : variance nulle. Elle est inutilisable (elle dépend de $\mu$), mais elle indique qu'une bonne loi $g$ doit être grande là où $hf$ est grand, et avoir des queues au moins aussi lourdes que $f$.
+\end{proof}
+
+\paragraph{Probabilité de débordement.} Soit $P_n$ la probabilité d'atteindre $B$ avant $0$ en partant de $n$, avec une probabilité de montée $p$ et $r = (1-p)/p = 1/\rho$. On a $P_n = p P_{n+1} + (1-p) P_{n-1}$, $P_0 = 0$, $P_B = 1$, dont la solution est $P_n = (1 - r^n)/(1 - r^B)$. Pour $n = 1$ et $r = 1/\rho$, en multipliant numérateur et dénominateur par $\rho^B$, on obtient $p_B = \frac{1-\rho}{1-\rho^B}\rho^{B-1}$.
+
+\paragraph{Rapport de vraisemblance d'une trajectoire.} Une trajectoire est une suite de tirages indépendants ; sa densité est le produit des densités des tirages, et le rapport de vraisemblance est le produit des rapports individuels. Pour le basculement exponentiel d'une somme de $n$ variables, ce produit vaut $\prod_i M(\theta)e^{-\theta x_i} = M(\theta)^n e^{-\theta S_n}$ : il ne dépend que de la somme.

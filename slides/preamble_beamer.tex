@@ -1,5 +1,6 @@
 \usepackage[utf8]{inputenc}
 \usepackage[T1]{fontenc}
+\usepackage{lmodern}
 \usepackage[french]{babel}
 \usepackage{amsmath,amssymb,mathtools}
 \usepackage{bm}
@@ -27,7 +28,7 @@
 
 \lstdefinelanguage{Julia}{
     morekeywords=[1]{abstract,break,case,catch,const,continue,do,else,elseif,end,export,false,for,function,immutable,import,importall,if,in,macro,module,mutable,otherwise,quote,return,switch,true,try,type,typealias,using,while,struct,where,begin,let,local,global},
-    morekeywords=[2]{@resumable,@yield,@process,@threads,@assert,Simulation,Resource,Container,Store,QueueStore,Process,AbstractRNG,MRG32k3a,MRG32k3aGen,next_stream!,next_substream!,reset_stream!,reset_substream!,Distribution,Exponential,Normal,Uniform,Gamma,Poisson,DiscreteNonParametric,request,release,timeout,now,run,put!,take!,cancel,interrupt,state,fit_mle},
+    morekeywords=[2]{@resumable,@yield,@process,@threads,@assert,Simulation,Resource,Container,Store,QueueStore,Process,AbstractRNG,MRG32k3a,MRG32k3aGen,next_stream!,next_substream!,reset_stream!,reset_substream!,Distribution,Exponential,Normal,Uniform,Gamma,Poisson,DiscreteNonParametric,request,release,timeout,now,run,put!,take!,cancel,interrupt,state,fit_mle,Tally,TallyStore,Accumulate,add!,update!,init!,confint,halfwidth,timeaverage,batchmeans,monitor,utilization,report},
     sensitive=true,
     morecomment=[l]{\#},
     morecomment=[n]{\#=}{=\#},
@@ -68,3 +69,9 @@
 \newcommand{\Z}{\mathbb{Z}}
 \newcommand{\ind}{\mathbb{I}}
 \newcommand{\dd}{\,\mathrm{d}}
+
+% Conventions : après les diapositives principales, \appendix puis
+% \section{Matériel supplémentaire} ; chaque diapositive y porte le titre
+% \suppframetitle{...}. Les démonstrations ne figurent pas dans les diapositives
+% (voir l'annexe du chapitre correspondant des notes).
+\newcommand{\suppframetitle}[1]{\frametitle{\textcolor{gray}{[Supplément]} #1}}

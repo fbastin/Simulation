@@ -17,10 +17,11 @@
 \begin{frame}{Objectifs et plan de la séance}
     \begin{block}{Objectifs d'apprentissage de la Semaine 1}
         \begin{itemize}
-            \item Classifier un problème de modélisation selon les axes statique/dynamique, déterministe/stochastique, continu/discret.
-            \item Maîtriser la méthodologie en 8 étapes d'une étude de simulation industrielle ou scientifique.
-            \item Démontrer les propriétés statistiques de l'estimateur de Monte-Carlo (biais, variance, LFGN, TCL, intervalle de confiance).
-            \item Implémenter des simulations de Monte-Carlo efficaces et reproductibles en \textbf{Julia}.
+            \item Classifier un modèle de simulation : statique/dynamique, déterministe/stochastique, continu/discret.
+            \item Connaître les étapes d'une étude de simulation.
+            \item Énoncer les propriétés de l'estimateur de Monte-Carlo (biais, variance, TCL, intervalle de confiance) et les \textbf{vérifier par simulation}.
+            \item Travailler dans un environnement \textbf{reproductible} : \texttt{Project.toml}, \texttt{Manifest.toml}, git, germes explicites.
+            \item Appliquer Monte-Carlo à des systèmes informatiques en \textbf{Julia}.
         \end{itemize}
     \end{block}
     \vspace{0.2cm}
@@ -37,15 +38,15 @@
                 \begin{itemize}
                     \item Hypothèses souvent restrictives (processus de Poisson stationnaire, durées exponentielles, indépendance).
                     \item Explosion combinatoire de l'espace d'état ($\mathcal{S}$) dès qu'il y a des règles métier réalistes.
-                    \item Phénomènes transitoires, pannes couplées, impatience, blocages en cascade.
+                    \item Pics de charge, pannes corrélées, délais d'expiration, retransmissions, blocages en cascade.
                 \end{itemize}
             \end{alertblock}
         \end{column}
         \begin{column}{0.48\textwidth}
             \begin{exampleblock}{Apports de la simulation}
                 \begin{itemize}
-                    \item Fidélité arbitraire à la logique opérationnelle réelle (\og jumeau numérique \fg).
-                    \item Expérimentation sans risque ni perturbation du système physique.
+                    \item Fidélité arbitraire à la logique réelle (politique de répartition, cache, protocole).
+                    \item Expérimentation sans risque pour le système en production.
                     \item Analyse de sensibilité (\emph{What-if}) et optimisation de politiques de décision.
                 \end{itemize}
             \end{exampleblock}
@@ -56,7 +57,7 @@
 % Slide 4
 \begin{frame}{Taxonomie des modèles de simulation}
     \centering
-    \begin{tikzpicture}[
+    \resizebox{\linewidth}{!}{\begin{tikzpicture}[
         node distance=0.8cm and 1.6cm,
         box/.style={rectangle, draw=bleuUni, fill=grisFond, thick, rounded corners=3pt, minimum width=3.2cm, minimum height=0.8cm, align=center, font=\footnotesize\bfseries},
         arrow/.style={-{Stealth[length=2.2mm]}, thick, draw=bleuUni}
@@ -71,7 +72,7 @@
         \draw[arrow] (root) -- (dyn);
         \draw[arrow] (dyn) -- (cont);
         \draw[arrow] (dyn) -- (sed);
-    \end{tikzpicture}
+    \end{tikzpicture}}
     \vspace{0.3cm}
     \begin{itemize}
         \item \textbf{Statique vs Dynamique :} le temps $t$ joue-t-il un rôle explicite ?
@@ -94,19 +95,19 @@
     \end{enumerate}
 \end{frame}
 
-\section{Fondements mathématiques de Monte-Carlo}
+\section{La méthode de Monte-Carlo}
 
 % Slide 6
 \begin{frame}{Principe de la méthode de Monte-Carlo}
     \begin{block}{De l'intégrale déterministe à l'espérance mathématique}
-        Pour calculer $I = \int_{\mathcal{D}} g(\bm{x}) \dd \bm{x}$ sur $\mathcal{D} \subset \R^d$, on choisit une densité $f(\bm{x}) > 0$ sur $\mathcal{D}$ facile à simuler :
+        Pour calculer $I = \int_{\mathcal{D}} g(\bm{x}) \dd \bm{x}$, on choisit une densité $f > 0$ facile à simuler :
         \[
             \mu = I = \int_{\mathcal{D}} \underbrace{\frac{g(\bm{x})}{f(\bm{x})}}_{h(\bm{x})} f(\bm{x}) \dd \bm{x} = \E\bigl[h(\bm{X})\bigr], \qquad \bm{X} \sim f.
         \]
     \end{block}
     \begin{itemize}
         \item \textbf{Cas particulier sur $[0,1]^d$ :} avec $\bm{U} \sim \mathcal{U}([0,1]^d)$, $f(\bm{u}) = 1$ et $\mu = \E[g(\bm{U})]$.
-        \item \textbf{Estimation d'une probabilité :} $p = \Prob(\bm{X} \in \mathcal{A}) = \E[\ind_{\mathcal{A}}(\bm{X})]$ où $\ind_{\mathcal{A}}(\bm{x}) \in \{0,1\}$.
+        \item \textbf{Estimation d'une probabilité :} $p = \Prob(\bm{X} \in \mathcal{A}) = \E[\ind_{\mathcal{A}}(\bm{X})]$ (ex.\ $\Prob(\text{collision dans une table de hachage})$).
         \item \textbf{Estimateur de Monte-Carlo :} à partir d'un échantillon i.i.d.\ $\bm{X}_1, \dots, \bm{X}_n \sim f$, on pose $Y_i = h(\bm{X}_i)$ et
         \[
             \hat{\mu}_n = \frac{1}{n} \sum_{i=1}^n Y_i = \frac{1}{n} \sum_{i=1}^n h(\bm{X}_i).
@@ -115,23 +116,22 @@
 \end{frame}
 
 % Slide 7
-\begin{frame}{Propriétés à distance finie : absence de biais et MSE}
-    \begin{block}{Proposition (Moments exacts de $\hat{\mu}_n$)}
-        Si $\mu = \E[Y_1]$ et $\sigma^2 = \Var(Y_1) < \infty$, alors pour tout $n \ge 1$ :
+\begin{frame}{Propriétés de l'estimateur $\hat{\mu}_n$}
+    \begin{block}{Proposition (démonstration dans l'annexe du chapitre 1 des notes)}
+        Si les $Y_i$ sont i.i.d.\ avec $\mu = \E[Y_1]$ et $\sigma^2 = \Var(Y_1) < \infty$ :
         \begin{enumerate}
-            \item \textbf{Absence de biais :} $\E[\hat{\mu}_n] = \frac{1}{n}\sum_{i=1}^n \E[Y_i] = \mu$.
-            \item \textbf{Variance :} par indépendance des réplications, $\Var(\hat{\mu}_n) = \frac{1}{n^2}\sum_{i=1}^n \Var(Y_i) = \frac{\sigma^2}{n}$.
-            \item \textbf{Erreur quadratique moyenne (MSE) :}
-            \[
-                \mathrm{MSE}(\hat{\mu}_n) = \E\bigl[(\hat{\mu}_n - \mu)^2\bigr] = \bigl(\E[\hat{\mu}_n] - \mu\bigr)^2 + \Var(\hat{\mu}_n) = \frac{\sigma^2}{n}.
-            \]
-            \item \textbf{Erreur standard (\emph{Standard Error}) :} $\mathrm{SE}(\hat{\mu}_n) = \frac{\sigma}{\sqrt{n}} = \mathcal{O}(n^{-1/2})$.
+            \item \textbf{Sans biais :} $\E[\hat{\mu}_n] = \mu$.
+            \item \textbf{Variance :} $\Var(\hat{\mu}_n) = \sigma^2 / n$ (l'indépendance fait se compenser les erreurs).
+            \item \textbf{Erreur standard :} $\mathrm{SE}(\hat{\mu}_n) = \sigma/\sqrt{n} = \mathcal{O}(n^{-1/2})$.
         \end{enumerate}
     \end{block}
+    \begin{exampleblock}{Démarche du cours}
+        On énonce le résultat, puis on le \textbf{vérifie par simulation} : dans le notebook, on répète l'expérience et on mesure la dispersion réelle de $\hat\mu_n$.
+    \end{exampleblock}
 \end{frame}
 
 % Slide 8
-\begin{frame}{Théorèmes limites : LFGN et Théorème Central Limite}
+\begin{frame}{Théorèmes limites : LFGN et théorème central limite (énoncés)}
     \begin{block}{Loi Forte des Grands Nombres (Kolmogorov)}
         Si $Y_1, Y_2, \dots$ sont i.i.d.\ avec $\E[|Y_1|] < \infty$, alors l'estimateur est fortement consistant :
         \[
@@ -149,18 +149,20 @@
 % Slide 9
 \begin{frame}{Estimation de la variance et intervalle de confiance}
     \begin{itemize}
-        \item En pratique, $\sigma^2$ est inconnu ; on l'estime sans biais par la \textbf{variance empirique corrigée} :
+        \item $\sigma^2$ est inconnue : on l'estime par la \textbf{variance empirique corrigée}
         \[
-            S_n^2 = \frac{1}{n-1} \sum_{i=1}^n (Y_i - \hat{\mu}_n)^2, \qquad \E[S_n^2] = \sigma^2, \qquad S_n^2 \xrightarrow{\text{p.s.}} \sigma^2.
+            S_n^2 = \frac{1}{n-1} \sum_{i=1}^n (Y_i - \hat{\mu}_n)^2 \qquad (\text{sans biais grâce au } n-1).
         \]
-        \item Par le lemme de Slutsky, $T_n = \frac{\hat{\mu}_n - \mu}{S_n / \sqrt{n}} \xrightarrow{\mathcal{L}} \mathcal{N}(0,1)$.
     \end{itemize}
     \begin{alertblock}{Intervalle de confiance bilatéral de niveau $1-\alpha$}
         \[
-            \mathrm{IC}_{1-\alpha}(\mu) = \left[ \hat{\mu}_n - \Delta_n \,,\; \hat{\mu}_n + \Delta_n \right], \qquad \text{avec } \Delta_n = t_{n-1, 1-\alpha/2} \frac{S_n}{\sqrt{n}} \approx z_{1-\alpha/2} \frac{S_n}{\sqrt{n}}.
+            \mathrm{IC}_{1-\alpha}(\mu) = \left[ \hat{\mu}_n - \Delta_n \,,\; \hat{\mu}_n + \Delta_n \right], \qquad \Delta_n = t_{n-1, 1-\alpha/2} \frac{S_n}{\sqrt{n}} \approx z_{1-\alpha/2} \frac{S_n}{\sqrt{n}}.
         \]
-        Pour $1-\alpha = 95\%$, $z_{0{,}975} \approx 1{,}960$. Pour $1-\alpha = 99\%$, $z_{0{,}995} \approx 2{,}576$.
+        Pour $1-\alpha = 95\%$, $z_{0{,}975} \approx 1{,}960$.
     \end{alertblock}
+    \begin{exampleblock}{Vérification expérimentale (notebook)}
+        $1000$ expériences indépendantes de taille $n = 2000$ pour estimer $\pi$ : l'intervalle contient $\pi$ dans $94{,}4\,\%$ des cas (cible : $95\,\%$).
+    \end{exampleblock}
 \end{frame}
 
 % Slide 10
@@ -185,7 +187,37 @@
     \end{columns}
 \end{frame}
 
-\section{Le langage Julia pour la simulation scientifique}
+\section{Environnement reproductible et Julia}
+
+% Slide 11
+\begin{frame}[fragile]{Une simulation est une expérience : elle doit être reproductible}
+    \begin{columns}[T]
+        \begin{column}{0.50\textwidth}
+            \begin{block}{Trois ingrédients}
+                \begin{enumerate}
+                    \item \textbf{Paquets figés :} \texttt{Project.toml} (dépendances et versions compatibles) et \texttt{Manifest.toml} (versions exactes).
+                    \item \textbf{Contrôle de version :} code, \texttt{Project.toml}, \texttt{Manifest.toml} et scripts dans un dépôt \textbf{git} ; chaque résultat se rattache à un commit.
+                    \item \textbf{Germes explicites :} écrits dans le code, générateur passé en argument, un flux par source d'aléa.
+                \end{enumerate}
+            \end{block}
+        \end{column}
+        \begin{column}{0.47\textwidth}
+\begin{lstlisting}[language=bash]
+# installer l'environnement du depot
+julia --project=. -e 'using Pkg; Pkg.instantiate()'
+# versions utilisees
+julia --project=. -e 'using Pkg; Pkg.status()'
+# rattacher un resultat a un commit
+git rev-parse HEAD
+\end{lstlisting}
+\begin{lstlisting}
+a = next_stream!(MRG32k3aGen(2026))
+b = next_stream!(MRG32k3aGen(2026))
+rand(a, 5) == rand(b, 5)   # true
+\end{lstlisting}
+        \end{column}
+    \end{columns}
+\end{frame}
 
 % Slide 11
 \begin{frame}{Pourquoi Julia pour la simulation stochastique ?}
@@ -248,7 +280,7 @@ end
 \end{lstlisting}
 \end{frame}
 
-\section{Exemples complets d'application}
+\section{Applications informatiques}
 
 % Slide 14
 \begin{frame}[fragile]{Application 1 : Estimation géométrique de $\pi$}
@@ -281,26 +313,103 @@ println("IC 95% = [", round(res.ic_inf, digits=5),
 \end{frame}
 
 % Slide 15
-\begin{frame}[fragile]{Application 2 : Tarification d'une option d'achat européenne}
-    Sous le modèle de Black-Scholes-Merton, le cours à maturité $T$ sous la mesure risque-neutre $\mathbb{Q}$ est :
-    \[
-        S_T = S_0 \exp\left(\left(r - \frac{1}{2}\sigma_v^2\right)T + \sigma_v \sqrt{T} Z\right), \qquad Z \sim \mathcal{N}(0,1), \qquad C_0 = \E_{\mathbb{Q}}\bigl[e^{-rT}\max(S_T - K, 0)\bigr].
-    \]
+\begin{frame}[fragile]{Application 2 : stockage répliqué $k$-sur-$n$}
+    \begin{columns}[T]
+        \begin{column}{0.42\textwidth}
+            \begin{itemize}
+                \item Objet écrit sur $n = 5$ disques, lisible si au moins $k = 3$ copies survivent.
+                \item Durées de vie i.i.d.\ Weibull$(1{,}5;\ 2000\text{ h})$.
+                \item \textbf{Valeur exacte} (binomiale) : $R(1000\text{ h}) = 0{,}8398$.
+                \item Monte-Carlo ($n = 200\,000$) : $0{,}8391 \pm 0{,}0016$.
+                \item Un cas exact sert à \textbf{tester} le simulateur avant de l'étendre (réparations, pannes corrélées).
+            \end{itemize}
+        \end{column}
+        \begin{column}{0.55\textwidth}
 \begin{lstlisting}
-function payoff_call(rng::AbstractRNG, S0::Float64, K::Float64,
-                     r::Float64, sigma_v::Float64, T::Float64)
-    z  = randn(rng)
-    ST = S0 * exp((r - 0.5 * sigma_v^2) * T + sigma_v * sqrt(T) * z)
-    return exp(-r * T) * max(ST - K, 0.0)
+function survit_k_sur_n(rng, n, k, loi, t0)
+    vivants = 0
+    for _ in 1:n
+        vivants += rand(rng, loi) > t0
+    end
+    return vivants >= k ? 1.0 : 0.0
 end
 
-rng = next_stream!(MRG32k3aGen(2026))
-res_call = estimer_mc(r -> payoff_call(r, 100.0, 105.0, 0.05, 0.20, 1.0), rng, 500_000)
+loi = Weibull(1.5, 2000.0)
+res = estimer_mc(r -> survit_k_sur_n(r, 5, 3, loi, 1000.0),
+                 next_stream!(MRG32k3aGen(7)), 200_000)
 \end{lstlisting}
+        \end{column}
+    \end{columns}
 \end{frame}
 
 % Slide 16
-\begin{frame}[fragile]{Application 3 : Fiabilité d'un réseau en pont de Wheatstone}
+\begin{frame}[fragile]{Application 3 : collisions dans une table de hachage}
+    \begin{columns}[T]
+        \begin{column}{0.42\textwidth}
+            \begin{itemize}
+                \item $n$ clés, $m$ cases uniformes (« paradoxe des anniversaires ») :
+                \[
+                    \Prob(\text{collision}) = 1 - \prod_{i=0}^{n-1}\Bigl(1 - \frac{i}{m}\Bigr) \approx 1 - e^{-n^2/2m}.
+                \]
+                \item $m = 2^{16}$, $n = 300$ : exacte $0{,}4961$, MC $0{,}4977 \pm 0{,}0031$.
+                \item Sans formule simple : charge maximale pour $n = m = 1024$ : $5{,}53 \pm 0{,}01$.
+            \end{itemize}
+        \end{column}
+        \begin{column}{0.55\textwidth}
+\begin{lstlisting}
+# tableau de travail alloue une seule fois
+function collision!(rng, occupe::BitVector, n_cles)
+    fill!(occupe, false)
+    for _ in 1:n_cles
+        h = rand(rng, 1:length(occupe))
+        occupe[h] && return 1.0
+        occupe[h] = true
+    end
+    return 0.0
+end
+
+occupe = falses(2^16)
+res = estimer_mc(r -> collision!(r, occupe, 300),
+                 next_stream!(MRG32k3aGen(11)), 100_000)
+\end{lstlisting}
+        \end{column}
+    \end{columns}
+\end{frame}
+
+% Slide 17
+\begin{frame}[fragile]{Application 4 : coût du quicksort randomisé}
+    \begin{columns}[T]
+        \begin{column}{0.42\textwidth}
+            \begin{itemize}
+                \item Pivot uniforme : $\E[C_n] = 2(n+1)H_n - 4n$ comparaisons, quel que soit l'ordre initial.
+                \item $n = 1000$ : $\E[C_n] \approx 10\,986$ ; MC sur un tableau trié : $10\,969 \pm 18$.
+                \item Coefficient de variation $\approx 6\,\%$ : le pire cas ($\approx 500\,000$) est très improbable.
+                \item La sortie d'un algorithme randomisé est une variable aléatoire.
+            \end{itemize}
+        \end{column}
+        \begin{column}{0.55\textwidth}
+\begin{lstlisting}
+function nb_comp!(rng, v, lo, hi)
+    lo >= hi && return 0
+    p = rand(rng, lo:hi)             # pivot aleatoire
+    v[p], v[hi] = v[hi], v[p]
+    pivot = v[hi]; i = lo
+    for j in lo:hi-1
+        if v[j] < pivot
+            v[i], v[j] = v[j], v[i]; i += 1
+        end
+    end
+    v[i], v[hi] = v[hi], v[i]
+    return (hi - lo) + nb_comp!(rng, v, lo, i - 1) +
+                       nb_comp!(rng, v, i + 1, hi)
+end
+\end{lstlisting}
+        \end{column}
+    \end{columns}
+\end{frame}
+
+% Slide 16
+\begin{frame}[fragile]{Application 5 : fiabilité d'un réseau de communication en pont}
     \begin{columns}[T]
         \begin{column}{0.42\textwidth}
             \centering
@@ -339,18 +448,42 @@ end
     \end{columns}
 \end{frame}
 
-% Slide 17
+% Slide 19
 \begin{frame}{Synthèse de la Semaine 1 et travaux pratiques}
     \begin{block}{Points clés à retenir}
         \begin{itemize}
-            \item Tout résultat de simulation stochastique est une variable aléatoire : \textbf{ne jamais présenter une moyenne empirique $\hat{\mu}_n$ sans son intervalle de confiance $\pm \Delta_n$}.
-            \item La convergence $\mathcal{O}(n^{-1/2})$ est robuste à la dimension $d$, mais coûteuse pour les événements rares ou la haute précision (d'où les méthodes de réduction de variance des Semaines 11 et 12).
-            \item En Julia, la stabilité de type et le passage explicite de \texttt{rng::AbstractRNG} assurent vitesse et reproductibilité.
+            \item Tout résultat de simulation stochastique est une variable aléatoire : \textbf{ne jamais présenter une moyenne $\hat{\mu}_n$ sans son intervalle de confiance $\pm \Delta_n$}.
+            \item La convergence $\mathcal{O}(n^{-1/2})$ ne dépend pas de la dimension, mais coûte cher pour les événements rares (semaines 11 et 12).
+            \item Tester un simulateur sur un cas à solution exacte avant de l'utiliser sur un cas sans formule.
+            \item Reproductibilité : \texttt{Project.toml} + \texttt{Manifest.toml} + git + germes explicites.
         \end{itemize}
     \end{block}
-    \begin{exampleblock}{Au programme du Notebook Jupyter (\texttt{semaine01\_monte\_carlo\_julia.ipynb})}
-        Convergence empirique en log-log, couverture réelle des intervalles de confiance à $95\%$, problème du vendeur de journaux (\emph{Newsvendor}) et option asiatique.
+    \begin{exampleblock}{Au programme du notebook (\texttt{semaine01\_monte\_carlo\_julia.ipynb})}
+        Convergence et couverture des intervalles, stockage $k$-sur-$n$, collisions de hachage, quicksort randomisé, réseau en pont, dimensionnement de $n$ pour une précision relative.
     \end{exampleblock}
+\end{frame}
+
+\appendix
+\section{Matériel supplémentaire}
+
+% Slide 15
+\begin{frame}[fragile]
+    \suppframetitle{Tarification d'une option d'achat européenne}
+    Sous le modèle de Black-Scholes-Merton, le cours à maturité $T$ sous la mesure risque-neutre $\mathbb{Q}$ est :
+    \[
+        S_T = S_0 \exp\left(\left(r - \frac{1}{2}\sigma_v^2\right)T + \sigma_v \sqrt{T} Z\right), \qquad Z \sim \mathcal{N}(0,1), \qquad C_0 = \E_{\mathbb{Q}}\bigl[e^{-rT}\max(S_T - K, 0)\bigr].
+    \]
+\begin{lstlisting}
+function payoff_call(rng::AbstractRNG, S0::Float64, K::Float64,
+                     r::Float64, sigma_v::Float64, T::Float64)
+    z  = randn(rng)
+    ST = S0 * exp((r - 0.5 * sigma_v^2) * T + sigma_v * sqrt(T) * z)
+    return exp(-r * T) * max(ST - K, 0.0)
+end
+
+rng = next_stream!(MRG32k3aGen(2026))
+res_call = estimer_mc(r -> payoff_call(r, 100.0, 105.0, 0.05, 0.20, 1.0), rng, 500_000)
+\end{lstlisting}
 \end{frame}
 
 \end{document}

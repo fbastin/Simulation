@@ -3,7 +3,7 @@
 
 Disposant désormais d'une source fiable de variables aléatoires indépendantes $U_1, U_2, \dots$ distribuées selon la loi uniforme continue $\mathcal{U}(0,1)$, nous abordons la deuxième étape fondamentale de toute simulation stochastique : transformer cette suite uniforme en variables aléatoires, vecteurs aléatoires et processus ponctuels suivant des lois de probabilité arbitraires prescrites par le modélisateur.
 
-Ce chapitre présente de manière rigoureuse les grands principes algorithmiques de génération non uniforme — la méthode de l'inversion, la méthode d'acceptation-rejet de von Neumann, les méthodes de composition, de convolution et les transformations spécialisées — avant d'étudier la génération de vecteurs aléatoires corrélés et celle des processus de Poisson homogènes et non homogènes (\emph{NHPP}) au sein de \texttt{ConcurrentSim.jl}.
+Ce chapitre présente les grands \emph{algorithmes} de génération non uniforme, leur coût et la façon de vérifier expérimentalement qu'ils sont corrects — la méthode de l'inversion, la méthode d'acceptation-rejet de von Neumann, les méthodes de composition, de convolution et les transformations spécialisées — avant d'étudier la génération de vecteurs aléatoires corrélés et celle des processus de Poisson homogènes et non homogènes (\emph{NHPP}) au sein de \texttt{ConcurrentSim.jl}. Les démonstrations sont regroupées en annexe ; dans le texte, chaque résultat est vérifié par simulation.
 
 %==============================================================================
 \section{Méthode de l'inversion}
@@ -33,23 +33,7 @@ Soit $F$ une fonction de répartition quelconque sur $\R$ et soit $U \sim \mathc
 \]
 \end{theoreme}
 
-\begin{proof}
-Montrons que pour tout $u \in (0,1)$ et tout $x \in \R$, on a l'équivalence fondamentale :
-\begin{equation}
-\label{eq:galois_inversion}
-F^{-1}(u) \le x \iff u \le F(x).
-\end{equation}
-Posons $A_u = \{y \in \R : F(y) \ge u\}$, de sorte que $F^{-1}(u) = \inf A_u$.
-\begin{itemize}
-    \item ($\Leftarrow$) Si $u \le F(x)$, alors $x \in A_u$. Par définition de la borne inférieure d'un ensemble, $\inf A_u \le x$, c'est-à-dire $F^{-1}(u) \le x$.
-    \item ($\Rightarrow$) Réciproquement, supposons $F^{-1}(u) = \inf A_u \le x$. Par caractérisation de la borne inférieure, il existe une suite décroissante $(y_n)_{n \ge 1}$ d'éléments de $A_u$ qui converge vers $\inf A_u$ par valeurs supérieures. Pour tout $n$, comme $y_n \in A_u$, on a $F(y_n) \ge u$. En passant à la limite lorsque $n \to \infty$ et en utilisant la continuité à droite de la fonction de répartition $F$, on obtient $F(F^{-1}(u)) \ge u$. Enfin, comme $F^{-1}(u) \le x$ et que $F$ est croissante, on a $F(x) \ge F(F^{-1}(u)) \ge u$.
-\end{itemize}
-L'équivalence~\eqref{eq:galois_inversion} étant établie pour tout $u \in (0,1)$, il suffit de prendre la probabilité pour $U \sim \mathcal{U}(0,1)$ :
-\[
-\Prob\bigl(F^{-1}(U) \le x\bigr) = \Prob\bigl(U \le F(x)\bigr) = F(x),
-\]
-puisque $F(x) \in [0,1]$ et $\Prob(U \le v) = v$ pour tout $v \in [0,1]$.
-\end{proof}
+\paragraph{Intuition et vérification.} L'événement $\{F^{-1}(U) \le x\}$ est exactement l'événement $\{U \le F(x)\}$, de probabilité $F(x)$. \voirannexe{sec:annexe-ch06} On le vérifie expérimentalement en appliquant un test de Kolmogorov-Smirnov (chapitre~7) à un échantillon produit par inversion : pour $10^5$ tirages d'une loi de Weibull$(2, 10)$, la valeur-$p$ vaut $0{,}35$ ; pour une loi de Pareto$(1{,}5;\ 10)$, $0{,}08$. Aucun écart n'est détecté (code dans le notebook de la semaine).
 
 \begin{remarque}[Préservation de la monotonie]
 Par définition de $F^{-1}$, si $u_1 \le u_2$, alors $\{x : F(x) \ge u_2\} \subseteq \{x : F(x) \ge u_1\}$, d'où $F^{-1}(u_1) \le F^{-1}(u_2)$. L'application $u \mapsto F^{-1}(u)$ est donc croissante sur $(0,1)$. C'est la transformation qui maximise la corrélation positive entre $U$ et $X = F^{-1}(U)$ (propriété de comonotonie de Fréchet-Hoeffding).
@@ -69,10 +53,11 @@ Lorsque $F$ est continue, strictement croissante et inversible analytiquement, o
     \[
     X = \beta \bigl( -\ln(1 - U) \bigr)^{1/\alpha}.
     \]
-    \item \textbf{Loi de Pareto $\mathrm{Pareto}(\alpha, x_m)$} (forme $\alpha > 0$, seuil $x_m > 0$) : utilisée pour les tailles de fichiers et les sinistres à queue lourde, $F(x) = 1 - (x_m / x)^\alpha$ pour $x \ge x_m$, d'où :
+    \item \textbf{Loi de Pareto $\mathrm{Pareto}(\alpha, x_m)$} (forme $\alpha > 0$, seuil $x_m > 0$) : utilisée pour les tailles de fichiers et de réponses HTTP, à queue lourde, $F(x) = 1 - (x_m / x)^\alpha$ pour $x \ge x_m$, d'où :
     \[
     X = \frac{x_m}{(1 - U)^{1/\alpha}}.
     \]
+    Pour $1 < \alpha \le 2$, la moyenne $\alpha x_m/(\alpha-1)$ existe mais la variance est infinie : la moyenne empirique converge très lentement (sur $10^5$ tirages avec $\alpha = 1{,}5$, on obtient $29{,}5$ pour une moyenne de $30$), ce qui rend délicat le dimensionnement d'un cache ou d'une bande passante.
     \item \textbf{Loi de Cauchy $\mathrm{Cauchy}(x_0, \gamma)$} : $F(x) = \frac{1}{2} + \frac{1}{\pi} \arctan\!\left(\frac{x - x_0}{\gamma}\right)$, ce qui donne $X = x_0 + \gamma \tan\!\bigl(\pi(U - 1/2)\bigr)$.
 \end{enumerate}
 
@@ -208,21 +193,7 @@ Supposons que $f$ et $g$ soient deux densités de probabilité sur $\R^d$ vérif
 \end{enumerate}
 \end{theoreme}
 
-\begin{proof}
-Notons $A = \left\{ U \le \frac{f(Y)}{c\,g(Y)} \right\}$ l'événement d'acceptation lors d'un essai donné. Conditionnellement à $Y = y$ (avec $g(y) > 0$), comme $U \sim \mathcal{U}(0,1)$ est indépendant de $Y$ et que $\frac{f(y)}{c\,g(y)} \in [0,1]$ d'après~\eqref{eq:condition_enveloppe}, on a :
-\[
-\Prob(A \mid Y = y) = \frac{f(y)}{c\,g(y)}.
-\]
-Par la formule des probabilités totales (intégration par rapport à la densité $g(y)$ de $Y$), la probabilité inconditionnelle d'acceptation pour tout ensemble mesurable $B \subseteq \R^d$ est :
-\[
-\Prob(Y \in B \text{ et } A) = \int_B \Prob(A \mid Y = y)\, g(y) \dd y = \int_B \frac{f(y)}{c\,g(y)} g(y) \dd y = \frac{1}{c} \int_B f(y) \dd y.
-\]
-En prenant $B = \R^d$, comme $\int_{\R^d} f(y) \dd y = 1$, on obtient immédiatement $\Prob(A) = 1/c$, ce qui démontre (i). Comme les essais successifs $(Y_k, U_k)_{k \ge 1}$ sont indépendants et identiquement distribués avec probabilité de succès $1/c$ à chaque essai, le rang du premier succès $N = \inf\{k \ge 1 : U_k \le f(Y_k)/(c\,g(Y_k))\}$ suit une loi géométrique de paramètre $1/c$, d'espérance $\E[N] = c$, ce qui établit (ii). Enfin, par indépendance des essais, la loi de la valeur acceptée $X$ coïncide avec la loi de $Y$ conditionnellement à l'événement d'acceptation $A$ :
-\[
-\Prob(X \in B) = \Prob(Y \in B \mid A) = \frac{\Prob(Y \in B \text{ et } A)}{\Prob(A)} = \frac{\frac{1}{c} \int_B f(y) \dd y}{1/c} = \int_B f(y) \dd y,
-\]
-pour tout borélien $B \subseteq \R^d$. Ainsi, $X$ admet bien la densité $f$, ce qui prouve (iii).
-\end{proof}
+\paragraph{Intuition et vérification.} Tirer $U$ revient à tirer une hauteur uniforme sous l'enveloppe $c\,g(Y)$ : le point $(Y, U c\, g(Y))$ est uniforme sous la courbe $c\,g$, et en ne gardant que les points tombés sous $f$, on obtient un point uniforme sous $f$, dont l'abscisse a la densité $f$. La surface sous $f$ vaut $1$ et celle sous $c\,g$ vaut $c$ : on accepte donc une fois sur $c$. \voirannexe{sec:annexe-ch06} Expérimentalement, pour la loi Bêta$(2{,}5;\ 4)$ avec une enveloppe uniforme, $c^* \approx 2{,}06$ et le nombre moyen d'essais mesuré sur $10^5$ tirages est $2{,}06$.
 
 \begin{remarque}[Optimisation de la constante $c$ et lois à densité non normalisée]
 Pour minimiser le nombre moyen d'itérations $\E[N] = c$, il faut choisir la plus petite constante $c$ vérifiant~\eqref{eq:condition_enveloppe}, soit :
@@ -270,16 +241,13 @@ Si $X$ peut se représenter comme la somme $X = Y_1 + Y_2 + \dots + Y_k$ de vari
 \subsection{Transformations spécialisées : Box-Muller, Marsaglia et Marsaglia-Tsang}
 
 \paragraph{1. Loi normale $\mathcal{N}(0,1)$ : transformation de Box-Muller (1958) et méthode polaire.}
-Soient $(Z_1, Z_2)$ deux variables aléatoires indépendantes suivant $\mathcal{N}(0,1)$. Leur densité conjointe dans $\R^2$ est $\frac{1}{2\pi} \exp\!\bigl(-(z_1^2 + z_2^2)/2\bigr)$. En passant en coordonnées polaires $(Z_1, Z_2) = (R \cos\Theta, R \sin\Theta)$, le jacobien vaut $r$, d'où :
-\[
-f_{R^2, \Theta}(s, \theta) = \left( \frac{1}{2} e^{-s/2} \ind_{(0,\infty)}(s) \right) \left( \frac{1}{2\pi} \ind_{(0,2\pi)}(\theta) \right).
-\]
-Ainsi, $R^2 = Z_1^2 + Z_2^2 \sim \mathrm{Exp}(1/2) \stackrel{d}{=} -2\ln U_1$ et $\Theta \sim \mathcal{U}(0, 2\pi) \stackrel{d}{=} 2\pi U_2$ sont indépendantes ! On en déduit les formules de **Box-Muller** produisant deux normales standard indépendantes à partir de $(U_1, U_2) \stackrel{\text{i.i.d.}}{\sim} \mathcal{U}(0,1)$ :
+Un couple de normales standard indépendantes, écrit en coordonnées polaires, a un rayon au carré $R^2 \sim \mathrm{Exp}$ de moyenne $2$ et un angle uniforme, indépendants. \voirannexe{sec:annexe-ch06} En simulant ces deux lois par inversion, on obtient les formules de \textbf{Box-Muller}, qui produisent deux normales standard indépendantes à partir de $(U_1, U_2) \stackrel{\text{i.i.d.}}{\sim} \mathcal{U}(0,1)$ :
 \begin{equation}
 \label{eq:box_muller}
 Z_1 = \sqrt{-2 \ln U_1} \cos(2\pi U_2), \qquad Z_2 = \sqrt{-2 \ln U_1} \sin(2\pi U_2).
 \end{equation}
-Pour éviter le calcul coûteux des fonctions trigonométriques $\cos$ et $\sin$, la **méthode polaire de Marsaglia** tire $(V_1, V_2)$ uniformément dans le carré $[-1, 1]^2$ jusqu'à ce que $W = V_1^2 + V_2^2 \in (0, 1)$ (probabilité d'acceptation $\pi/4 \approx 78{,}5\,\%$). Alors $W \sim \mathcal{U}(0,1)$ est indépendant de l'angle polaire de $(V_1, V_2)$ dont le cosinus et le sinus valent $V_1/\sqrt{W}$ et $V_2/\sqrt{W}$, ce qui donne :
+Sur $10^5$ couples, un test de Kolmogorov-Smirnov ne rejette pas la normalité de $Z_1$ (valeur-$p$ de $0{,}21$) et la corrélation empirique entre $Z_1$ et $Z_2$ vaut $-0{,}003$.
+Pour éviter le calcul coûteux des fonctions trigonométriques $\cos$ et $\sin$, la \textbf{méthode polaire de Marsaglia} tire $(V_1, V_2)$ uniformément dans le carré $[-1, 1]^2$ jusqu'à ce que $W = V_1^2 + V_2^2 \in (0, 1)$ (probabilité d'acceptation $\pi/4 \approx 78{,}5\,\%$). Alors $W \sim \mathcal{U}(0,1)$ est indépendant de l'angle polaire de $(V_1, V_2)$ dont le cosinus et le sinus valent $V_1/\sqrt{W}$ et $V_2/\sqrt{W}$, ce qui donne :
 \[
 Z_1 = V_1 \sqrt{\frac{-2 \ln W}{W}}, \qquad Z_2 = V_2 \sqrt{\frac{-2 \ln W}{W}}.
 \]
@@ -295,7 +263,7 @@ B = \frac{G_1}{G_1 + G_2} \sim \mathrm{Beta}(\alpha, \beta).
 \section{Vecteurs aléatoires corrélés : loi normale multivariée et copules}
 %==============================================================================
 
-Dans de nombreux systèmes réels, les variables d'entrée ne sont pas indépendantes : par exemple, dans un centre d'appels bancaire, la durée de traitement d'un dossier est positivement corrélée au montant de la transaction ou au temps de suivi post-appel. Ignorer ces corrélations fausse gravement l'estimation des files d'attente et des risques extrêmes.
+Dans de nombreux systèmes réels, les variables d'entrée ne sont pas indépendantes : par exemple, le temps de calcul d'une requête web est positivement corrélé à la taille de la réponse et au nombre d'accès à la base de données. Ignorer ces corrélations fausse gravement l'estimation des files d'attente et des risques extrêmes.
 
 \subsection{Loi normale multivariée par factorisation de Cholesky}
 
@@ -313,12 +281,7 @@ Soit $\bm{\Sigma} \in \R^{d \times d}$ une matrice symétrique définie positive
 \end{equation}
 \end{proposition}
 
-\begin{proof}
-Toute transformation affine d'un vecteur gaussien est un vecteur gaussien. Il suffit donc de vérifier son espérance et sa matrice de covariance :
-\[
-\E[\bm{X}] = \bm{\mu} + \bm{L} \E[\bm{Z}] = \bm{\mu}, \qquad \Cov(\bm{X}) = \bm{L} \Cov(\bm{Z}) \bm{L}^\top = \bm{L} \bm{I}_d \bm{L}^\top = \bm{L} \bm{L}^\top = \bm{\Sigma}.
-\]
-\end{proof}
+Une transformation affine d'un vecteur gaussien reste gaussienne, et $\Cov(\bm{L}\bm{Z}) = \bm{L}\bm{L}^\top = \bm{\Sigma}$. \voirannexe{sec:annexe-ch06} Pour une matrice $3 \times 3$ et $2 \times 10^5$ tirages, la covariance empirique s'écarte de $\bm{\Sigma}$ d'au plus $0{,}006$ terme à terme.
 
 Notons que la factorisation $\bm{L} = \mathrm{cholesky}(\bm{\Sigma}).L$ (de coût $\mathcal{O}(d^3/3)$) n'est calculée \textbf{qu'une seule fois} avant le début de la simulation ; chaque tirage de $\bm{X}$ ne coûte ensuite qu'un produit matrice-vecteur triangulaire en $\mathcal{O}(d^2/2)$ opérations.
 
@@ -340,7 +303,7 @@ En conséquence, pour simuler $\bm{X}$ de marginales $F_1, \dots, F_d$ couplées
     \item Générer un vecteur uniforme corrélé $\bm{U} = (U_1, \dots, U_d)^\top \sim C$ (tel que chaque $U_j \sim \mathcal{U}(0,1)$) ;
     \item Appliquer l'inversion marginale composante par composante : $X_j = F_j^{-1}(U_j)$ pour $j = 1, \dots, d$.
 \end{enumerate}
-Dans la méthode **NORTA** (\emph{NORmal To Anything}, Cario et Nelson, 1997), qui correspond à la \textbf{copule gaussienne} de matrice de corrélation $\bm{R}$, on génère d'abord $\bm{Y} = \bm{L}\bm{Z} \sim \mathcal{N}_d(\bm{0}, \bm{R})$ (où $\bm{R} = \bm{L}\bm{L}^\top$ a des $1$ sur la diagonale), puis on pose $U_j = \Phi(Y_j) \sim \mathcal{U}(0,1)$ (où $\Phi$ est la fonction de répartition de $\mathcal{N}(0,1)$), et enfin $X_j = F_j^{-1}\bigl(\Phi(Y_j)\bigr)$. La corrélation des rangs (tau de Kendall $\tau_{jk}$ ou rho de Spearman $\rho^S_{jk}$) est invariantement reliée au coefficient $\rho_{jk}$ de $\bm{R}$ par les formules exactes :
+Dans la méthode \textbf{NORTA} (\emph{NORmal To Anything}, Cario et Nelson, 1997), qui correspond à la \textbf{copule gaussienne} de matrice de corrélation $\bm{R}$, on génère d'abord $\bm{Y} = \bm{L}\bm{Z} \sim \mathcal{N}_d(\bm{0}, \bm{R})$ (où $\bm{R} = \bm{L}\bm{L}^\top$ a des $1$ sur la diagonale), puis on pose $U_j = \Phi(Y_j) \sim \mathcal{U}(0,1)$ (où $\Phi$ est la fonction de répartition de $\mathcal{N}(0,1)$), et enfin $X_j = F_j^{-1}\bigl(\Phi(Y_j)\bigr)$. La corrélation des rangs (tau de Kendall $\tau_{jk}$ ou rho de Spearman $\rho^S_{jk}$) est invariantement reliée au coefficient $\rho_{jk}$ de $\bm{R}$ par les formules exactes :
 \[
 \rho_{jk} = \sin\!\left(\frac{\pi}{2} \tau_{jk}\right) = 2 \sin\!\left(\frac{\pi}{6} \rho^S_{jk}\right).
 \]
@@ -360,7 +323,7 @@ T_i = T_{i-1} - \frac{1}{\lambda} \ln(U_i), \qquad U_i \stackrel{\text{i.i.d.}}{
 
 \subsection{Processus de Poisson non homogène (NHPP)}
 
-Dans la quasi-totalité des systèmes de services réels (hôpitaux, centres d'appels, transports, serveurs web), le taux d'arrivée n'est pas constant mais varie fortement avec l'heure de la journée : on parle de **processus de Poisson non homogène** (\emph{Non-Homogeneous Poisson Process}, NHPP).
+Dans la quasi-totalité des systèmes de services réels (hôpitaux, centres d'appels, transports, serveurs web), le taux d'arrivée n'est pas constant mais varie fortement avec l'heure de la journée : on parle de \textbf{processus de Poisson non homogène} (\emph{Non-Homogeneous Poisson Process}, NHPP).
 
 \begin{definition}[Processus de Poisson non homogène -- NHPP]
 Un processus de comptage $(N(t))_{t \ge 0}$ est un processus de Poisson non homogène d'intensité (localement intégrable) $\lambda : [0, \infty) \to [0, \infty)$ si :
@@ -377,7 +340,7 @@ Un processus de comptage $(N(t))_{t \ge 0}$ est un processus de Poisson non homo
 \end{definition}
 
 \begin{remarque}[Le piège classique à éviter absolument !]
-Une erreur fréquente consiste à croire qu'à l'instant $T_{i-1}$, le temps jusqu'à la prochaine arrivée $A_i = T_i - T_{i-1}$ suit une loi exponentielle de taux $\lambda(T_{i-1})$. **C'est faux !** En effet, si $\lambda(t) = 0$ pendant la nuit et grimpe brusquement à $8\text{h}00$, figer le taux à $\lambda(T_{i-1})$ au milieu de la nuit empêcherait toute nouvelle arrivée indéfiniment. En réalité, la fonction de survie de $A_i$ conditionnellement à $T_{i-1} = t$ est $\Prob(A_i > a \mid T_{i-1} = t) = \Prob(N(t+a) - N(t) = 0) = \exp\!\bigl(-(\Lambda(t+a) - \Lambda(t))\bigr)$.
+Une erreur fréquente consiste à croire qu'à l'instant $T_{i-1}$, le temps jusqu'à la prochaine arrivée $A_i = T_i - T_{i-1}$ suit une loi exponentielle de taux $\lambda(T_{i-1})$. \textbf{C'est faux !} En effet, si $\lambda(t) = 0$ pendant la nuit et grimpe brusquement à $8\text{h}00$, figer le taux à $\lambda(T_{i-1})$ au milieu de la nuit empêcherait toute nouvelle arrivée indéfiniment. En réalité, la fonction de survie de $A_i$ conditionnellement à $T_{i-1} = t$ est $\Prob(A_i > a \mid T_{i-1} = t) = \Prob(N(t+a) - N(t) = 0) = \exp\!\bigl(-(\Lambda(t+a) - \Lambda(t))\bigr)$.
 \end{remarque}
 
 Deux méthodes exactes permettent de générer les instants d'arrivée $T_1, T_2, \dots$ d'un NHPP :
@@ -392,7 +355,7 @@ Cette méthode est idéale lorsque $\lambda(t)$ est constante par morceaux (par 
 \paragraph{Méthode 2 : Algorithme d'amincissement (\emph{thinning}) de Lewis et Shedler (1979).}
 Lorsque $\lambda(t)$ est une fonction continue générale bornée sur l'horizon $[0, T]$ par un majorant $\lambda^* \ge \sup_{t \in [0, T]} \lambda(t)$, on génère des arrivées candidates selon un processus de Poisson homogène de taux majorant $\lambda^*$, puis on accepte (conserve) une arrivée candidate survenant à l'instant $t$ avec la probabilité $\lambda(t)/\lambda^*$.
 
-\begin{algorithme}[Amincissement (\emph{thinning}) de Lewis-Shedler pour un NHPP sur $[0, T]$]
+\begin{algorithme}[{Amincissement (\emph{thinning}) de Lewis-Shedler pour un NHPP sur $[0, T]$}]
 \label{alg:lewis_shedler}
 Soit $\lambda^* = \sup_{t \in [0, T]} \lambda(t) < \infty$. Initialiser l'horloge candidate $t = 0$ et le compteur $i = 0$.
 \begin{enumerate}[label=\textbf{Étape \arabic* :}]
@@ -408,23 +371,7 @@ Soit $\lambda^* = \sup_{t \in [0, T]} \lambda(t) < \infty$. Initialiser l'horlog
 Le processus ponctuel des instants acceptés $(T_1, T_2, \dots)$ par l'algorithme~\ref{alg:lewis_shedler} sur $[0, T]$ est un processus de Poisson non homogène d'intensité $\lambda(t)$.
 \end{theoreme}
 
-\begin{proof}
-Soit $(N^*(t))_{t \in [0,T]}$ le processus de Poisson homogène de taux $\lambda^*$ qui génère les candidats, et notons $N(t)$ le nombre de candidats acceptés dans $(0, t]$.
-\begin{enumerate}[label=\arabic*.]
-    \item \emph{Accroissements indépendants :} comme $N^*$ est à accroissements indépendants sur des intervalles disjoints et que la décision d'acceptation $U_2 \le \lambda(t)/\lambda^*$ en un instant candidat $t$ ne dépend que de $t$ et d'un tirage uniforme indépendant, les nombres d'arrivées acceptées sur des intervalles disjoints sont indépendants.
-    \item \emph{Loi de Poisson sur $(s, t]$ :} conditionnellement à $N^*(t) - N^*(s) = n$, les $n$ instants candidats dans $(s, t]$ sont distribués comme $n$ variables i.i.d.\ uniformes sur $(s, t]$, de densité $\frac{1}{t - s}$. Un tel candidat aléatoire $S \sim \mathcal{U}(s, t)$ est donc accepté avec la probabilité inconditionnelle :
-    \[
-    p_{s,t} = \int_s^t \frac{\lambda(u)}{\lambda^*} \frac{\dd u}{t - s} = \frac{\Lambda(t) - \Lambda(s)}{\lambda^*(t - s)}.
-    \]
-    Par conséquent, conditionnellement à $N^*(t) - N^*(s) = n$, le nombre d'arrivées acceptées $N(t) - N(s)$ suit une loi binomiale $\mathrm{Bin}(n, p_{s,t})$. Comme $N^*(t) - N^*(s) \sim \mathcal{P}\bigl(\lambda^*(t - s)\bigr)$, un calcul classique de mélange Poisson-binomial donne pour tout $k \in \N$ :
-    \begin{align*}
-    \Prob\bigl(N(t) - N(s) = k\bigr)
-    &= \sum_{n=k}^\infty \binom{n}{k} p_{s,t}^k (1 - p_{s,t})^{n-k} e^{-\lambda^*(t-s)} \frac{\bigl[\lambda^*(t-s)\bigr]^n}{n!} \\
-    &= e^{-\lambda^*(t-s) p_{s,t}} \frac{\bigl[\lambda^*(t-s) p_{s,t}\bigr]^k}{k!} = e^{-(\Lambda(t)-\Lambda(s))} \frac{\bigl(\Lambda(t)-\Lambda(s)\bigr)^k}{k!},
-    \end{align*}
-    ce qui prouve que $N(t) - N(s) \sim \mathcal{P}\bigl(\Lambda(t) - \Lambda(s)\bigr)$. \qedhere
-\end{enumerate}
-\end{proof}
+\paragraph{Intuition et vérification.} On supprime au hasard une partie des arrivées d'un processus de Poisson homogène, avec une probabilité qui ne dépend que de l'instant : ce qui reste est encore poissonnien, avec un taux réduit d'un facteur $\lambda(t)/\lambda^*$. \voirannexe{sec:annexe-ch06} La section suivante vérifie, heure par heure, que le nombre moyen d'arrivées simulées coïncide avec $\Lambda(t) - \Lambda(s)$.
 
 \begin{figure}[htbp]
 \centering
@@ -466,11 +413,122 @@ Soit $(N^*(t))_{t \in [0,T]}$ le processus de Poisson homogène de taux $\lambda
 \label{fig:thinning_nhpp}
 \end{figure}
 
-\subsection{Implémentation d'un générateur NHPP dans \texttt{ConcurrentSim.jl}}
+\subsection{Implémentation d'un générateur NHPP dans \texttt{ConcurrentSim.jl} : la charge diurne d'un service web}
 
-Dans un simulateur à événements discrets orienté processus comme \texttt{ConcurrentSim.jl}, l'algorithme de Lewis-Shedler s'intègre avec une élégance remarquable dans une fonction \texttt{@resumable} : chaque délai inter-candidat $dt = -\ln(U_1)/\lambda^*$ correspond simplement à un \texttt{@yield timeout(sim, dt)}, et un processus client n'est instancié via \texttt{@process} que lorsque le test d'amincissement $U_2 \le \lambda(\mathrm{now}(sim))/\lambda^*$ réussit ! Le listing~\ref{lst:nhpp_concurrentsim} en donne l'implémentation complète.
+Dans un simulateur orienté processus, l'algorithme de Lewis-Shedler s'écrit naturellement dans une fonction \texttt{@resumable} : chaque délai entre candidats est un \texttt{@yield timeout(sim, dt)}, et une requête n'est créée (\texttt{@process}) que si le test d'amincissement réussit à l'instant \texttt{now(sim)}.
 
-\begin{lstlisting}[caption={Générateur d'arrivées NHPP par amincissement dans \texttt{ConcurrentSim.jl}.}, label={lst:nhpp_concurrentsim}]
+Le service web du fil rouge reçoit $\lambda(t) = 20 + 15 \sin\bigl(2\pi(t/60 - 8)/24\bigr)$ requêtes par minute ($t$ en minutes) : un creux de $5$ requêtes par minute vers 2~h et une pointe de $35$ vers 14~h, pour $\Lambda(1440) = 28\,800$ requêtes par jour. Quatre serveurs traitent chacun $10$ requêtes par minute en moyenne (durée $\mathrm{Gamma}(2;\ 0{,}05)$ minute, soit $6$ secondes). Le listing~\ref{lst:nhpp_concurrentsim} enregistre les arrivées et les attentes heure par heure.
+
+\begin{lstlisting}[caption={Charge diurne d'un service web : arrivées NHPP par amincissement dans \texttt{ConcurrentSim.jl}.}, label={lst:nhpp_concurrentsim}]
+using ConcurrentSim, ResumableFunctions, RandomDataStreams, Distributions, Statistics, Printf
+
+taux_web(t) = 20.0 + 15.0 * sin(2pi * (t / 60 - 8) / 24)   # requêtes par minute
+const LAMBDA_MAX_WEB = 35.0                                   # majorant exact
+
+@resumable function requete_web(sim::Simulation, serveurs::Resource, rng_srv,
+                                attentes::Vector{Vector{Float64}})
+    t_arr = now(sim)
+    @yield request(serveurs)
+    push!(attentes[floor(Int, t_arr / 60) + 1], now(sim) - t_arr)   # attente par heure
+    @yield timeout(sim, rand(rng_srv, Gamma(2.0, 0.05)))              # 6 s en moyenne
+    @yield release(serveurs)
+end
+
+@resumable function source_diurne(sim::Simulation, serveurs::Resource, rng_arr, rng_srv,
+                                  attentes, arrivees::Vector{Int})
+    loi_cand = Exponential(1 / LAMBDA_MAX_WEB)
+    while true
+        @yield timeout(sim, rand(rng_arr, loi_cand))     # candidat du processus majorant
+        t = now(sim)
+        t >= 1440 && continue
+        if rand(rng_arr) <= taux_web(t) / LAMBDA_MAX_WEB  # amincissement
+            arrivees[floor(Int, t / 60) + 1] += 1
+            @process requete_web(sim, serveurs, rng_srv, attentes)
+        end
+    end
+end
+
+function journee_web(c, fa, fs)
+    sim = Simulation()
+    serveurs = Resource(sim, c)
+    attentes = [Float64[] for _ in 1:24]
+    arrivees = zeros(Int, 24)
+    @process source_diurne(sim, serveurs, fa, fs, attentes, arrivees)
+    run(sim, 1440.0)
+    return arrivees, [isempty(a) ? 0.0 : mean(a) for a in attentes]
+end
+# 20 journées (un sous-flux par journée), 4 serveurs :
+# Arrivées par jour : 28782.7 (théorique 28800.0)
+#    2 h- 3 h :  313.1 arrivées (théorique  310.2) | attente moyenne   0.00 s
+#    8 h- 9 h : 1316.5 arrivées (théorique 1317.1) | attente moyenne   0.60 s
+#   14 h-15 h : 2098.2 arrivées (théorique 2089.8) | attente moyenne   7.26 s
+#   20 h-21 h : 1078.2 arrivées (théorique 1082.9) | attente moyenne   0.28 s
+\end{lstlisting}
+
+Les comptes horaires coïncident avec $\Lambda(t) - \Lambda(s)$, ce qui vérifie l'amincissement. Le résultat illustre surtout un piège de dimensionnement : en moyenne sur la journée, l'utilisation n'est que de $50\,\%$ et l'attente est négligeable ; à la pointe, l'utilisation monte à $87{,}5\,\%$ et l'attente moyenne dépasse $7$ secondes. Un modèle à taux constant, calibré sur la moyenne journalière, aurait conclu à tort que deux ou trois serveurs suffisent.
+
+%==============================================================================
+\section{Exercices}
+%==============================================================================
+
+\begin{exercice}[Inversion de lois continues et lois tronquées]
+\begin{enumerate}[label=\alph*)]
+    \item La loi logistique standard possède la densité $f(x) = \frac{e^{-x}}{(1 + e^{-x})^2}$ sur $\R$. Calculez sa fonction de répartition $F(x)$ et déduisez-en la formule explicite de génération par inversion $X = F^{-1}(U)$.
+    \item Soit $X$ une variable aléatoire de fonction de répartition $F$ et d'inverse généralisée $F^{-1}$. On s'intéresse à la loi de $X$ \emph{tronquée à l'intervalle $[a, b]$} (avec $F(a) < F(b)$), dont la fonction de répartition est $F_{[a,b]}(x) = \frac{F(x) - F(a)}{F(b) - F(a)}$ pour $x \in [a, b]$. Démontrez que l'on peut générer $Y \sim F_{[a,b]}$ par une unique inversion via :
+    \[
+    Y = F^{-1}\!\Bigl( F(a) + \bigl(F(b) - F(a)\bigr) U \Bigr), \qquad U \sim \mathcal{U}(0,1).
+    \]
+    \item Application : écrivez une formule d'inversion directe pour générer une loi exponentielle $\mathrm{Exp}(\lambda)$ tronquée à $[0, \tau]$, et comparez son coût à une méthode de rejet naïf lorsque $\lambda \tau = 0{,}01$.
+\end{enumerate}
+\end{exercice}
+
+\begin{exercice}[Acceptation-rejet pour une loi Gamma $\mathrm{Gamma}(\alpha, 1)$ avec $\alpha > 1$]
+On souhaite générer $X \sim \mathrm{Gamma}(\alpha, 1)$ de densité $f(x) = \frac{1}{\Gamma(\alpha)} x^{\alpha - 1} e^{-x}$ ($x > 0$) pour $\alpha > 1$ en utilisant comme densité instrumentale une loi exponentielle de même moyenne $\mu = \alpha$, soit $g(x) = \frac{1}{\alpha} e^{-x/\alpha}$.
+\begin{enumerate}[label=\alph*)]
+    \item Calculez le rapport $f(x)/g(x)$ et déterminez la constante optimale $c^*(\alpha) = \sup_{x > 0} \frac{f(x)}{g(x)}$ en fonction de $\alpha$.
+    \item Écrivez explicitement le test d'acceptation $U \le \frac{f(Y)}{c^*(\alpha) g(Y)}$.
+    \item À l'aide de la formule de Stirling $\Gamma(\alpha) \sim \sqrt{2\pi/\alpha}\, (\alpha/e)^\alpha$, déterminez le comportement asymptotique de $c^*(\alpha)$ lorsque $\alpha \to \infty$. Pourquoi cette enveloppe exponentielle devient-elle inefficace pour $\alpha$ grand, contrairement à l'algorithme de Marsaglia-Tsang ?
+\end{enumerate}
+\end{exercice}
+
+\begin{exercice}[Vecteurs log-normaux corrélés : temps de calcul et accès disque]
+Chaque requête d'un service web consomme un temps de calcul $S_1$ puis un temps d'accès au stockage $S_2$, positivement corrélés (les grosses requêtes sont longues aux deux étapes). On modélise $(S_1, S_2) = (\exp(Y_1), \exp(Y_2))$ où $(Y_1, Y_2)^\top \sim \mathcal{N}_2(\bm{\mu}, \bm{\Sigma})$ avec $\bm{\mu} = (1{,}0,\, 0{,}5)^\top$, $\Var(Y_1) = 0{,}64$, $\Var(Y_2) = 0{,}36$ et $\Corr(Y_1, Y_2) = \rho \in (-1, 1)$.
+\begin{enumerate}[label=\alph*)]
+    \item Écrivez la matrice de covariance $\bm{\Sigma}$ en fonction de $\rho$ et calculez analytiquement sa factorisation de Cholesky $\bm{\Sigma} = \bm{L} \bm{L}^\top$.
+    \item Montrez que pour toute variable $Y \sim \mathcal{N}(\mu, \sigma^2)$, on a $\E[e^Y] = e^{\mu + \sigma^2/2}$, et exprimez la variance du temps de traitement total $T = S_1 + S_2$ en fonction de $\rho$.
+    \item Implémentez en Julia la génération de $10^5$ couples $(S_1, S_2)$ pour $\rho = 0$ puis $\rho = 0{,}8$, et comparez le quantile à $95\,\%$ de $T = S_1 + S_2$.
+\end{enumerate}
+\end{exercice}
+
+\begin{exercice}[Processus de Poisson non homogène : amincissement par morceaux vs inversion]
+Considérons un NHPP sur $[0, 10]$ d'intensité affine $\lambda(t) = 2 + 3t$.
+\begin{enumerate}[label=\alph*)]
+    \item Calculez la fonction de valeur moyenne $\Lambda(t) = \int_0^t \lambda(u) \dd u$ et son inverse explicite $\Lambda^{-1}(v)$ pour $v \ge 0$. Déduisez-en un algorithme par inversion qui génère chaque arrivée sans aucun rejet.
+    \item Si l'on applique l'algorithme de Lewis-Shedler avec un plafond constant $\lambda^* = \sup_{t \in [0,10]} \lambda(t) = 32$, quelle est la proportion moyenne de candidats acceptés sur $[0, 10]$ ? Comment l'amincissement par morceaux (découpage en sous-intervalles de longueur $2$) permet-il d'augmenter ce taux d'acceptation ?
+\end{enumerate}
+\end{exercice}
+
+\begin{exercice}[Dimensionner pour la pointe]
+Reprendre le listing~\ref{lst:nhpp_concurrentsim}.
+\begin{enumerate}[label=\alph*)]
+    \item Pour $c \in \{3, 4, 5, 6\}$ serveurs, estimer sur $20$ journées l'attente moyenne sur la journée et l'attente moyenne entre 13~h et 16~h.
+    \item Quel est le plus petit $c$ qui garantit une attente moyenne inférieure à $1$ seconde à toute heure ? Comparer avec le $c$ obtenu par un modèle $M/M/c$ à taux constant égal à la moyenne journalière ($20$ requêtes par minute).
+    \item Proposer une politique de mise à l'échelle automatique (nombre de serveurs variant par tranche horaire) et estimer le nombre de serveurs-heures économisés.
+\end{enumerate}
+\end{exercice}
+
+%==============================================================================
+\section{Matériel supplémentaire}
+\label{sec:supp-ch06}
+%==============================================================================
+
+\supplementaire
+
+\subsection{Arrivées non homogènes aux urgences hospitalières}
+
+Le même générateur s'applique aux arrivées d'un service d'urgences, dont l'intensité horaire $\lambda(t) = 10 + 8 \sin\bigl(2\pi(t - 8)/24\bigr)$ patients par heure ($t$ en heures) culmine en après-midi. Sur $200$ journées simulées avec $4$ médecins, le nombre moyen d'arrivées vaut $239{,}2$, pour $\Lambda(24) = 240$ (code dans le notebook de la semaine). Attention : seuls $233{,}3$ patients en moyenne sont pris en charge avant 24~h ; compter les patients servis au lieu des arrivées, ou moyenner les attentes des seuls patients servis, introduit un biais de censure (chapitre~10).
+
+\begin{lstlisting}[caption={Arrivées NHPP aux urgences, par amincissement, dans \texttt{ConcurrentSim.jl}.}, label={lst:supp_nhpp_urgences}]
 using ConcurrentSim, ResumableFunctions, Random, RandomDataStreams, Distributions, Printf
 
 # Fonction d'intensité horaire (ex. urgences hospitalières sur 24h, t en heures)
@@ -519,31 +577,9 @@ run(sim, 24.0)
         length(attentes), sum(attentes) / length(attentes))
 \end{lstlisting}
 
-%==============================================================================
-\section{Exercices}
-%==============================================================================
+\subsection{Exercice supplémentaire}
 
-\begin{exercice}[Inversion de lois continues et lois tronquées]
-\begin{enumerate}[label=\alph*)]
-    \item La loi logistique standard possède la densité $f(x) = \frac{e^{-x}}{(1 + e^{-x})^2}$ sur $\R$. Calculez sa fonction de répartition $F(x)$ et déduisez-en la formule explicite de génération par inversion $X = F^{-1}(U)$.
-    \item Soit $X$ une variable aléatoire de fonction de répartition $F$ et d'inverse généralisée $F^{-1}$. On s'intéresse à la loi de $X$ \emph{tronquée à l'intervalle $[a, b]$} (avec $F(a) < F(b)$), dont la fonction de répartition est $F_{[a,b]}(x) = \frac{F(x) - F(a)}{F(b) - F(a)}$ pour $x \in [a, b]$. Démontrez que l'on peut générer $Y \sim F_{[a,b]}$ par une unique inversion via :
-    \[
-    Y = F^{-1}\!\Bigl( F(a) + \bigl(F(b) - F(a)\bigr) U \Bigr), \qquad U \sim \mathcal{U}(0,1).
-    \]
-    \item Application : écrivez une formule d'inversion directe pour générer une loi exponentielle $\mathrm{Exp}(\lambda)$ tronquée à $[0, \tau]$, et comparez son coût à une méthode de rejet naïf lorsque $\lambda \tau = 0{,}01$.
-\end{enumerate}
-\end{exercice}
-
-\begin{exercice}[Acceptation-rejet pour une loi Gamma $\mathrm{Gamma}(\alpha, 1)$ avec $\alpha > 1$]
-On souhaite générer $X \sim \mathrm{Gamma}(\alpha, 1)$ de densité $f(x) = \frac{1}{\Gamma(\alpha)} x^{\alpha - 1} e^{-x}$ ($x > 0$) pour $\alpha > 1$ en utilisant comme densité instrumentale une loi exponentielle de même moyenne $\mu = \alpha$, soit $g(x) = \frac{1}{\alpha} e^{-x/\alpha}$.
-\begin{enumerate}[label=\alph*)]
-    \item Calculez le rapport $f(x)/g(x)$ et déterminez la constante optimale $c^*(\alpha) = \sup_{x > 0} \frac{f(x)}{g(x)}$ en fonction de $\alpha$.
-    \item Écrivez explicitement le test d'acceptation $U \le \frac{f(Y)}{c^*(\alpha) g(Y)}$.
-    \item À l'aide de la formule de Stirling $\Gamma(\alpha) \sim \sqrt{2\pi/\alpha}\, (\alpha/e)^\alpha$, déterminez le comportement asymptotique de $c^*(\alpha)$ lorsque $\alpha \to \infty$. Pourquoi cette enveloppe exponentielle devient-elle inefficace pour $\alpha$ grand, contrairement à l'algorithme de Marsaglia-Tsang ?
-\end{enumerate}
-\end{exercice}
-
-\begin{exercice}[Vecteurs log-normaux corrélés pour la durée de service et le suivi]
+\begin{exercice}[Centre de support : durée d'appel et travail post-appel]
 Dans un centre de support technique, chaque appel nécessite une durée de conversation $S_1$ et une durée de travail administratif post-appel $S_2$. On modélise $(S_1, S_2) = (\exp(Y_1), \exp(Y_2))$ où $(Y_1, Y_2)^\top \sim \mathcal{N}_2(\bm{\mu}, \bm{\Sigma})$ avec $\bm{\mu} = (1{,}0,\, 0{,}5)^\top$, $\Var(Y_1) = 0{,}64$, $\Var(Y_2) = 0{,}36$ et $\Corr(Y_1, Y_2) = \rho \in (-1, 1)$.
 \begin{enumerate}[label=\alph*)]
     \item Écrivez la matrice de covariance $\bm{\Sigma}$ en fonction de $\rho$ et calculez analytiquement sa factorisation de Cholesky $\bm{\Sigma} = \bm{L} \bm{L}^\top$.
@@ -552,10 +588,77 @@ Dans un centre de support technique, chaque appel nécessite une durée de conve
 \end{enumerate}
 \end{exercice}
 
-\begin{exercice}[Processus de Poisson non homogène : amincissement par morceaux vs inversion]
-Considérons un NHPP sur $[0, 10]$ d'intensité affine $\lambda(t) = 2 + 3t$.
-\begin{enumerate}[label=\alph*)]
-    \item Calculez la fonction de valeur moyenne $\Lambda(t) = \int_0^t \lambda(u) \dd u$ et son inverse explicite $\Lambda^{-1}(v)$ pour $v \ge 0$. Déduisez-en un algorithme par inversion qui génère chaque arrivée sans aucun rejet.
-    \item Si l'on applique l'algorithme de Lewis-Shedler avec un plafond constant $\lambda^* = \sup_{t \in [0,10]} \lambda(t) = 32$, quelle est la proportion moyenne de candidats acceptés sur $[0, 10]$ ? Comment l'amincissement par morceaux (découpage en sous-intervalles de longueur $2$) permet-il d'augmenter ce taux d'acceptation ?
+%==============================================================================
+\section{Annexe : démonstrations}
+\label{sec:annexe-ch06}
+%==============================================================================
+
+\annexepreuves
+
+\begin{proof}[Démonstration du théorème~\ref{thm:inversion}]
+Montrons que pour tout $u \in (0,1)$ et tout $x \in \R$, on a l'équivalence fondamentale :
+\begin{equation}
+\label{eq:galois_inversion}
+F^{-1}(u) \le x \iff u \le F(x).
+\end{equation}
+Posons $A_u = \{y \in \R : F(y) \ge u\}$, de sorte que $F^{-1}(u) = \inf A_u$.
+\begin{itemize}
+    \item ($\Leftarrow$) Si $u \le F(x)$, alors $x \in A_u$. Par définition de la borne inférieure d'un ensemble, $\inf A_u \le x$, c'est-à-dire $F^{-1}(u) \le x$.
+    \item ($\Rightarrow$) Réciproquement, supposons $F^{-1}(u) = \inf A_u \le x$. Par caractérisation de la borne inférieure, il existe une suite décroissante $(y_n)_{n \ge 1}$ d'éléments de $A_u$ qui converge vers $\inf A_u$ par valeurs supérieures. Pour tout $n$, comme $y_n \in A_u$, on a $F(y_n) \ge u$. En passant à la limite lorsque $n \to \infty$ et en utilisant la continuité à droite de la fonction de répartition $F$, on obtient $F(F^{-1}(u)) \ge u$. Enfin, comme $F^{-1}(u) \le x$ et que $F$ est croissante, on a $F(x) \ge F(F^{-1}(u)) \ge u$.
+\end{itemize}
+L'équivalence~\eqref{eq:galois_inversion} étant établie pour tout $u \in (0,1)$, il suffit de prendre la probabilité pour $U \sim \mathcal{U}(0,1)$ :
+\[
+\Prob\bigl(F^{-1}(U) \le x\bigr) = \Prob\bigl(U \le F(x)\bigr) = F(x),
+\]
+puisque $F(x) \in [0,1]$ et $\Prob(U \le v) = v$ pour tout $v \in [0,1]$.
+\end{proof}
+
+\begin{proof}[Démonstration du théorème~\ref{thm:acceptation_rejet}]
+Notons $A = \left\{ U \le \frac{f(Y)}{c\,g(Y)} \right\}$ l'événement d'acceptation lors d'un essai donné. Conditionnellement à $Y = y$ (avec $g(y) > 0$), comme $U \sim \mathcal{U}(0,1)$ est indépendant de $Y$ et que $\frac{f(y)}{c\,g(y)} \in [0,1]$ d'après~\eqref{eq:condition_enveloppe}, on a :
+\[
+\Prob(A \mid Y = y) = \frac{f(y)}{c\,g(y)}.
+\]
+Par la formule des probabilités totales (intégration par rapport à la densité $g(y)$ de $Y$), la probabilité inconditionnelle d'acceptation pour tout ensemble mesurable $B \subseteq \R^d$ est :
+\[
+\Prob(Y \in B \text{ et } A) = \int_B \Prob(A \mid Y = y)\, g(y) \dd y = \int_B \frac{f(y)}{c\,g(y)} g(y) \dd y = \frac{1}{c} \int_B f(y) \dd y.
+\]
+En prenant $B = \R^d$, comme $\int_{\R^d} f(y) \dd y = 1$, on obtient immédiatement $\Prob(A) = 1/c$, ce qui démontre (i). Comme les essais successifs $(Y_k, U_k)_{k \ge 1}$ sont indépendants et identiquement distribués avec probabilité de succès $1/c$ à chaque essai, le rang du premier succès $N = \inf\{k \ge 1 : U_k \le f(Y_k)/(c\,g(Y_k))\}$ suit une loi géométrique de paramètre $1/c$, d'espérance $\E[N] = c$, ce qui établit (ii). Enfin, par indépendance des essais, la loi de la valeur acceptée $X$ coïncide avec la loi de $Y$ conditionnellement à l'événement d'acceptation $A$ :
+\[
+\Prob(X \in B) = \Prob(Y \in B \mid A) = \frac{\Prob(Y \in B \text{ et } A)}{\Prob(A)} = \frac{\frac{1}{c} \int_B f(y) \dd y}{1/c} = \int_B f(y) \dd y,
+\]
+pour tout borélien $B \subseteq \R^d$. Ainsi, $X$ admet bien la densité $f$, ce qui prouve (iii).
+\end{proof}
+
+\begin{proof}[Justification de la transformation de Box-Muller]
+Soient $(Z_1, Z_2)$ deux variables aléatoires indépendantes suivant $\mathcal{N}(0,1)$. Leur densité conjointe dans $\R^2$ est $\frac{1}{2\pi} \exp\!\bigl(-(z_1^2 + z_2^2)/2\bigr)$. En passant en coordonnées polaires $(Z_1, Z_2) = (R \cos\Theta, R \sin\Theta)$, le jacobien vaut $r$, d'où :
+\[
+f_{R^2, \Theta}(s, \theta) = \left( \frac{1}{2} e^{-s/2} \ind_{(0,\infty)}(s) \right) \left( \frac{1}{2\pi} \ind_{(0,2\pi)}(\theta) \right).
+\]
+Ainsi, $R^2 = Z_1^2 + Z_2^2 \sim \mathrm{Exp}(1/2) \stackrel{d}{=} -2\ln U_1$ et $\Theta \sim \mathcal{U}(0, 2\pi) \stackrel{d}{=} 2\pi U_2$ sont indépendantes !
+Comme $-2\ln U_1$ suit la loi exponentielle de moyenne $2$ et $2\pi U_2$ la loi uniforme sur $(0, 2\pi)$, indépendamment, le couple $(\sqrt{-2\ln U_1}\cos 2\pi U_2, \sqrt{-2\ln U_1}\sin 2\pi U_2)$ a la loi de $(Z_1, Z_2)$.
+\end{proof}
+
+\begin{proof}[Démonstration de la proposition~\ref{prop:cholesky_mvn}]
+Toute transformation affine d'un vecteur gaussien est un vecteur gaussien. Il suffit donc de vérifier son espérance et sa matrice de covariance :
+\[
+\E[\bm{X}] = \bm{\mu} + \bm{L} \E[\bm{Z}] = \bm{\mu}, \qquad \Cov(\bm{X}) = \bm{L} \Cov(\bm{Z}) \bm{L}^\top = \bm{L} \bm{I}_d \bm{L}^\top = \bm{L} \bm{L}^\top = \bm{\Sigma}.
+\]
+\end{proof}
+
+\begin{proof}[Démonstration du théorème~\ref{thm:lewis_shedler}]
+Soit $(N^*(t))_{t \in [0,T]}$ le processus de Poisson homogène de taux $\lambda^*$ qui génère les candidats, et notons $N(t)$ le nombre de candidats acceptés dans $(0, t]$.
+\begin{enumerate}[label=\arabic*.]
+    \item \emph{Accroissements indépendants :} comme $N^*$ est à accroissements indépendants sur des intervalles disjoints et que la décision d'acceptation $U_2 \le \lambda(t)/\lambda^*$ en un instant candidat $t$ ne dépend que de $t$ et d'un tirage uniforme indépendant, les nombres d'arrivées acceptées sur des intervalles disjoints sont indépendants.
+    \item \emph{Loi de Poisson sur $(s, t]$ :} conditionnellement à $N^*(t) - N^*(s) = n$, les $n$ instants candidats dans $(s, t]$ sont distribués comme $n$ variables i.i.d.\ uniformes sur $(s, t]$, de densité $\frac{1}{t - s}$. Un tel candidat aléatoire $S \sim \mathcal{U}(s, t)$ est donc accepté avec la probabilité inconditionnelle :
+    \[
+    p_{s,t} = \int_s^t \frac{\lambda(u)}{\lambda^*} \frac{\dd u}{t - s} = \frac{\Lambda(t) - \Lambda(s)}{\lambda^*(t - s)}.
+    \]
+    Par conséquent, conditionnellement à $N^*(t) - N^*(s) = n$, le nombre d'arrivées acceptées $N(t) - N(s)$ suit une loi binomiale $\mathrm{Bin}(n, p_{s,t})$. Comme $N^*(t) - N^*(s) \sim \mathcal{P}\bigl(\lambda^*(t - s)\bigr)$, un calcul classique de mélange Poisson-binomial donne pour tout $k \in \N$ :
+    \begin{align*}
+    \Prob\bigl(N(t) - N(s) = k\bigr)
+    &= \sum_{n=k}^\infty \binom{n}{k} p_{s,t}^k (1 - p_{s,t})^{n-k} e^{-\lambda^*(t-s)} \frac{\bigl[\lambda^*(t-s)\bigr]^n}{n!} \\
+    &= e^{-\lambda^*(t-s) p_{s,t}} \frac{\bigl[\lambda^*(t-s) p_{s,t}\bigr]^k}{k!} = e^{-(\Lambda(t)-\Lambda(s))} \frac{\bigl(\Lambda(t)-\Lambda(s)\bigr)^k}{k!},
+    \end{align*}
+    ce qui prouve que $N(t) - N(s) \sim \mathcal{P}\bigl(\Lambda(t) - \Lambda(s)\bigr)$. \qedhere
 \end{enumerate}
-\end{exercice}
+\end{proof}

@@ -1,7 +1,7 @@
 \chapter{Simulation à événements discrets (SED) : approche par événements vs approche par processus}
 \label{chap:sed_evenements_processus}
 
-Alors que la simulation de Monte-Carlo étudiée au chapitre précédent s'intéresse à des modèles statiques où le temps n'intervient pas dans la logique d'exécution, la majorité des systèmes opérationnels (centres d'appels, hôpitaux, ateliers de fabrication, réseaux informatiques, chaînes logistiques) évoluent dynamiquement au fil du temps au gré d'interactions entre entités et ressources limitées. Ce chapitre présente le formalisme mathématique et algorithmique de la \textbf{simulation à événements discrets} (SED), puis compare les deux grands paradigmes d'implémentation logicielle : l'approche \emph{orientée événements} (\emph{event-scheduling}) et l'approche \emph{orientée processus} (\emph{process-interaction}) rendue possible en Julia par les coroutines de \texttt{ResumableFunctions.jl}.
+Alors que la simulation de Monte-Carlo étudiée au chapitre précédent s'intéresse à des modèles statiques où le temps n'intervient pas dans la logique d'exécution, la plupart des systèmes informatiques (serveurs web, réseaux, ordonnanceurs de processus, grappes de calcul) évoluent au fil du temps au gré d'interactions entre entités (requêtes, paquets, tâches) et ressources limitées (processeurs, liens, mémoire tampon). Ce chapitre présente le formalisme de la \textbf{simulation à événements discrets} (SED) et la structure de données au cœur de tout moteur, la liste d'événements futurs, dont on compare plusieurs implémentations par la complexité et par la mesure. Il compare ensuite les deux grands paradigmes d'implémentation logicielle : l'approche \emph{orientée événements} (\emph{event-scheduling}) et l'approche \emph{orientée processus} (\emph{process-interaction}) rendue possible en Julia par les coroutines de \texttt{ResumableFunctions.jl}.
 
 \section{Formalisme d'un système à événements discrets}
 
@@ -109,6 +109,76 @@ Soit $m$ le nombre moyen d'événements simultanément présents dans l'échéan
 Pour garantir un ordre déterministe parfait en cas d'égalité de dates ($t_{e_i} = t_{e_j}$), chaque événement reçoit un identifiant entier auto-incrémenté $\mathrm{id}_e \in \N$, et la relation d'ordre lexicographique compare les couples $(t_e, \mathrm{id}_e)$ (politique FIFO à date égale).
 \end{proposition}
 
+\subsection{Choisir la structure de la FEL : la file calendrier et la mesure}
+\label{sec:file_calendrier}
+
+Le tas binaire n'est pas la seule structure possible. La \textbf{file calendrier} (\emph{calendar queue}, Brown 1988) range les événements comme les rendez-vous d'un agenda : elle comporte $B$ seaux (les « jours »), de largeur $w$ chacun, et l'événement de date $t$ est placé dans le seau $\lfloor t/w \rfloor \bmod B$, trié à l'intérieur de son seau. Pour extraire le minimum, on parcourt les jours dans l'ordre à partir du jour courant, et l'on prend le premier événement dont la date tombe dans l'« année » courante. Si $w$ est de l'ordre de l'écart moyen entre deux événements consécutifs et $B$ de l'ordre de $m$, chaque seau contient $\mathcal{O}(1)$ événements et les deux opérations coûtent $\mathcal{O}(1)$ en moyenne. Les implémentations réelles redimensionnent le calendrier ($B$ et $w$) quand $m$ varie.
+
+\begin{lstlisting}[caption={File calendrier de taille fixe (sans redimensionnement).}, label={lst:file_calendrier}]
+struct Ev
+    date::Float64
+    id::Int
+end
+Base.isless(a::Ev, b::Ev) = (a.date < b.date) || (a.date == b.date && a.id < b.id)
+
+mutable struct FileCalendrier
+    seaux::Vector{Vector{Ev}}   # chaque seau trie par ordre decroissant (minimum en fin)
+    largeur::Float64            # largeur d'un seau (un "jour")
+    courant::Int                # seau courant
+    borne::Float64              # fin du jour courant
+    n::Int
+end
+FileCalendrier(B::Int, w::Float64) = FileCalendrier([Ev[] for _ in 1:B], w, 1, w, 0)
+seau(fc, t) = mod(floor(Int, t / fc.largeur), length(fc.seaux)) + 1
+
+function Base.push!(fc::FileCalendrier, e::Ev)
+    s = fc.seaux[seau(fc, e.date)]
+    insert!(s, searchsortedfirst(s, e; rev=true), e)
+    fc.n += 1
+    return fc
+end
+
+function Base.pop!(fc::FileCalendrier)
+    B = length(fc.seaux)
+    for _ in 1:B                          # au plus un tour de calendrier
+        s = fc.seaux[fc.courant]
+        if !isempty(s) && s[end].date < fc.borne
+            fc.n -= 1
+            return pop!(s)
+        end
+        fc.courant = fc.courant % B + 1   # jour suivant
+        fc.borne += fc.largeur
+    end
+    # annee vide : recherche directe du minimum (rare si w est bien choisi)
+    i = argmin(j -> isempty(fc.seaux[j]) ? Inf : fc.seaux[j][end].date, 1:B)
+    e = pop!(fc.seaux[i]); fc.n -= 1
+    fc.courant = i
+    fc.borne = (floor(e.date / fc.largeur) + 1) * fc.largeur
+    return e
+end
+\end{lstlisting}
+
+Pour comparer des structures de FEL, on utilise le \textbf{modèle hold} : la FEL contient $m$ événements, et l'on répète « extraire le minimum, puis insérer un événement à la date extraite plus une durée exponentielle ». Avant de mesurer quoi que ce soit, on \emph{teste} que les trois structures produisent exactement la même suite d'événements. Le tableau~\ref{tab:bench_fel} donne le temps moyen par opération mesuré dans le notebook de la semaine~2 (les valeurs exactes dépendent de la machine).
+
+\begin{table}[htbp]
+\centering
+\caption{Temps moyen d'une opération \emph{hold} (en nanosecondes) selon la taille $m$ de la FEL.}
+\label{tab:bench_fel}
+\begin{tabular}{rrrr}
+\toprule
+$m$ & tas binaire & liste triée & file calendrier \\
+\midrule
+$10$ & 31 & 48 & 64 \\
+$10^3$ & 56 & 98 & 62 \\
+$10^4$ & 70 & 523 & 76 \\
+$10^5$ & 90 & -- & 157 \\
+$10^6$ & 124 & -- & 382 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+La liste triée confirme son coût linéaire. Le tas croît lentement, comme $\log m$. La file calendrier est à peu près constante tant que ses données tiennent dans le cache du processeur, puis se dégrade : un million de petits tableaux dispersés en mémoire provoquent des défauts de cache que l'analyse asymptotique ignore. \textbf{Leçon :} la complexité guide le choix, mais seule la mesure tranche. Le tas binaire, simple et compact en mémoire, est le choix par défaut des moteurs comme \texttt{ConcurrentSim.jl}.
+
 \subsection{Statistiques à temps discret vs intégrales temporelles}
 
 Dans un SED, on distingue deux familles d'indicateurs statistiques :
@@ -150,9 +220,9 @@ Dans le paradigme orienté événements, le modélisateur décompose la dynamiqu
 \end{enumerate}
 \end{algorithme}
 
-\subsection{Application complète : la file d'attente $M/M/1$ en Julia pur}
+\subsection{Application complète : un serveur web $M/M/1$ en Julia pur}
 
-Considérons une file d'attente $M/M/1$ où les clients arrivent selon un processus de Poisson de taux $\lambda$ (temps inter-arrivées i.i.d.\ $\sim \mathrm{Exponential}(1/\lambda)$) et sont servis par un serveur unique selon la discipline FIFO avec des durées de service i.i.d.\ $\sim \mathrm{Exponential}(1/\mu)$. Lorsque l'intensité du trafic $\rho = \lambda/\mu < 1$, la chaîne de Markov à temps continu associée est ergodique et admet en régime stationnaire les formules analytiques classiques (et la loi de Little $L = \lambda W$, $L_q = \lambda W_q$) :
+Considérons un serveur web à un seul fil d'exécution : les requêtes HTTP (les « clients » de la file) arrivent selon un processus de Poisson, attendent dans une file FIFO, puis sont traitées une à la fois. C'est la file d'attente $M/M/1$ : les clients arrivent selon un processus de Poisson de taux $\lambda$ (temps inter-arrivées i.i.d.\ $\sim \mathrm{Exponential}(1/\lambda)$) et sont servis par un serveur unique selon la discipline FIFO avec des durées de service i.i.d.\ $\sim \mathrm{Exponential}(1/\mu)$. Lorsque l'intensité du trafic $\rho = \lambda/\mu < 1$, la chaîne de Markov à temps continu associée est ergodique et admet en régime stationnaire les formules analytiques classiques (et la loi de Little $L = \lambda W$, $L_q = \lambda W_q$) :
 \begin{equation}
     L = \frac{\rho}{1-\rho}, \qquad L_q = \frac{\rho^2}{1-\rho}, \qquad W = \frac{1}{\mu - \lambda}, \qquad W_q = \frac{\rho}{\mu - \lambda}.
     \label{eq:mm1_exact}
@@ -258,7 +328,7 @@ end
 
 \subsection{Limites de l'approche par événements et notion de processus}
 
-Bien que l'approche orientée événements soit très rapide à l'exécution, sa complexité cognitive explose dès que le parcours d'une entité comporte plusieurs étapes conditionnelles (par exemple : un patient passe au triage, attend un lit, reçoit un soin infirmier qui peut être interrompu par une urgence, attend un examen radiologique, puis revoit le médecin). Dans un moteur purement événementiel, l'histoire continue d'une entité est \textbf{fragmentée} entre une multitude de gestionnaires d'événements disjoints, et le programmeur doit sauvegarder manuellement tout le contexte local de chaque entité dans des structures de données globales.
+Bien que l'approche orientée événements soit très rapide à l'exécution, sa complexité cognitive explose dès que le parcours d'une entité comporte plusieurs étapes conditionnelles (par exemple : une requête passe par le répartiteur de charge, attend un fil d'exécution, interroge un cache, en cas d'échec attend une connexion à la base de données, peut expirer à chaque étape, puis renvoie sa réponse). Dans un moteur purement événementiel, l'histoire continue d'une entité est \textbf{fragmentée} entre une multitude de gestionnaires d'événements disjoints, et le programmeur doit sauvegarder manuellement tout le contexte local de chaque entité dans des structures de données globales.
 
 \begin{definition}[Approche orientée processus]
 Dans le paradigme \emph{orienté processus} (\emph{process-interaction}), on décrit le système du point de vue du \textbf{cycle de vie séquentiel} d'une entité active (appelée \emph{processus}). Un processus est écrit comme une fonction unique dont l'exécution peut se suspendre (\emph{yield}) lorsqu'elle attend l'écoulement d'un délai ou la disponibilité d'une ressource, puis reprendre exactement à l'instruction suivante lorsque l'événement attendu se réalise, en conservant toutes ses variables locales.
@@ -356,6 +426,8 @@ function (fsm::ChronometreFSM)(_arg::Any = nothing)
 end
 \end{lstlisting}
 
+\paragraph{Ce que génère réellement \texttt{@resumable}.} On peut inspecter le type produit par la macro avec \texttt{fieldnames} et \texttt{fieldtypes}. Pour la fonction \texttt{cycle\_client\_demo(id::Int, t\_arrivee::Float64)} du notebook, on obtient une \texttt{struct} mutable dont les champs sont \texttt{\_state::UInt8}, les arguments \texttt{id::Int64} et \texttt{t\_arrivee::Float64}, et les variables locales (\texttt{attente}, \texttt{sejour}, etc.) de type \texttt{Any}. La macro ne connaît pas le type des variables locales au moment où elle réécrit le code ; des champs \texttt{Any} empêchent le compilateur de spécialiser le code. Nous verrons au chapitre~\ref{chap:architecture_logicielle} qu'annoter le type des variables locales (\texttt{attente::Float64 = ...}) corrige ce problème.
+
 \begin{remarque}[Communication bidirectionnelle via \texttt{@yield}]
 Dans \texttt{ResumableFunctions.jl}, l'expression \texttt{val = @yield expr} est bidirectionnelle : lors de la suspension, la coroutine renvoie la valeur de \texttt{expr} à l'ordonnanceur (par exemple un événement sur lequel le processus souhaite attendre). Lorsque l'ordonnanceur reprend la coroutine en l'appelant avec un argument \texttt{fsm(resultat)}, cet argument devient la valeur de retour \texttt{val} de l'expression \texttt{@yield expr} ! C'est exactement ainsi que \texttt{ConcurrentSim.jl} transmet la valeur d'un événement ou lève une exception d'interruption au cœur d'un processus.
 \end{remarque}
@@ -388,7 +460,7 @@ Performance d'exécution & Maximale (aucune couche d'abstraction au-dessus du ta
 \section{Exercices}
 
 \begin{exercice}[Trajectoire manuelle et intégrales temporelles d'une file $G/G/1$]
-Les $5$ premiers clients d'un guichet unique (initialement vide à $t=0$) arrivent aux instants exacts $a_1 = 1$, $a_2 = 2$, $a_3 = 4$, $a_4 = 8$, $a_5 = 9$ (en minutes), et leurs durées de service respectives valent $s_1 = 4$, $s_2 = 2$, $s_3 = 3$, $s_4 = 2$, $s_5 = 1$.
+Les $5$ premières requêtes reçues par un serveur à un seul fil d'exécution (initialement vide à $t=0$) arrivent aux instants exacts $a_1 = 1$, $a_2 = 2$, $a_3 = 4$, $a_4 = 8$, $a_5 = 9$ (en minutes), et leurs durées de service respectives valent $s_1 = 4$, $s_2 = 2$, $s_3 = 3$, $s_4 = 2$, $s_5 = 1$.
 \begin{enumerate}
     \item Dresser la table complète d'évolution de l'échéancier (FEL) instant par instant jusqu'au départ du cinquième client : pour chaque événement traité, indiquer l'horloge $t$, le type d'événement, l'état $N(t)$, la longueur de la file $N_q(t)$ et le contenu de la FEL après traitement.
     \item Calculer le temps d'attente en file $W_{q,j}$ et le temps de séjour total $W_j$ de chacun des $5$ clients, ainsi que leurs moyennes arithmétiques $\bar{W}_q$ et $\bar{W}$.
@@ -397,11 +469,20 @@ Les $5$ premiers clients d'un guichet unique (initialement vide à $t=0$) arrive
 \end{exercice}
 
 \begin{exercice}[Extension du moteur orienté événements à la file $M/M/c/K$]
-On considère un système à $c \ge 1$ serveurs parallèles identiques (de taux individuel $\mu$) et une capacité totale finie $K \ge c$ (incluant les clients en service). Tout client qui arrive lorsque $N(t) = K$ est immédiatement rejeté (\emph{perdu}).
+On considère une grappe de $c \ge 1$ serveurs identiques (de taux individuel $\mu$) devant laquelle un tampon limite le nombre total de requêtes présentes à $K \ge c$ (en traitement ou en attente). Toute requête qui arrive lorsque $N(t) = K$ est immédiatement rejetée (réponse HTTP 503).
 \begin{enumerate}
     \item Adapter le simulateur orienté événements du Listing~\ref{lst:mm1_event_scheduling} pour modéliser le système $M/M/c/K$.
     \item Ajouter un compteur permettant d'estimer la probabilité de rejet (blocage) $P_K$ ainsi que le taux d'arrivée effectif $\lambda_{\text{eff}} = \lambda (1 - P_K)$.
     \item Pour $\lambda = 6$, $\mu = 2$, $c = 3$ et $K = 8$, simuler le système sur $T_{\max} = 100\,000$ unités de temps et vérifier que la loi de Little $\bar{L} \approx \lambda_{\text{eff}} \bar{W}$ est respectée.
+\end{enumerate}
+\end{exercice}
+
+\begin{exercice}[File calendrier avec redimensionnement]
+La file calendrier du listing~\ref{lst:file_calendrier} a un nombre de seaux $B$ et une largeur $w$ fixés à la création.
+\begin{enumerate}
+    \item Ajouter un redimensionnement : doubler $B$ lorsque $n > 2B$ et le diviser par deux lorsque $n < B/2$, en redistribuant les événements. Choisir la nouvelle largeur $w$ à partir de l'écart moyen entre les dates de quelques événements de tête.
+    \item Écrire un test qui vérifie, sur $10^5$ opérations \emph{hold} aléatoires, que la file produit la même suite d'événements qu'un \texttt{BinaryMinHeap}.
+    \item Mesurer le temps par opération lorsque la taille de la FEL varie au cours de la simulation (par exemple $m$ passe de $10$ à $10^5$ puis redescend). Conclure.
 \end{enumerate}
 \end{exercice}
 
@@ -424,3 +505,11 @@ end
     \item Tracer pas à pas la valeur de \texttt{\_state}, \texttt{etape} et \texttt{total} lors de la séquence d'appels : \texttt{f = AccumulateurFSM(2.0)}, \texttt{f()}, \texttt{f(1.5)}, \texttt{f(3.0)}, \texttt{f(0.5)}.
 \end{enumerate}
 \end{exercice}
+
+\section{Matériel supplémentaire}
+\label{sec:supp-ch02}
+\supplementaire
+
+\paragraph{Un parcours non informatique.} Le même raisonnement s'applique à tout système de service. Dans un service d'urgences, un patient passe au triage, attend un lit, reçoit un soin infirmier qui peut être interrompu par une urgence plus grave, attend un examen radiologique, puis revoit le médecin. Dans un moteur par événements, ce parcours serait découpé en une dizaine de routines (fin de triage, libération d'un lit, interruption, fin d'examen\ldots) qui partagent l'état du patient par des structures globales ; dans l'approche par processus, il s'écrit comme une seule fonction séquentielle, avec un \texttt{@yield} à chaque attente. Le chapitre~\ref{chap:projet_synthese} développe ce cas d'étude complet.
+
+\paragraph{Autres structures de FEL.} Les moteurs de simulation de réseaux à très grande échelle utilisent d'autres variantes : files calendrier à redimensionnement dynamique, \emph{ladder queues} (Tang, Goh et Thng, 2005), ou tas $d$-aires, plus favorables au cache que le tas binaire. Leur comparaison suit la même méthode qu'à la section~\ref{sec:file_calendrier} : tester que l'ordre des événements est identique, puis mesurer sur le modèle \emph{hold}.

@@ -1,6 +1,7 @@
 \documentclass[11pt,a4paper,oneside]{book}
 \usepackage[utf8]{inputenc}
 \usepackage[T1]{fontenc}
+\usepackage{lmodern}
 \usepackage[french]{babel}
 \usepackage{geometry}
 \geometry{margin=2.5cm}
@@ -34,7 +35,7 @@
 % Définition du langage Julia pour listings
 \lstdefinelanguage{Julia}{
     morekeywords=[1]{abstract,break,case,catch,const,continue,do,else,elseif,end,export,false,for,function,immutable,import,importall,if,in,macro,module,mutable,otherwise,quote,return,switch,true,try,type,typealias,using,while,struct,where,begin,let,local,global},
-    morekeywords=[2]{@resumable,@yield,@process,@threads,@assert,Simulation,Resource,Container,Store,QueueStore,Process,AbstractRNG,MRG32k3a,MRG32k3aGen,next_stream!,next_substream!,reset_stream!,reset_substream!,Distribution,Exponential,Normal,Uniform,Gamma,Poisson,DiscreteNonParametric,request,release,timeout,now,run,put!,take!,cancel,interrupt,state,fit_mle},
+    morekeywords=[2]{@resumable,@yield,@process,@threads,@assert,Simulation,Resource,Container,Store,QueueStore,Process,AbstractRNG,MRG32k3a,MRG32k3aGen,next_stream!,next_substream!,reset_stream!,reset_substream!,Distribution,Exponential,Normal,Uniform,Gamma,Poisson,DiscreteNonParametric,request,release,timeout,now,run,put!,take!,cancel,interrupt,state,fit_mle,Tally,TallyStore,Accumulate,add!,update!,init!,confint,halfwidth,timeaverage,batchmeans,monitor,utilization,report},
     sensitive=true,
     morecomment=[l]{\#},
     morecomment=[n]{\#=}{=\#},
@@ -92,6 +93,32 @@
 \newcommand{\ind}{\mathbb{I}}
 \newcommand{\dd}{\,\mathrm{d}}
 
+
+% En-têtes courts : « Chapitre N » à gauche, numéro de page à droite
+\usepackage{fancyhdr}
+\pagestyle{fancy}
+\fancyhf{}
+\fancyhead[L]{\small\nouppercase{\leftmark}}
+\fancyhead[R]{\small\thepage}
+\renewcommand{\headrulewidth}{0.4pt}
+\renewcommand{\chaptermark}[1]{\markboth{\chaptername~\thechapter}{}}
+\fancypagestyle{plain}{\fancyhf{}\fancyfoot[C]{\small\thepage}\renewcommand{\headrulewidth}{0pt}}
+\setlength{\headheight}{14pt}
+\setlength{\emergencystretch}{3em} % limite les débordements dus aux longs \texttt
+\sloppy
+
+% ---------------------------------------------------------------------------
+% Conventions du cours (recalibrage informatique)
+%  - \section{Matériel supplémentaire} : exemples classiques (finance, santé,
+%    logistique...) et sujets optionnels, non couverts en classe sauf si le
+%    temps le permet. Placée après les exercices.
+%  - \section{Annexe : démonstrations} : preuves des résultats énoncés dans le
+%    chapitre. Placée en fin de chapitre. Dans le texte : \voirannexe{label}.
+% ---------------------------------------------------------------------------
+\newcommand{\voirannexe}[1]{\textit{(Démonstration en annexe du chapitre, section~\ref{#1}.)}}
+\newcommand{\supplementaire}{\par\noindent\fbox{\parbox{\dimexpr\linewidth-2\fboxsep-2\fboxrule}{\small\textbf{Matériel supplémentaire.} Cette section n'est pas couverte en classe et n'est pas matière à examen ; elle est fournie pour approfondir ou pour être abordée si le temps le permet.}}\par\medskip}
+\newcommand{\annexepreuves}{\par\noindent\fbox{\parbox{\dimexpr\linewidth-2\fboxsep-2\fboxrule}{\small\textbf{Annexe.} Les démonstrations ci-dessous complètent les énoncés du chapitre. Elles ne sont pas matière à examen.}}\par\medskip}
+
 \title{\textbf{\textcolor{bleuUni}{Notes de cours : Simulation stochastique et à événements discrets}}\\
 \Large Modélisation, analyse statistique et optimisation avec Julia et \texttt{ConcurrentSim.jl}\\
 \large Cours de fin de baccalauréat}
@@ -102,6 +129,21 @@
 
 \frontmatter
 \maketitle
+\chapter*{Avant-propos}
+Ces notes accompagnent un cours de dernière année de baccalauréat en informatique.
+Elles privilégient l'algorithmique, la conception logicielle, la performance et la
+reproductibilité ; les résultats mathématiques sont énoncés, motivés et vérifiés
+empiriquement par le code. Deux conventions s'appliquent à chaque chapitre :
+\begin{itemize}
+  \item les \textbf{démonstrations} sont regroupées dans une annexe en fin de chapitre ;
+  \item une section \textbf{Matériel supplémentaire} reprend des exemples d'autres
+        domaines (finance, santé, logistique) et des sujets optionnels, comme le
+        quasi-Monte-Carlo au chapitre~11, abordés seulement si le temps le permet.
+\end{itemize}
+Le fil rouge du cours est un \emph{service web en grappe} : des requêtes arrivent,
+sont réparties entre des serveurs, attendent, expirent, échouent et sont relancées.
+Les collecteurs statistiques utilisés à partir du chapitre~8 proviennent du paquet
+\texttt{SimCollectors.jl}.
 \tableofcontents
 
 \mainmatter

@@ -1,168 +1,494 @@
-\chapter{Ressources partagées, conteneurs, magasins et interruptions dans \texttt{ConcurrentSim.jl}}
+\chapter[Ressources, conteneurs, magasins et interruptions]{Ressources partagées, conteneurs, magasins et interruptions dans \texttt{ConcurrentSim.jl}}
 \label{chap:ressources_conteneurs_interruptions}
 
-La plupart des systèmes étudiés en recherche opérationnelle tirent leur dynamique de la compétition entre des entités pour l'accès à des ressources de capacité limitée : guichets, lits d'hôpitaux, machines-outils, bande passante, réservoirs de matière première ou stocks de pièces détachées. Ce quatrième chapitre approfondit les abstractions fournies par \texttt{ConcurrentSim.jl} pour modéliser les ressources partagées avec ou sans priorité (\texttt{Resource} et le mot-clé \texttt{priority}), l'interruption et la préemption de processus en cours d'exécution (\texttt{interrupt}, \texttt{InterruptException}), ainsi que les stocks continus (\texttt{Container}) et discrets typés (\texttt{Store}).
+La dynamique d'un système informatique vient presque toujours de la compétition pour des ressources de capacité limitée : cœurs de processeur, fils d'exécution d'un serveur web, connexions à une base de données, places dans un tampon réseau, jetons d'un limiteur de débit. Ce chapitre présente les abstractions de \texttt{ConcurrentSim.jl} qui modélisent ces ressources, en poursuivant le fil rouge du cours, un \emph{service web en grappe} :
+\begin{itemize}
+    \item les ressources à capacité finie avec ou sans priorité (\texttt{Resource} et le mot-clé \texttt{priority}) ;
+    \item la mesure de l'utilisation et des longueurs de file \emph{pondérées par le temps} ;
+    \item l'interruption de processus (\texttt{interrupt}), qui sert à programmer la préemption d'une tâche et les pannes de serveurs ;
+    \item les tampons à capacité finie (\texttt{QueueStore}, \texttt{Store}) et les réservoirs de quantité (\texttt{Container}).
+\end{itemize}
+Chaque modèle est vérifié contre un résultat analytique connu : c'est l'habitude de travail que nous voulons installer dès maintenant.
 
+%==============================================================================
 \section{Ressources partagées et gestion des priorités}
+%==============================================================================
 
 \subsection{Ressources standards à capacité finie : \texttt{Resource}}
 
 \begin{definition}[Ressource à capacité discrète]
-Dans \texttt{ConcurrentSim.jl}, un objet \texttt{res = Resource(sim, capacity; level=0)} représente un pool de $c = \texttt{capacity} \in \N^*$ unités de service identiques. À tout instant $t$ :
+Dans \texttt{ConcurrentSim.jl}, un objet \texttt{res = Resource(sim, capacity)} représente un pool de $c = \texttt{capacity} \in \N^*$ unités de service identiques (par exemple $c$ fils d'exécution d'un serveur). À tout instant $t$ :
 \begin{itemize}
-    \item le nombre d'unités actuellement occupées est donné par \texttt{res.level} $\in \{0, 1, \dots, c\}$ ;
-    \item les requêtes d'acquisition en attente sont stockées dans la file \texttt{res.put\_queue} ;
-    \item un processus demande une unité via \texttt{req = request(res)} (puis \texttt{@yield req}) et la restitue à la fin de son service via \texttt{@yield release(res)} (ou simplement \texttt{release(res)}).
+    \item le nombre d'unités occupées est \texttt{res.level} $\in \{0, 1, \dots, c\}$ ;
+    \item les requêtes en attente sont rangées dans la file \texttt{res.put\_queue} ;
+    \item un processus demande une unité avec \texttt{@yield request(res)} et la rend à la fin de son service avec \texttt{@yield release(res)}.
 \end{itemize}
 \end{definition}
 
-Sous le capot, \texttt{ConcurrentSim.jl} unifie élégamment les ressources et les réservoirs : une \texttt{Resource(sim, c)} est en réalité un cas particulier de conteneur discret où acquérir un serveur (\texttt{request}) équivaut à incrémenter le niveau d'occupation de $+1$ (\texttt{put!}), et libérer un serveur (\texttt{release}) équivaut à décrémenter ce niveau de $-1$ (\texttt{get}). Dans la version 1.5 du paquet, \texttt{Resource} est d'ailleurs littéralement défini comme \texttt{Container\{Int,Int\}}, et \texttt{request}/\texttt{release} sont des alias de \texttt{lock}/\texttt{unlock}.
+Sous le capot, une \texttt{Resource} est un conteneur discret : acquérir une unité incrémente le niveau d'occupation, la libérer le décrémente. Dans la version 1.5 du paquet, \texttt{Resource} est littéralement défini comme \texttt{Container\{Int,Int\}}, et \texttt{request}/\texttt{release} sont des alias de \texttt{lock}/\texttt{unlock}.
 
-\begin{remarque}[Bonnes pratiques lors de la libération d'une ressource]
-Si un processus acquiert une ressource et peut être sujet à des exceptions ou à des interruptions pendant son service, il est recommandé de placer l'appel \texttt{release(res)} dans un bloc \texttt{try ... finally} ou de gérer explicitement le nettoyage afin de garantir qu'aucune unité de capacité ne reste bloquée indéfiniment après le départ du processus.
+\begin{remarque}[Toujours rendre ce que l'on a pris]
+Si un processus peut être interrompu pendant qu'il détient une ressource, il doit la libérer explicitement dans tous les chemins d'exécution (bloc \texttt{try \ldots{} finally}, ou traitement explicite après le \texttt{catch}). Sinon, une unité de capacité reste bloquée pour toujours : c'est l'équivalent simulé d'une fuite de verrou.
 \end{remarque}
 
 \subsection{Ordonnancement par priorités : \texttt{request(res; priority = p)}}
 
-Dans de nombreux contextes (triage aux urgences hospitalières, maintenance industrielle corrective vs préventive, qualité de service réseau QoS), la discipline premier arrivé, premier servi (FIFO) est insuffisante : certaines entités doivent passer devant les autres dans la file d'attente.
+Un serveur web reçoit des requêtes de natures différentes : des requêtes \emph{interactives} (un utilisateur attend la page), des appels d'\emph{API} entre services, et des \emph{tâches de lot} (rapports, indexation) qui peuvent attendre. Servir tout le monde dans l'ordre d'arrivée (FIFO) pénalise inutilement les requêtes interactives.
 
-\texttt{ConcurrentSim.jl} permet de gérer les priorités en passant le mot-clé \texttt{priority::Int} lors de la requête :
+\texttt{ConcurrentSim.jl} gère les priorités par un mot-clé entier passé à la requête :
 \begin{equation}
     \texttt{req = request(res; priority = p)}, \qquad p \in \Z.
 \end{equation}
-Par convention d'ordonnancement par tas minimal, \textbf{plus la valeur numérique $p$ est petite, plus la priorité est élevée} (ainsi $p = 1$ est prioritaire devant $p = 2$, et $p = -10$ est encore plus prioritaire). À priorité égale ($p_i = p_j$), l'ordre d'arrivée chronologique (FIFO) est préservé grâce à l'identifiant unique de requête. Il n'existe pas de type de ressource prioritaire distinct : toute \texttt{Resource} possède une file d'attente de type \texttt{PriorityQueue}, et le mot-clé \texttt{priority} suffit. Attention, cette priorité \textbf{n'est pas préemptive} : elle ne choisit que le prochain client servi, sans jamais interrompre un service en cours. \texttt{ConcurrentSim.jl} n'offre pas de préemption intégrée ; on la programme explicitement avec \texttt{interrupt} (Section~\ref{sec:interruptions}).
+\textbf{Plus la valeur $p$ est petite, plus la requête est prioritaire} (la file est un tas minimal). À priorité égale, l'ordre d'arrivée est conservé. Il n'existe pas de type de ressource prioritaire distinct : toute \texttt{Resource} possède une file de priorité. Attention, cette priorité \textbf{n'est pas préemptive} : elle choisit seulement le prochain client servi et n'interrompt jamais un service en cours. La préemption se programme avec \texttt{interrupt} (section~\ref{sec:interruptions}).
 
-\subsection{Loi de conservation de Cobham pour les files $M/G/1$ à priorités non préemptives}
+\subsection{Vérifier un modèle à priorités : la formule de Cobham}
 
-Considérons une file à serveur unique ($c=1$) recevant $K$ classes de clients indépendantes. Les clients de classe $k \in \{1, \dots, K\}$ (où la classe $1$ est la plus prioritaire et la classe $K$ la moins prioritaire) arrivent selon un processus de Poisson de taux $\lambda_k$ et ont une durée de service de moyenne $1/\mu_k$ et de moment d'ordre deux $\E[S_k^2]$. Dans une discipline \textbf{prioritaire non préemptive} (\emph{Head-of-Line}, HOL), un client en cours de service n'est jamais interrompu, mais au moment où le serveur se libère, il choisit le client en attente appartenant à la classe de plus haute priorité.
+Considérons un serveur unique ($c=1$) recevant $K$ classes de requêtes. La classe $k$ (la classe $1$ étant la plus prioritaire) arrive selon un processus de Poisson de taux $\lambda_k$ ; ses durées de service ont pour moyenne $1/\mu_k$ et pour moment d'ordre deux $\E[S_k^2]$. En priorité non préemptive, une requête en service n'est jamais interrompue, mais quand le serveur se libère, il choisit la requête en attente de plus haute priorité.
 
 \begin{theoreme}[Formule de Cobham (1954)]
 \label{thm:cobham}
-Soit $\rho_k = \lambda_k / \mu_k$ le facteur de charge de la classe $k$, et supposons le système globalement stable : $\rho = \sum_{k=1}^K \rho_k < 1$. Notons $\sigma_k = \sum_{j=1}^k \rho_j$ la charge cumulée des classes $1$ à $k$ (avec $\sigma_0 = 0$) et $W_0 = \frac{1}{2}\sum_{j=1}^K \lambda_j \E[S_j^2]$ le temps résiduel moyen de service à un instant d'arrivée Poisson (propriété PASTA). Alors le temps d'attente moyen en file d'un client de classe $k$ sous priorité non préemptive vaut :
+Soit $\rho_k = \lambda_k / \mu_k$ la charge de la classe $k$ et supposons $\rho = \sum_{k=1}^K \rho_k < 1$. Notons $\sigma_k = \sum_{j=1}^k \rho_j$ la charge cumulée des classes $1$ à $k$ (avec $\sigma_0 = 0$) et $W_0 = \frac{1}{2}\sum_{j=1}^K \lambda_j \E[S_j^2]$ le temps résiduel moyen de service vu par une arrivée. Le temps d'attente moyen en file d'une requête de classe $k$ vaut
 \begin{equation}
-    \E\bigl[W_q^{(k)}\bigr] = \frac{W_0}{(1 - \sigma_{k-1})(1 - \sigma_k)}, \qquad \forall k \in \{1, \dots, K\}.
+    \E\bigl[W_q^{(k)}\bigr] = \frac{W_0}{(1 - \sigma_{k-1})(1 - \sigma_k)}, \qquad k = 1, \dots, K.
     \label{eq:cobham}
 \end{equation}
-En particulier, si toutes les classes ont des durées de service exponentielles de même taux $\mu$ ($\E[S_j^2] = 2/\mu^2$), alors $W_0 = \rho / \mu$.
+Si toutes les classes ont des services exponentiels de même taux $\mu$, alors $\E[S_j^2] = 2/\mu^2$ et $W_0 = \rho / \mu$.
 \end{theoreme}
 
-\begin{proof}[Justification par valeurs moyennes]
-Lorsqu'un client de classe $k$ arrive dans le système, son temps d'attente $W_q^{(k)}$ est la somme de trois composantes :
-\begin{enumerate}
-    \item Le temps résiduel de service du client actuellement au guichet (s'il y en a un), d'espérance $W_0$ par la propriété PASTA ;
-    \item Le temps nécessaire pour servir tous les clients des classes $j \le k$ qui étaient déjà présents dans la file d'attente à son arrivée : par la loi de Little $L_q^{(j)} = \lambda_j \E[W_q^{(j)}]$, cette durée moyenne vaut $\sum_{j=1}^k \frac{1}{\mu_j} L_q^{(j)} = \sum_{j=1}^k \rho_j \E[W_q^{(j)}]$ ;
-    \item Le temps nécessaire pour servir tous les nouveaux clients de classes strictement plus prioritaires ($j < k$) qui arriveront \emph{pendant} que notre client de classe $k$ attend dans la file : en moyenne $\sum_{j=1}^{k-1} \frac{1}{\mu_j} (\lambda_j \E[W_q^{(k)}]) = \sigma_{k-1} \E[W_q^{(k)}]$.
-\end{enumerate}
-On obtient ainsi l'équation linéaire triangulaire :
-\[
-    \E[W_q^{(k)}] = W_0 + \sum_{j=1}^k \rho_j \E[W_q^{(j)}] + \sigma_{k-1} \E[W_q^{(k)}] \iff (1 - \sigma_k)\E[W_q^{(k)}] = W_0 + \sum_{j=1}^{k-1} \rho_j \E[W_q^{(j)}].
-\]
-Une récurrence immédiate sur $k \in \{1, \dots, K\}$ conduit à la formule fermée~\eqref{eq:cobham}. Ce résultat théorique fournit un test de vérification analytique extrêmement puissant pour nos simulateurs !
-\end{proof}
+\paragraph{Intuition.} Une requête de classe $k$ attend la fin du service en cours ($W_0$), puis le travail des requêtes de classes $1$ à $k$ déjà présentes, puis celui des requêtes \emph{plus} prioritaires arrivées pendant son attente. Le facteur $1/(1-\sigma_{k-1})$ traduit ces dépassements ; le facteur $1/(1-\sigma_k)$, la charge de tout ce qui passe avant elle. \voirannexe{sec:annexe-ch04}
 
-\begin{lstlisting}[caption={Simulation d'un service d'urgences à 3 niveaux de priorité et vérification par la formule de Cobham.}, label={lst:cs_priority_resource}]
-using ConcurrentSim, ResumableFunctions, RandomDataStreams, Distributions
+\paragraph{Vérification par simulation.} Avec $\lambda = (0{,}2;\ 0{,}3;\ 0{,}3)$ et $\mu = 1$ ($\rho = 0{,}8$), la formule donne $W_0 = 0{,}8$ et des attentes moyennes de $1$, $2$ et $8$ pour les trois classes, contre $4$ pour tout le monde en FIFO. Le listing~\ref{lst:cs_priority_resource} reproduit ces valeurs (sortie en commentaire). On remarque une loi de conservation : la moyenne des attentes pondérée par les charges, $\sum_k (\rho_k/\rho)\,\E[W_q^{(k)}] = 4$, ne dépend pas de la discipline. Donner la priorité aux requêtes interactives ne crée pas de capacité : on déplace l'attente vers les tâches de lot.
 
-@resumable function patient_urgence(sim::Environment, medecin::Resource,
-                                    classe::Int, duree_soin::Float64,
-                                    attentes::Vector{Vector{Float64}})
+\begin{lstlisting}[caption={Serveur web à trois classes de priorité (interactif, API, lot) et vérification par la formule de Cobham.}, label={lst:cs_priority_resource}]
+using ConcurrentSim, ResumableFunctions, RandomDataStreams, Distributions, Statistics, Printf
+
+@resumable function requete(sim::Environment, serveur::Resource, classe::Int,
+                            duree::Float64, attentes::Vector{Vector{Float64}})
     t_arr = now(sim)
-    # Priorite egale au numero de classe (1 = critique, 2 = urgent, 3 = mineur)
-    @yield request(medecin; priority=classe)
+    @yield request(serveur; priority=classe)   # 1 = interactif, 2 = API, 3 = lot
     push!(attentes[classe], now(sim) - t_arr)
-    @yield timeout(sim, duree_soin)
-    @yield release(medecin)
+    @yield timeout(sim, duree)
+    @yield release(serveur)
 end
 
-@resumable function generateur_classe(sim::Environment, medecin::Resource,
-                                      classe::Int, lambda_k::Float64, mu::Float64,
-                                      attentes::Vector{Vector{Float64}}, flux_arr, flux_soin)
-    loi_arr  = Exponential(1.0 / lambda_k)
-    loi_soin = Exponential(1.0 / mu)
+@resumable function source_classe(sim::Environment, serveur::Resource, classe::Int,
+                                  lambda_k::Float64, mu::Float64,
+                                  attentes::Vector{Vector{Float64}}, flux_arr, flux_srv)
+    loi_arr, loi_srv = Exponential(1 / lambda_k), Exponential(1 / mu)
     while true
         @yield timeout(sim, rand(flux_arr, loi_arr))
-        @process patient_urgence(sim, medecin, classe, rand(flux_soin, loi_soin), attentes)
+        @process requete(sim, serveur, classe, rand(flux_srv, loi_srv), attentes)
     end
 end
 
-function verifier_cobham(; horizon::Float64=50_000.0, seed::Int=101)
+function cobham_theorique(lambdas, mu)
+    rhos = lambdas ./ mu
+    W0 = sum(lambdas .* (2 / mu^2)) / 2          # services exponentiels
+    sig = cumsum(rhos)
+    [W0 / ((1 - (k == 1 ? 0.0 : sig[k-1])) * (1 - sig[k])) for k in eachindex(rhos)]
+end
+
+function verifier_cobham(; horizon=60_000.0, seed=2026)
     gen = MRG32k3aGen(seed)
     sim = Simulation()
-    medecin = Resource(sim, 1)
-    lambdas = [0.2, 0.3, 0.3] # Taux d'arrivee par classe (somme = 0.8)
-    mu = 1.0                  # Taux de service (rho_total = 0.8)
-    attentes = [Float64[], Float64[], Float64[]]
-
-    for k in 1:3
-        # Deux flux dedies par classe : arrivees et durees de soin
-        @process generateur_classe(sim, medecin, k, lambdas[k], mu, attentes,
-                                   next_stream!(gen), next_stream!(gen))
+    serveur = Resource(sim, 1)
+    lambdas, mu = [0.2, 0.3, 0.3], 1.0
+    attentes = [Float64[] for _ in 1:3]
+    for k in 1:3   # deux flux par classe : arrivées et durées de service
+        @process source_classe(sim, serveur, k, lambdas[k], mu, attentes,
+                               next_stream!(gen), next_stream!(gen))
     end
     run(sim, horizon)
-
-    rhos = lambdas ./ mu
-    W0 = sum(rhos) / mu
+    theo = cobham_theorique(lambdas, mu)
     for k in 1:3
-        sigma_km1 = k == 1 ? 0.0 : sum(rhos[1:k-1])
-        sigma_k   = sum(rhos[1:k])
-        wq_theo   = W0 / ((1.0 - sigma_km1) * (1.0 - sigma_k))
-        wq_sim    = mean(attentes[k])
-        println("Classe ", k, " | Wq simule = ", round(wq_sim, digits=3),
-                " | Wq Cobham = ", round(wq_theo, digits=3))
+        @printf("Classe %d : Wq simulé = %.3f | Cobham = %.3f\n", k, mean(attentes[k]), theo[k])
     end
 end
+verifier_cobham()
+# Classe 1 : Wq simulé = 1.023 | Cobham = 1.000
+# Classe 2 : Wq simulé = 2.050 | Cobham = 2.000
+# Classe 3 : Wq simulé = 8.079 | Cobham = 8.000
 \end{lstlisting}
 
-\section{Interruptions de processus et pannes préemptives}
+%==============================================================================
+\section{Mesurer l'utilisation et les files : moyennes pondérées par le temps}
+\label{sec:moyennes_temps}
+%==============================================================================
+
+Les indicateurs les plus demandés pour un service web sont l'\emph{utilisation} des serveurs et la \emph{longueur moyenne de la file}. Ce ne sont pas des moyennes sur les clients, mais des moyennes \emph{dans le temps} d'un processus constant par morceaux $X(t)$ (nombre de serveurs occupés, nombre de requêtes en attente) :
+\[
+    \bar{X}_T = \frac{1}{T} \int_0^T X(t) \dd t.
+\]
+Comme $X(t)$ ne change qu'aux instants d'événements $t_1 < t_2 < \dots$, l'intégrale est une somme d'aires de rectangles. L'algorithme est en $\mathcal{O}(1)$ par changement d'état : on mémorise la dernière valeur et la date de son dernier changement, et à chaque nouveau changement on ajoute l'aire du rectangle écoulé (listing~\ref{lst:moniteur_temps}).
+
+\begin{remarque}[Échantillonner aux événements est biaisé]
+Faire la moyenne de \texttt{length(res.put\_queue)} relevée à chaque arrivée ou à chaque départ ne donne pas $\bar{X}_T$ : les périodes longues et calmes pèsent autant que les rafales courtes. Seule la pondération par la durée est correcte. Le chapitre~9 reviendra sur ce piège ; à partir du chapitre~8, le collecteur \texttt{Accumulate} du paquet \texttt{SimCollectors.jl} fera ce calcul pour nous.
+\end{remarque}
+
+Une subtilité propre à \texttt{ConcurrentSim.jl} : l'entrée d'une requête en file ne déclenche aucun événement (seul l'octroi en déclenche un). Il faut donc enregistrer la longueur de file \emph{au moment où la requête est créée}, avant le \texttt{@yield}.
+
+\begin{lstlisting}[caption={Moyennes pondérées par le temps : utilisation et longueur de file d'une grappe M/M/3, comparées à la théorie.}, label={lst:moniteur_temps}]
+mutable struct MoniteurTemps
+    t_dernier::Float64
+    valeur::Float64
+    aire::Float64
+end
+MoniteurTemps() = MoniteurTemps(0.0, 0.0, 0.0)
+
+function enregistrer!(m::MoniteurTemps, t::Float64, nouvelle_valeur::Real)
+    m.aire += m.valeur * (t - m.t_dernier)   # rectangle depuis le dernier changement
+    m.t_dernier = t
+    m.valeur = nouvelle_valeur
+end
+moyenne_temps(m::MoniteurTemps, t_fin) = (m.aire + m.valeur * (t_fin - m.t_dernier)) / t_fin
+
+@resumable function requete_mesuree(sim::Environment, serveurs::Resource, duree::Float64,
+                                    occ::MoniteurTemps, file::MoniteurTemps)
+    req = request(serveurs)
+    enregistrer!(file, now(sim), length(serveurs.put_queue))  # entrée en file
+    @yield req
+    enregistrer!(file, now(sim), length(serveurs.put_queue))
+    enregistrer!(occ, now(sim), serveurs.level)
+    @yield timeout(sim, duree)
+    @yield release(serveurs)
+    enregistrer!(occ, now(sim), serveurs.level)
+    enregistrer!(file, now(sim), length(serveurs.put_queue))
+end
+# Grappe de c = 3 serveurs, lambda = 2.4, mu = 1 (rho = 0.8), horizon 200 000 :
+# Utilisation : simulée 0.7995 | théorique 0.8000
+# Longueur moyenne de file : simulée 2.5856 | théorique (M/M/3) 2.5888
+\end{lstlisting}
+
+%==============================================================================
+\section{Interruptions de processus : préemption et pannes}
 \label{sec:interruptions}
+%==============================================================================
 
 \subsection{Mécanisme d'interruption : \texttt{interrupt} et \texttt{InterruptException}}
 
-Dans de nombreux systèmes industriels ou informatiques, une activité en cours doit pouvoir être interrompue de force avant son terme normal : une machine tombe en panne au milieu de l'usinage d'une pièce, un serveur informatique subit une préemption par une tâche temps-réel critique, ou une alerte évacue un atelier.
+Une activité en cours doit parfois être arrêtée avant son terme : un ordonnanceur de système d'exploitation retire le processeur à une tâche de lot pour exécuter une tâche temps réel ; un nœud de calcul plante au milieu d'un travail ; un orchestrateur arrête un conteneur pour le déplacer.
 
-Dans \texttt{ConcurrentSim.jl}, un processus tiers peut interrompre un processus cible \texttt{proc::Process} en appelant :
+Dans \texttt{ConcurrentSim.jl}, un processus tiers interrompt un processus cible \texttt{proc::Process} par
 \begin{equation}
-    \texttt{@yield interrupt(proc, cause)} \qquad \text{(ou simplement \texttt{interrupt(proc, cause)})}.
+    \texttt{interrupt(proc, cause)} \qquad \text{(ou \texttt{@yield interrupt(proc, cause)})}.
 \end{equation}
-Cet appel crée et planifie immédiatement (à l'instant courant $\texttt{now(sim)}$, avec la priorité maximale \texttt{typemax(Int)}, de sorte qu'il passe devant tout autre événement de même date) un événement d'interruption qui injecte une exception de type \texttt{ConcurrentSim.InterruptException} à l'intérieur de la coroutine \texttt{proc} au point exact où elle était suspendue par \texttt{@yield}.
-
-Pour réagir proprement à une interruption sans planter, la fonction \texttt{@resumable} du processus cible entoure son instruction \texttt{@yield timeout(sim, duree)} d'un bloc \texttt{try ... catch err} :
+Cet appel planifie immédiatement, à l'instant \texttt{now(sim)} et avec la priorité maximale \texttt{typemax(Int)}, un événement qui lève une exception \texttt{ConcurrentSim.InterruptException} dans la coroutine \texttt{proc}, au point exact où elle était suspendue par \texttt{@yield}. Le processus cible entoure donc son \texttt{@yield timeout(sim, duree)} d'un bloc \texttt{try \ldots{} catch err} :
 \begin{itemize}
-    \item Si \texttt{err isa ConcurrentSim.InterruptException}, le processus intercepte l'interruption ;
-    \item Il peut consulter l'instant exact de l'interruption via \texttt{now(sim)} et la raison transmise via le champ \texttt{err.cause} (le processus auteur de l'interruption est dans \texttt{err.by}) ;
-    \item Dans un modèle de \textbf{reprise après panne} (\emph{preemptive-resume}), le processus met à jour le temps de travail restant :
-    \begin{equation}
-        t_{\text{restant}} \gets t_{\text{restant}} - \bigl(\texttt{now(sim)} - t_{\text{debut\_segment}}\bigr),
-    \end{equation}
-    attend la fin de la réparation, puis reprend une boucle \texttt{while t\_restant > 0}. \textbf{Contrainte technique :} \texttt{@resumable} interdit tout \texttt{@yield} à l'intérieur d'un bloc \texttt{catch} (erreur de compilation \emph{Attempt to jump into catch block}). Le bloc \texttt{catch} se contente donc de mettre à jour l'état et de lever un drapeau \texttt{interrompu = true} ; l'attente de la réparation se fait après le \texttt{end} du \texttt{try}, comme dans le Listing~\ref{lst:cs_machine_interrupt}. Dans un modèle avec \textbf{redémarrage} (\emph{preemptive-repeat}) ou \textbf{mise au rebut}, la pièce interrompue est jetée ou recommencée depuis le début.
+    \item si \texttt{err isa ConcurrentSim.InterruptException}, il traite l'interruption (le champ \texttt{err.cause} contient la raison, \texttt{err.by} l'auteur) ; sinon il relance l'exception (\texttt{rethrow}) ;
+    \item en politique de \textbf{reprise} (\emph{preemptive-resume}), il conserve le travail déjà effectué : $t_{\text{restant}} \gets t_{\text{restant}} - (\texttt{now(sim)} - t_{\text{début}})$ ;
+    \item en politique de \textbf{redémarrage} (\emph{preemptive-repeat}), le travail partiel est perdu et la tâche recommence depuis le début.
+\end{itemize}
+
+\begin{remarque}[Contrainte technique : pas de \texttt{@yield} dans un \texttt{catch}]
+\texttt{@resumable} transforme la fonction en machine à états ; il interdit tout \texttt{@yield} à l'intérieur d'un bloc \texttt{catch} (erreur \emph{Attempt to jump into catch block}). Le \texttt{catch} se contente donc de mettre l'état à jour et de lever un drapeau (\texttt{interrompu = true}) ; les attentes (réparation, nouvelle demande de ressource) se font après le \texttt{end} du \texttt{try}. Un \texttt{@yield} dans un bloc \texttt{finally} est en revanche permis.
+\end{remarque}
+
+\subsection{Préemption : un ordonnanceur de processeur}
+
+Un processeur exécute deux classes de tâches : des tâches \emph{temps réel} (classe~1) et des tâches \emph{de lot} (classe~2). Une tâche temps réel qui arrive alors qu'une tâche de lot occupe le processeur la \textbf{préempte} : la tâche de lot est interrompue, rend le processeur, puis le redemande pour terminer son travail restant (reprise).
+
+Le motif de programmation tient en trois règles :
+\begin{enumerate}
+    \item on garde trace de la tâche qui occupe le processeur (\texttt{P.occupant}) ;
+    \item la tâche prioritaire \textbf{place d'abord sa requête dans la file}, puis interrompt la victime. Ainsi, quand la victime libère le processeur, c'est bien la tâche prioritaire qui l'obtient, et non une autre tâche de lot en attente ;
+    \item la victime revient avec une priorité intermédiaire ($1$, entre $0$ pour le temps réel et $2$ pour le lot), pour passer devant les autres tâches de lot.
+\end{enumerate}
+
+\begin{lstlisting}[caption={Ordonnanceur de processeur avec préemption par \texttt{interrupt} (politique de reprise).}, label={lst:cs_preemption}]
+mutable struct Tache
+    classe::Int
+    travail::Float64          # temps CPU restant
+    proc::Union{Process,Nothing}
+end
+
+mutable struct Processeur
+    cpu::Resource
+    occupant::Union{Tache,Nothing}   # tâche en cours d'exécution
+end
+
+@resumable function executer(sim::Environment, P::Processeur, t::Tache,
+                             sejours::Vector{Vector{Float64}})
+    t_arr = now(sim)
+    prio = t.classe == 1 ? 0 : 2
+    while t.travail > 1e-12
+        req = request(P.cpu; priority=prio)  # requête en file AVANT la préemption
+        if t.classe == 1 && P.occupant !== nothing && P.occupant.classe == 2
+            victime = P.occupant
+            P.occupant = nothing             # évite une double interruption
+            interrupt(victime.proc)          # la victime libérera le CPU
+        end
+        @yield req
+        P.occupant = t
+        t_debut = now(sim)
+        preemptee = false
+        try
+            @yield timeout(sim, t.travail)
+            t.travail = 0.0
+        catch err
+            err isa ConcurrentSim.InterruptException || rethrow(err)
+            t.travail -= now(sim) - t_debut  # le travail fait est conservé
+            preemptee = true                 # pas de @yield dans le catch
+        end
+        P.occupant === t && (P.occupant = nothing)
+        @yield release(P.cpu)                # cède le CPU à la tâche prioritaire
+        preemptee && (prio = 1)              # repasse devant les autres tâches de lot
+    end
+    push!(sejours[t.classe], now(sim) - t_arr)
+end
+\end{lstlisting}
+
+\paragraph{Vérification.} Pour des services exponentiels de même taux $\mu$, la théorie des files à priorité préemptive donne :
+\begin{itemize}
+    \item la classe~1 ne voit jamais la classe~2 : c'est une file $M/M/1$ de taux $\lambda_1$, de temps de séjour moyen $\E[T_1] = 1/(\mu - \lambda_1)$ ;
+    \item pour la classe~2 : $\E[T_2] = \dfrac{1/\mu}{1-\sigma_1} + \dfrac{R_2}{(1-\sigma_1)(1-\sigma_2)}$, avec $R_2 = \frac{1}{2}(\lambda_1 + \lambda_2)\E[S^2] = (\lambda_1+\lambda_2)/\mu^2$.
+\end{itemize}
+Avec $\lambda_1 = 0{,}3$, $\lambda_2 = 0{,}5$ et $\mu = 1$ sur un horizon de $300\,000$, la simulation donne $1{,}433$ et $7{,}146$, pour des valeurs théoriques de $1{,}429$ et $7{,}143$. Une version naïve qui interrompt la victime \emph{avant} de placer la requête prioritaire en file donne $1{,}90$ pour la classe~1 : l'ordre des opérations compte, et seule la comparaison avec la théorie permet de détecter ce genre d'erreur.
+
+\subsection{Pannes et redémarrages : l'intérêt des points de reprise}
+
+Un nœud de calcul exécute en boucle des tâches de durée $d = 10$. Il plante selon un processus de Poisson de taux $f = 1/\text{MTTF}$ (\emph{mean time to failure}, ici $20$) et redémarre en un temps moyen $\text{MTTR} = 2$ (\emph{mean time to repair}). Deux politiques sont possibles :
+\begin{itemize}
+    \item \textbf{avec points de reprise} (\emph{checkpointing}) : la tâche reprend où elle en était (politique de reprise) ; le débit vaut la disponibilité divisée par la durée, $\dfrac{\text{MTTF}/(\text{MTTF}+\text{MTTR})}{d}$ ;
+    \item \textbf{sans point de reprise} : la tâche recommence depuis le début ; la durée moyenne d'une tâche devient $\E[T] = (1/f + \text{MTTR})\,(e^{f d} - 1)$, qui croît \emph{exponentiellement} avec $d$. \voirannexe{sec:annexe-ch04}
 \end{itemize}
 
 \begin{figure}[htbp]
 \centering
 \begin{tikzpicture}[scale=0.95]
     \draw[-{Stealth[length=2.5mm]}, thick] (0,0) -- (11.5,0) node[right] {Temps $t$};
-
-    % Bloc 1 : Travail avant panne
     \draw[fill=bleuUni!20, draw=bleuUni, thick] (0.5, 0) rectangle (3.5, 1.1)
-        node[pos=0.5, align=center, font=\footnotesize] {Usinage (3 u.t.)};
-    % Bloc 2 : Panne / Reparation
+        node[pos=0.5, align=center, font=\footnotesize] {Calcul (3 u.t.)};
     \draw[fill=briqueChaine!20, draw=briqueChaine, thick] (3.5, 0) rectangle (6.0, 1.1)
-        node[pos=0.5, align=center, font=\footnotesize] {Réparation\\(\texttt{interrupt})};
-    % Bloc 3 : Reprise du travail restant
+        node[pos=0.5, align=center, font=\footnotesize] {Redémarrage\\(\texttt{interrupt})};
     \draw[fill=bleuUni!20, draw=bleuUni, thick] (6.0, 0) rectangle (8.0, 1.1)
         node[pos=0.5, align=center, font=\footnotesize] {Reprise (2 u.t.)};
-
-    \draw[dashed, thick, briqueChaine] (3.5, 1.1) -- (3.5, 1.8) node[above, font=\footnotesize\bfseries] {Panne à $t=3.5$};
-    \node[below, font=\footnotesize] at (0.5, 0) {$t_0 = 0.5$};
-    \node[below, font=\footnotesize] at (3.5, 0) {$t_1 = 3.5$};
-    \node[below, font=\footnotesize] at (6.0, 0) {$t_2 = 6.0$};
-    \node[below, font=\footnotesize] at (8.0, 0) {$t_3 = 8.0$};
+    \draw[dashed, thick, briqueChaine] (3.5, 1.1) -- (3.5, 1.8) node[above, font=\footnotesize\bfseries] {Plantage à $t=3{,}5$};
+    \node[below, font=\footnotesize] at (0.5, 0) {$0{,}5$};
+    \node[below, font=\footnotesize] at (3.5, 0) {$3{,}5$};
+    \node[below, font=\footnotesize] at (6.0, 0) {$6{,}0$};
+    \node[below, font=\footnotesize] at (8.0, 0) {$8{,}0$};
 \end{tikzpicture}
-\caption{Chronogramme d'une tâche de durée nominale $5$ u.t.\ interrompue à $t=3{,}5$ par une panne de durée $2{,}5$ u.t.\ sous politique de reprise (\emph{preemptive-resume}).}
+\caption{Tâche de durée $5$ interrompue à $t=3{,}5$ par un plantage de durée $2{,}5$, avec point de reprise : seules les $2$ unités restantes sont exécutées après le redémarrage. Sans point de reprise, les $5$ unités seraient refaites.}
 \label{fig:preemptive_resume}
 \end{figure}
 
-\begin{lstlisting}[caption={Machine sujette à des pannes aléatoires interrompant la tâche en cours avec reprise (\emph{preemptive-resume}).}, label={lst:cs_machine_interrupt}]
+\begin{lstlisting}[caption={Nœud de calcul sujet à des plantages : reprise sur point de contrôle ou redémarrage complet.}, label={lst:cs_machine_interrupt}]
+mutable struct Noeud
+    proc::Union{Process,Nothing}
+    en_panne::Bool
+    fin_redemarrage::Event
+    taches_finies::Int
+    pannes::Int
+end
+
+@resumable function calcul(sim::Environment, n::Noeud, duree::Float64, checkpoint::Bool)
+    while true
+        restant = duree
+        while restant > 1e-12
+            t0 = now(sim)
+            tombe = false
+            try
+                @yield timeout(sim, restant)
+                restant = 0.0
+            catch err
+                err isa ConcurrentSim.InterruptException || rethrow(err)
+                # reprise : on garde le travail fait ; sinon tout est perdu
+                restant = checkpoint ? restant - (now(sim) - t0) : duree
+                tombe = true
+            end
+            tombe && @yield n.fin_redemarrage   # attente APRES le try
+        end
+        n.taches_finies += 1
+    end
+end
+
+@resumable function plantages(sim::Environment, n::Noeud, mttf, mttr, fp, fr)
+    while true
+        @yield timeout(sim, rand(fp, Exponential(mttf)))
+        n.en_panne = true; n.pannes += 1
+        n.fin_redemarrage = Event(sim)
+        @yield interrupt(n.proc)
+        @yield timeout(sim, rand(fr, Exponential(mttr)))
+        n.en_panne = false
+        succeed(n.fin_redemarrage)
+    end
+end
+# d = 10, MTTF = 20, MTTR = 2, horizon 200 000 :
+# Avec points de reprise : débit simulé 0.09111 | théorique 0.09091
+# Redémarrage complet    : débit simulé 0.07033 | théorique 0.07007
+\end{lstlisting}
+
+Avec ces paramètres, l'absence de point de reprise coûte environ $23\,\%$ du débit ; pour $d = 40$, elle atteint près de $70\,\%$. C'est la justification quantitative du \emph{checkpointing} dans les grappes de calcul.
+
+%==============================================================================
+\section{Tampons (\texttt{Store}, \texttt{QueueStore}) et réservoirs (\texttt{Container})}
+%==============================================================================
+
+Une \texttt{Resource} modélise des serveurs \emph{empruntés puis rendus} par le même processus. Beaucoup de systèmes font circuler des objets \emph{produits} par un processus et \emph{consommés} par un autre : des requêtes déposées dans un tampon par un frontal et retirées par des travailleurs, des messages dans une file, des jetons dans un limiteur de débit. \texttt{ConcurrentSim.jl} propose pour cela \texttt{Store} et \texttt{Container}.
+
+\subsection{Magasins d'objets : \texttt{Store\{T\}} et \texttt{QueueStore\{T\}}}
+
+Un magasin typé \texttt{s = Store\{T\}(sim; capacity = UInt(B))} contient au plus $B$ objets de type \texttt{T} :
+\begin{itemize}
+    \item \texttt{@yield put!(s, x)} dépose \texttt{x} (et bloque le producteur si le magasin est plein) ;
+    \item \texttt{x = @yield take!(s)} retire un objet (et bloque le consommateur si le magasin est vide).
+\end{itemize}
+\textbf{Attention :} un \texttt{Store} ne garantit \emph{aucun ordre} d'extraction, car ses objets sont rangés dans un dictionnaire. Pour une file premier entré, premier sorti, on utilise \texttt{QueueStore\{T\}} (et \texttt{StackStore\{T\}} pour une pile). En contrepartie, seul le \texttt{Store} non ordonné accepte une extraction \emph{par prédicat}, \texttt{take!(s, filtre)}, qui attend un objet vérifiant \texttt{filtre(x) == true} : par exemple un consommateur abonné à un seul sujet d'un courtier de messages, \texttt{take!(courtier, m -> m.sujet == :paiements)}.
+
+\paragraph{Tampon borné et rejets.} Un frontal web dépose les requêtes dans un tampon de $B$ places, vidé par un travailleur. Si le tampon est plein, la requête est \emph{rejetée} (réponse HTTP 503) au lieu de bloquer le frontal : on teste donc le remplissage (\texttt{tampon.load} contre \texttt{tampon.capacity}) avant le \texttt{put!}. Avec des arrivées de Poisson et des services exponentiels, c'est une file $M/M/1/K$ avec $K = B + 1$ places (le tampon plus la requête en service), dont la probabilité de rejet est
+\[
+    P_{\text{rejet}} = \frac{(1-\rho)\,\rho^K}{1 - \rho^{K+1}}, \qquad \rho = \lambda/\mu \neq 1.
+\]
+
+\begin{lstlisting}[caption={Tampon de requêtes borné (\texttt{QueueStore}) avec rejet quand il est plein : vérification $M/M/1/K$.}, label={lst:cs_tampon}]
+struct Requete
+    id::Int
+    t_arr::Float64
+end
+
+@resumable function frontal(sim::Environment, tampon::QueueStore{Requete}, lambda, fa,
+                            compte::Vector{Int})
+    id = 0
+    while true
+        @yield timeout(sim, rand(fa, Exponential(1 / lambda)))
+        id += 1; compte[1] += 1
+        if tampon.load >= tampon.capacity
+            compte[2] += 1                  # tampon plein : rejet (HTTP 503)
+        else
+            @yield put!(tampon, Requete(id, now(sim)))
+        end
+    end
+end
+
+@resumable function travailleur(sim::Environment, tampon::QueueStore{Requete}, mu, fs,
+                                sejours::Vector{Float64})
+    while true
+        r = @yield take!(tampon)            # attend s'il n'y a rien à traiter
+        @yield timeout(sim, rand(fs, Exponential(1 / mu)))
+        push!(sejours, now(sim) - r.t_arr)
+    end
+end
+# lambda = 0.9, mu = 1, horizon 200 000 :
+# B =  1 : taux de rejet simulé 0.2987 | M/M/1/2  0.2989
+# B =  4 : taux de rejet simulé 0.1255 | M/M/1/5  0.1260
+# B = 10 : taux de rejet simulé 0.0445 | M/M/1/11 0.0437
+\end{lstlisting}
+
+\subsection{Réservoirs de quantité : \texttt{Container}}
+
+\begin{definition}[\texttt{Container}]
+Un \texttt{c = Container(sim, capacity; level = init)} représente une quantité homogène (entière ou réelle) : mémoire disponible, crédits de calcul, énergie d'une batterie, jetons d'un limiteur de débit.
+\begin{itemize}
+    \item \texttt{@yield put!(c, q)} ajoute la quantité $q$ et bloque si $\texttt{c.level} + q > \texttt{c.capacity}$ ;
+    \item \texttt{@yield get(c, q)} prélève la quantité $q$ et bloque tant que $\texttt{c.level} < q$.
+\end{itemize}
+\end{definition}
+
+\paragraph{Exemple : limiteur de débit à seau de jetons.} Une API publique limite chaque client par un \emph{seau de jetons} (\emph{token bucket}) : le seau reçoit un jeton toutes les $1/r$ secondes, jusqu'à une capacité $b$ ; chaque requête consomme un jeton et attend s'il n'y en a plus. Le débit soutenu est limité à $r$, mais une rafale de $b$ requêtes passe sans attendre. Le listing~\ref{lst:cs_container_store} modélise ce mécanisme avec un \texttt{Container}. Avec $r = 10$ jetons par seconde et des requêtes de Poisson de taux $8$ par seconde, $69\,\%$ des requêtes sont retardées pour $b = 1$, $12\,\%$ pour $b = 5$, et pratiquement aucune pour $b = 20$ : la taille du seau absorbe la variabilité des arrivées.
+
+\begin{lstlisting}[caption={Limiteur de débit à seau de jetons modélisé par un \texttt{Container}.}, label={lst:cs_container_store}]
+@resumable function remplissage(sim::Environment, seau::Container, r::Float64)
+    while true
+        @yield timeout(sim, 1 / r)
+        seau.level < seau.capacity && @yield put!(seau, 1)  # un jeton, sauf si plein
+    end
+end
+
+@resumable function client_api(sim::Environment, seau::Container, attentes::Vector{Float64})
+    t0 = now(sim)
+    @yield get(seau, 1)                      # attend un jeton
+    push!(attentes, now(sim) - t0)
+end
+
+@resumable function rafales(sim::Environment, seau::Container, lambda, f, attentes)
+    while true
+        @yield timeout(sim, rand(f, Exponential(1 / lambda)))
+        @process client_api(sim, seau, attentes)
+    end
+end
+
+function seau_jetons(; b=5, r=10.0, lambda=8.0, horizon=10_000.0, seed=9)
+    gen = MRG32k3aGen(seed)
+    sim = Simulation()
+    seau = Container(sim, b; level=b)        # capacité b jetons, plein au départ
+    attentes = Float64[]
+    @process remplissage(sim, seau, r)
+    @process rafales(sim, seau, lambda, next_stream!(gen), attentes)
+    run(sim, horizon)
+    @printf("b = %2d : attente moyenne %.4f s | %.1f %% retardées\n",
+            b, mean(attentes), 100 * mean(attentes .> 0))
+end
+\end{lstlisting}
+
+\begin{figure}[htbp]
+\centering
+\begin{tikzpicture}[
+    node distance=1.5cm,
+    proc/.style={rectangle, draw=bleuUni, fill=grisFond, thick, rounded corners=3pt, minimum width=2.8cm, minimum height=0.9cm, align=center, font=\footnotesize\bfseries},
+    store/.style={cylinder, shape border rotate=90, aspect=0.25, draw=violetMotCle, fill=grisFond, very thick, minimum width=2.6cm, minimum height=1.5cm, align=center, font=\footnotesize\bfseries},
+    arr/.style={-{Stealth[length=2.5mm]}, thick, draw=bleuUni}
+]
+    \node[proc] (prod) at (0, 0) {Producteur\\(frontal)};
+    \node[store] (st) at (4.5, 0) {\texttt{QueueStore\{T\}} /\\\texttt{Container}};
+    \node[proc] (cons) at (9.2, 0) {Consommateur\\(travailleur)};
+    \draw[arr] (prod) -- node[above, font=\scriptsize] {\texttt{@yield put!(st, x)}} node[below, font=\scriptsize, gray] {bloque si plein} (st);
+    \draw[arr] (st) -- node[above, font=\scriptsize] {\texttt{take!} / \texttt{get}} node[below, font=\scriptsize, gray] {bloque si vide} (cons);
+\end{tikzpicture}
+\caption{Découplage producteur-consommateur par un tampon borné.}
+\label{fig:prod_cons_store}
+\end{figure}
+
+%==============================================================================
+\section{Exercices}
+%==============================================================================
+
+\begin{exercice}[Ordonnanceur à tourniquet (\emph{round-robin})]
+Un processeur exécute des tâches arrivant selon un processus de Poisson de taux $\lambda = 0{,}8$. Leurs durées suivent une loi hyperexponentielle : $\mathrm{Exp}$ de moyenne $0{,}5$ avec probabilité $0{,}9$ et de moyenne $5{,}5$ avec probabilité $0{,}1$ (moyenne globale $1$).
+\begin{enumerate}
+    \item Simuler l'ordonnancement FIFO et estimer le temps de séjour moyen des tâches courtes ($< 1$) et longues.
+    \item Programmer un tourniquet de quantum $q$ : une tâche obtient le processeur (\texttt{Resource(sim, 1)}), s'exécute au plus $q$, puis le rend et se replace en fin de file si elle n'a pas fini. Comparer les deux politiques pour $q \in \{0{,}1;\ 0{,}5;\ 2\}$. Pourquoi les systèmes interactifs préfèrent-ils le tourniquet ?
+\end{enumerate}
+\end{exercice}
+
+\begin{exercice}[Préemptif ou non préemptif ?]
+Reprendre l'ordonnanceur du listing~\ref{lst:cs_preemption} avec $\lambda_1 = 0{,}2$, $\lambda_2 = 0{,}6$ et $\mu = 1$.
+\begin{enumerate}
+    \item Comparer sur un horizon de $200\,000$ les temps de séjour moyens des deux classes sous priorité préemptive et sous priorité non préemptive (\texttt{request(cpu; priority = k)} sans interruption).
+    \item Vérifier les deux résultats contre la théorie (Cobham pour le non préemptif). Quelle classe paie la préemption ?
+    \item Remplacer la reprise par un redémarrage complet de la tâche préemptée. Que devient la stabilité du système ?
+\end{enumerate}
+\end{exercice}
+
+\begin{exercice}[Chaîne de traitement à deux étages et tampon borné]
+Un service d'indexation comporte deux étages en série : un analyseur (durée $\mathrm{Gamma}(2;\ 0{,}5)$, moyenne $1$) qui alimente sans arrêt un indexeur (durée $\mathrm{Exp}$ de moyenne $0{,}95$) à travers une file \texttt{QueueStore\{Int\}} de capacité $B \in \{1, 2, 5, 10, 20\}$. Si la file est pleine, l'analyseur reste \textbf{bloqué} avec son document ; si elle est vide, l'indexeur est \textbf{affamé}.
+\begin{enumerate}
+    \item Simuler la chaîne sur $50\,000$ unités de temps pour chaque $B$ et mesurer le débit, la fraction du temps où l'analyseur est bloqué et celle où l'indexeur est affamé.
+    \item Tracer le débit en fonction de $B$. À partir de quelle taille le gain devient-il négligeable ?
+\end{enumerate}
+\end{exercice}
+
+\begin{exercice}[Pool de connexions et délai d'expiration]
+Un serveur d'application partage un pool de $c = 10$ connexions à une base de données (\texttt{Resource(sim, 10)}). Les requêtes arrivent à un taux de $40$ par seconde et gardent la connexion pendant une durée log-normale de moyenne $0{,}2$ s et d'écart type $0{,}3$ s. Une requête qui n'obtient pas de connexion en moins de $0{,}5$ s expire (motif \emph{reneging} du chapitre~3). Mesurer l'utilisation du pool (moyenne pondérée par le temps), la longueur moyenne de file et le taux d'expiration pour $c \in \{8, 10, 12\}$.
+\end{exercice}
+
+%==============================================================================
+\section{Matériel supplémentaire}
+\label{sec:supp-ch04}
+%==============================================================================
+
+\supplementaire
+
+Les modèles de cette section illustrent les mêmes mécanismes dans des contextes industriels et logistiques.
+
+\subsection{Priorités aux urgences}
+
+Le modèle du listing~\ref{lst:cs_priority_resource} s'interprète tel quel comme un service d'urgences : un médecin (\texttt{Resource(sim, 1)}) et trois niveaux de triage (1 = critique, 2 = urgent, 3 = mineur). La formule de Cobham s'applique de la même façon : la priorité accordée aux patients critiques se paie par une attente quadruplée pour les cas mineurs.
+
+\subsection{Atelier de production avec pannes de machine}
+
+Une machine usine des pièces de durée nominale $5$ ; elle tombe en panne selon une loi exponentielle de moyenne $40$ (MTTF) et est réparée en un temps exponentiel de moyenne $6$ (MTTR). La pièce interrompue reprend où elle en était (\emph{preemptive-resume}). C'est le même motif que le listing~\ref{lst:cs_machine_interrupt}.
+
+\begin{lstlisting}[caption={Machine sujette à des pannes aléatoires interrompant la pièce en cours, avec reprise.}, label={lst:supp_atelier_pannes}]
 using ConcurrentSim, ResumableFunctions, RandomDataStreams, Distributions
 
 mutable struct AtelierMachine
@@ -182,15 +508,13 @@ end
             interrompu = false
             try
                 @yield timeout(sim, t_restant)
-                t_restant = 0.0 # Piece terminee sans interruption
+                t_restant = 0.0 # Pièce terminée sans interruption
             catch err
                 err isa ConcurrentSim.InterruptException || rethrow(err)
-                # Calcul du travail deja accompli avant l'interruption
                 t_restant -= now(sim) - t_debut
-                interrompu = true   # pas de @yield autorise dans un bloc catch
+                interrompu = true   # pas de @yield autorisé dans un bloc catch
             end
             if interrompu
-                # Attendre la fin de la reparation avant de reprendre l'usinage
                 @yield atelier.reparation_terminee
             end
         end
@@ -207,9 +531,7 @@ end
             atelier.en_panne = true
             atelier.nb_pannes += 1
             atelier.reparation_terminee = Event(sim)
-            # Interrompre immediatement le processus de production
             @yield interrupt(atelier.proc_production, "Panne mecanique")
-            # Duree de la reparation (MTTR)
             @yield timeout(sim, rand(flux_rep, loi_mttr))
             atelier.en_panne = false
             succeed(atelier.reparation_terminee)
@@ -230,51 +552,11 @@ function simuler_machine_avec_pannes(; horizon::Float64=1_000.0, seed::Int=77)
 end
 \end{lstlisting}
 
-\section{Réservoirs continus (\texttt{Container}) et magasins d'objets (\texttt{Store})}
+\subsection{Chaîne logistique : réservoir continu et magasin filtrable}
 
-Alors qu'une \texttt{Resource} modélise des serveurs qui sont empruntés puis restitués par le même processus, les systèmes logistiques et industriels impliquent également des flux de matières ou de pièces qui sont \textbf{produites} par certains processus et \textbf{consommées} par d'autres. \texttt{ConcurrentSim.jl} propose deux structures dédiées : \texttt{Container} et \texttt{Store}.
+Une cuve de matière première (\texttt{Container} à niveau réel) est réapprovisionnée par camions-citernes ; un réacteur y prélève $100$ litres par lot et dépose les lots dans un entrepôt (\texttt{Store\{LotChimique\}}) ; deux transporteurs régionaux n'extraient que les lots destinés à leur région, grâce à l'extraction par prédicat.
 
-\subsection{Réservoirs de matière homogène : \texttt{Container}}
-
-\begin{definition}[\texttt{Container}]
-Un \texttt{c = Container(sim, capacity; level=init)} représente un réservoir homogène (fluide, carburant, énergie en kWh, minerai en vrac, capital financier) de capacité maximale \texttt{capacity} (entière ou flottante \texttt{Float64}) et de niveau initial $\texttt{level} \in [0, \texttt{capacity}]$ :
-\begin{itemize}
-    \item \texttt{@yield put!(c, amount; priority=0)} tente d'ajouter la quantité \texttt{amount} dans le réservoir. Si $\texttt{c.level} + \texttt{amount} > \texttt{c.capacity}$, le processus producteur est automatiquement suspendu jusqu'à ce que suffisamment d'espace se libère.
-    \item \texttt{@yield get(c, amount; priority=0)} tente de prélever la quantité \texttt{amount} du réservoir. Si $\texttt{c.level} < \texttt{amount}$, le processus consommateur est suspendu jusqu'à ce que le niveau remonte à au moins \texttt{amount}.
-\end{itemize}
-\end{definition}
-
-\subsection{Magasins d'objets typés et filtrables : \texttt{Store\{T\}}}
-
-Lorsqu'on souhaite suivre individuellement les entités stockées (par exemple des commandes clients, des palettes avec numéro de série et date de péremption, ou des paquets réseau), on utilise un magasin typé \texttt{s = Store\{T\}(sim; capacity=typemax(UInt))} :
-\begin{itemize}
-    \item \texttt{@yield put!(s, item::T)} insère l'objet \texttt{item} dans le magasin (en bloquant si le nombre d'objets présents atteint \texttt{s.capacity}) ;
-    \item \texttt{item = @yield take!(s)} extrait et retourne un objet disponible. \textbf{Attention :} un \texttt{Store} ne garantit \emph{aucun ordre} d'extraction, car ses objets sont rangés dans un dictionnaire (\texttt{s.items} associe chaque objet distinct à son nombre d'exemplaires). Pour une discipline premier entré, premier sorti, on utilise \texttt{QueueStore\{T\}(sim; capacity=\ldots)} (et \texttt{StackStore\{T\}} pour une pile LIFO) ;
-    \item \textbf{Extraction sélective par prédicat (\texttt{Store} seulement) :} \texttt{item = @yield take!(s, filtre\_fn)} permet à un consommateur d'attendre et d'extraire uniquement un objet $x$ présent dans le magasin satisfaisant la fonction booléenne \texttt{filtre\_fn(x) == true} (par exemple un camion frigorifique qui ne charge que les colis destinés à une région spécifique) !
-\end{itemize}
-
-\begin{figure}[htbp]
-\centering
-\begin{tikzpicture}[
-    node distance=1.5cm,
-    proc/.style={rectangle, draw=bleuUni, fill=grisFond, thick, rounded corners=3pt, minimum width=2.8cm, minimum height=0.9cm, align=center, font=\footnotesize\bfseries},
-    store/.style={cylinder, shape border rotate=90, aspect=0.25, draw=violetMotCle, fill=grisFond, very thick, minimum width=2.6cm, minimum height=1.5cm, align=center, font=\footnotesize\bfseries},
-    arr/.style={-{Stealth[length=2.5mm]}, thick, draw=bleuUni}
-]
-    \node[proc] (prod) at (0, 0) {Processus\\Producteur};
-    \node[store] (st) at (4.5, 0) {\texttt{Container} /\\\texttt{Store\{T\}}};
-    \node[proc] (cons) at (9.2, 0) {Processus\\Consommateur};
-
-    \draw[arr] (prod) -- node[above, font=\scriptsize] {\texttt{@yield put!(st, q)}} node[below, font=\scriptsize, gray] {bloque si plein} (st);
-    \draw[arr] (st) -- node[above, font=\scriptsize] {\texttt{get} / \texttt{take!}} node[below, font=\scriptsize, gray] {bloque si vide} (cons);
-\end{tikzpicture}
-\caption{Découplage producteur-consommateur par tampon borné (\texttt{Container} ou \texttt{Store\{T\}}).}
-\label{fig:prod_cons_store}
-\end{figure}
-
-\begin{lstlisting}[caption={Chaîne logistique combinant un réservoir continu (\texttt{Container}) et un magasin d'objets filtrable (\texttt{Store\{Lot\}}).}, label={lst:cs_container_store}]
-using ConcurrentSim, ResumableFunctions, RandomDataStreams, Distributions
-
+\begin{lstlisting}[caption={Chaîne logistique combinant un \texttt{Container} et un \texttt{Store} filtrable.}, label={lst:supp_chaine_chimique}]
 struct LotChimique
     id::Int
     destination::Symbol # :Nord ou :Sud
@@ -284,8 +566,7 @@ end
 @resumable function camion_citerne_appro(sim::Environment, cuve::Container, rng)
     while true
         @yield timeout(sim, rand(rng, Exponential(12.0)))
-        # Livraison de 500 litres de matiere premiere dans la cuve
-        @yield put!(cuve, 500.0)
+        @yield put!(cuve, 500.0)          # livraison de 500 litres
     end
 end
 
@@ -293,23 +574,19 @@ end
                                              entrepot::Store{LotChimique}, rng)
     id = 0
     while true
-        # Preleve 100 litres dans la cuve (attend si niveau < 100)
-        @yield get(cuve, 100.0)
-        @yield timeout(sim, 2.5) # Temps de reaction et mise en fut
+        @yield get(cuve, 100.0)           # attend si niveau < 100
+        @yield timeout(sim, 2.5)
         id += 1
         dest = rand(rng) < 0.6 ? :Nord : :Sud
-        lot = LotChimique(id, dest, 100.0)
-        # Depose le lot dans l'entrepot (bloque si l'entrepot est plein)
-        @yield put!(entrepot, lot)
+        @yield put!(entrepot, LotChimique(id, dest, 100.0))
     end
 end
 
 @resumable function transporteur_regional(sim::Environment, entrepot::Store{LotChimique},
-                                          region::Symbol, compteur:: Base.RefValue{Int})
+                                          region::Symbol, compteur::Base.RefValue{Int})
     while true
-        # Extrait uniquement un lot correspondant a sa region !
-        lot = @yield take!(entrepot, l -> l.destination == region)
-        @yield timeout(sim, 4.0) # Temps de chargement et livraison
+        lot = @yield take!(entrepot, l -> l.destination == region)  # extraction filtrée
+        @yield timeout(sim, 4.0)
         compteur[] += 1
     end
 end
@@ -319,49 +596,64 @@ function simuler_chaine_chimique(; horizon::Float64=200.0, seed::Int=2026)
     sim = Simulation()
     cuve     = Container(sim, 1000.0; level=400.0)
     entrepot = Store{LotChimique}(sim; capacity=UInt(10))
-    livres_nord = Ref(0)
-    livres_sud  = Ref(0)
-
-    @process camion_citerne_appro(sim, cuve, next_stream!(gen))       # flux des livraisons
-    @process reacteur_conditionnement(sim, cuve, entrepot, next_stream!(gen)) # flux des destinations
+    livres_nord, livres_sud = Ref(0), Ref(0)
+    @process camion_citerne_appro(sim, cuve, next_stream!(gen))
+    @process reacteur_conditionnement(sim, cuve, entrepot, next_stream!(gen))
     @process transporteur_regional(sim, entrepot, :Nord, livres_nord)
     @process transporteur_regional(sim, entrepot, :Sud, livres_sud)
-
     run(sim, horizon)
     return (nord = livres_nord[], sud = livres_sud[], niveau_cuve_final = cuve.level)
 end
 \end{lstlisting}
 
-\section{Exercices}
+\subsection{Exercices supplémentaires}
 
-\begin{exercice}[Station-service avec voitures et camions-citernes (\texttt{Resource} + \texttt{Container})]
-Une station-service possède $c = 2$ pompes de distribution (\texttt{Resource(sim, 2)}) alimentées par une cuve souterraine unique de capacité $C_{\max} = 4\,000$ litres (\texttt{Container(sim, 4000.0; level=2500.0)}).
-\begin{itemize}
-    \item Les automobilistes arrivent selon un processus de Poisson de taux $\lambda = 12$ véhicules par heure. Chaque véhicule demande un volume de carburant $V \sim \mathrm{Uniform}(20.0, 65.0)$ litres.
-    \item Un automobiliste acquiert d'abord une pompe, puis prélève son volume $V$ dans la cuve avec un débit de pompage de $30$ litres par minute (soit $1\,800$ litres/heure), avant de libérer la pompe. Si la cuve ne contient pas assez de carburant, le véhicule bloque la pompe en attendant le camion-citerne !
-    \item Un processus de surveillance vérifie le niveau de la cuve toutes les $30$ minutes : dès que le niveau passe sous le seuil de réapprovisionnement $s = 1\,000$ litres (et qu'aucune commande n'est déjà en route), il commande un camion-citerne qui arrive après un délai logistique $\mathrm{Uniform}(1.0, 2.5)$ heures et remplit la cuve au maximum possible ($C_{\max} - \text{niveau actuel}$).
-\end{itemize}
-Implémenter cette simulation dans \texttt{ConcurrentSim.jl} sur $T = 1\,000$ heures et estimer le temps d'attente moyen des automobilistes ainsi que la proportion de véhicules ayant subi une rupture de carburant à la pompe.
+\begin{exercice}[Station-service avec camions-citernes (\texttt{Resource} + \texttt{Container})]
+Une station-service possède $c = 2$ pompes (\texttt{Resource(sim, 2)}) alimentées par une cuve de $4\,000$ litres (\texttt{Container(sim, 4000.0; level=2500.0)}). Les automobilistes arrivent selon un processus de Poisson de taux $12$ par heure et demandent un volume $V \sim \mathrm{Uniform}(20, 65)$ litres, pompé à $1\,800$ litres par heure. Toutes les $30$ minutes, si le niveau est sous $1\,000$ litres et qu'aucune commande n'est en route, un camion-citerne est commandé ; il arrive après un délai $\mathrm{Uniform}(1;\ 2{,}5)$ heures et remplit la cuve. Simuler $1\,000$ heures et estimer le temps d'attente moyen et la proportion de véhicules ayant subi une rupture de carburant.
 \end{exercice}
 
-\begin{exercice}[Urgences hospitalières avec préemption d'un médecin (\texttt{interrupt})]
-Un service médical de garde dispose d'un seul médecin traitant deux catégories de patients :
-\begin{itemize}
-    \item \textbf{Patients standards (classe 2) :} arrivent selon un processus de Poisson de taux $\lambda_2 = 1{,}2$ patient/heure, durée de consultation $\mathrm{Exponential}(0.5)$ heure.
-    \item \textbf{Patients en urgence vitale (classe 1) :} arrivent selon un processus de Poisson de taux $\lambda_1 = 0{,}2$ patient/heure, durée de réanimation $\mathrm{Exponential}(0.6)$ heure.
-\end{itemize}
-Si un patient de classe 1 arrive alors que le médecin consulte un patient de classe 2, la consultation du patient de classe 2 est immédiatement interrompue (\texttt{interrupt}) pour laisser le médecin traiter l'urgence vitale. Une fois l'urgence vitale terminée, le patient de classe 2 interrompu reprend sa consultation pour la durée restante (\emph{preemptive-resume}) avant tout autre patient de classe 2.
+\begin{exercice}[Urgences avec préemption du médecin]
+Un médecin traite des patients standards (taux $1{,}2$ par heure, consultation exponentielle de moyenne $0{,}5$ h) et des urgences vitales (taux $0{,}2$ par heure, réanimation exponentielle de moyenne $0{,}6$ h). Une urgence vitale interrompt la consultation en cours, qui reprend ensuite pour sa durée restante. Adapter le listing~\ref{lst:cs_preemption} et comparer les temps de séjour avec ceux d'une priorité non préemptive.
+\end{exercice}
+
+\begin{exercice}[Ligne de production en tandem]
+Transposer l'exercice de la chaîne de traitement à deux étages à une ligne d'usinage : la machine $M_1$ (usinage $\mathrm{Gamma}(2;\ 0{,}5)$ minute) alimente la machine $M_2$ (usinage $\mathrm{Exp}$ de moyenne $0{,}95$ minute) par un convoyeur de capacité $B$. Mesurer le débit, le blocage de $M_1$ et la famine de $M_2$.
+\end{exercice}
+
+%==============================================================================
+\section{Annexe : démonstrations}
+\label{sec:annexe-ch04}
+%==============================================================================
+
+\annexepreuves
+
+\begin{proof}[Démonstration du théorème~\ref{thm:cobham} (Cobham)]
+Lorsqu'une requête de classe $k$ arrive, son attente $W_q^{(k)}$ se décompose en trois termes :
 \begin{enumerate}
-    \item Implémenter ce système préemptif dans \texttt{ConcurrentSim.jl}.
-    \item Comparer par simulation sur $T = 20\,000$ heures les temps de séjour moyens $\E[W^{(1)}]$ et $\E[W^{(2)}]$ sous politique \textbf{préemptive} avec ceux obtenus sous politique \textbf{prioritaire non préemptive} (\texttt{request(medecin; priority = k)} sans interruption).
+    \item le temps résiduel du service en cours, d'espérance $W_0$ (par la propriété PASTA, une arrivée de Poisson voit le système dans son régime moyen) ;
+    \item le temps de servir les requêtes des classes $j \le k$ déjà en file : par la loi de Little, $L_q^{(j)} = \lambda_j \E[W_q^{(j)}]$, d'où une durée moyenne $\sum_{j=1}^k \frac{1}{\mu_j} L_q^{(j)} = \sum_{j=1}^k \rho_j \E[W_q^{(j)}]$ ;
+    \item le temps de servir les requêtes de classes $j < k$ arrivées \emph{pendant} son attente : en moyenne $\sum_{j=1}^{k-1} \frac{1}{\mu_j} \lambda_j \E[W_q^{(k)}] = \sigma_{k-1} \E[W_q^{(k)}]$.
 \end{enumerate}
-\end{exercice}
+On obtient le système triangulaire
+\[
+    \E[W_q^{(k)}] = W_0 + \sum_{j=1}^k \rho_j \E[W_q^{(j)}] + \sigma_{k-1} \E[W_q^{(k)}]
+    \iff (1 - \sigma_k)\E[W_q^{(k)}] = W_0 + \sum_{j=1}^{k-1} \rho_j \E[W_q^{(j)}].
+\]
+Pour $k = 1$, $\E[W_q^{(1)}] = W_0/(1-\sigma_1)$, ce qui est~\eqref{eq:cobham} puisque $\sigma_0 = 0$. Supposons la formule vraie au rang $k-1$. En soustrayant les équations aux rangs $k$ et $k-1$ :
+\[
+    (1-\sigma_k)\E[W_q^{(k)}] - (1-\sigma_{k-1})\E[W_q^{(k-1)}] = \rho_{k-1}\E[W_q^{(k-1)}],
+\]
+d'où $(1-\sigma_k)\E[W_q^{(k)}] = (1-\sigma_{k-2})\E[W_q^{(k-1)}] = W_0/(1-\sigma_{k-1})$ par l'hypothèse de récurrence, ce qui donne~\eqref{eq:cobham}.
+\end{proof}
 
-\begin{exercice}[Ligne de production à deux machines en tandem et stock tampon borné (\emph{Blocking})]
-Une ligne d'usinage comporte deux machines $M_1$ et $M_2$ disposées en série et séparées par un convoyeur tampon (\texttt{QueueStore\{Int\}(sim; capacity=UInt(B))}, pour une discipline FIFO) de capacité finie $B \in \{1, 2, 5, 10, 20\}$ pièces :
-\begin{itemize}
-    \item La machine $M_1$ dispose d'un stock infini de pièces brutes en amont. Son temps d'usinage suit une loi $\mathrm{Gamma}(2.0, 0.5)$ (moyenne $1{,}0$ min). Dès qu'une pièce est finie sur $M_1$, $M_1$ tente de la déposer dans le tampon (\texttt{@yield put!(tampon, piece)}) : si le tampon est plein, $M_1$ reste \textbf{bloquée} (\emph{blocking after service}) et ne peut pas commencer la pièce suivante tant qu'une place ne s'est pas libérée !
-    \item La machine $M_2$ prélève les pièces dans le tampon (\texttt{@yield take!(tampon)}) — elle est \textbf{affamée} (\emph{starved}) si le tampon est vide — et les usine en un temps $\mathrm{Exponential}(0.95)$ min.
-\end{itemize}
-Simuler la ligne pour chaque capacité de tampon $B \in \{1, 2, 5, 10, 20\}$ sur $T = 50\,000$ minutes et calculer le débit effectif de sortie (\emph{throughput}, en pièces/minute), la proportion du temps où $M_1$ est bloquée et la proportion du temps où $M_2$ est affamée.
-\end{exercice}
+\begin{proof}[Démonstration de la durée moyenne sans point de reprise]
+Soit $T$ la durée nécessaire pour terminer une tâche de longueur $d$, les plantages survenant selon un processus de Poisson de taux $f$ pendant le calcul, chaque redémarrage durant en moyenne $r = \text{MTTR}$. Soit $X \sim \mathrm{Exp}(f)$ l'instant du premier plantage après le début de la tâche. Si $X \ge d$, la tâche se termine et $T = d$. Sinon, on perd $X$, on attend le redémarrage, puis tout recommence à l'identique (propriété sans mémoire) : $T = X + R + T'$, où $T'$ a la même loi que $T$. En prenant l'espérance :
+\[
+    \E[T] = d\,e^{-fd} + \E[X \ind_{\{X < d\}}] + (1 - e^{-fd})\,(r + \E[T]).
+\]
+Comme $\E[X \ind_{\{X<d\}}] = \frac{1 - e^{-fd}}{f} - d\,e^{-fd}$, il vient $e^{-fd}\,\E[T] = (1 - e^{-fd})\,(1/f + r)$, soit
+\[
+    \E[T] = \left(\frac{1}{f} + r\right)\left(e^{fd} - 1\right).
+\]
+Le débit est $1/\E[T]$ par le théorème du renouvellement. Avec point de reprise, le travail utile est effectué pendant une fraction $\text{MTTF}/(\text{MTTF}+\text{MTTR})$ du temps (disponibilité), d'où un débit égal à cette fraction divisée par $d$.
+\end{proof}

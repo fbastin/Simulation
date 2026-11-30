@@ -126,7 +126,7 @@
 \end{frame}
 
 %==============================================================================
-\section{Générateurs congruents linéaires (LCG) et structure en treillis}
+\section{Générateurs congruents linéaires (LCG)}
 %==============================================================================
 
 %------------------------------------------------------------------------------
@@ -156,53 +156,29 @@
 \end{frame}
 
 %------------------------------------------------------------------------------
-% Diapositive 7 : Phénomène de Marsaglia et structure en treillis
+% Diapositive 7 : Hull-Dobell vérifié par force brute
 %------------------------------------------------------------------------------
-\begin{frame}{Structure en treillis dans $\R^k$ : le phénomène de Marsaglia (1968)}
-    \begin{columns}[c]
-        \begin{column}{0.58\textwidth}
-            \begin{block}{Théorème (Marsaglia, 1968)}
-                Pour tout LCG multiplicatif ($c = 0$), les vecteurs de $k$ sorties successives :
-                \[
-                \bm{u}_i = (u_i, u_{i+1}, \dots, u_{i+k-1})^\top \in (0,1)^k
-                \]
-                appartiennent à l'intersection de $[0,1)^k$ avec un \textbf{réseau euclidien} (\emph{lattice}) $L_k$ de base :
-                \[
-                \bm{b}_1 = \frac{1}{m}(1, a, \dots, a^{k-1})^\top, \quad \bm{b}_j = \bm{e}_j \;\;(j \ge 2).
-                \]
-                Tous les points reposent sur au plus $(k!\,m)^{1/k}$ hyperplans parallèles !
-            \end{block}
-            \begin{itemize}
-                \item \textbf{Test spectral} : mesure la distance maximale $d_k = 1 / \min_{\bm{h} \in L_k^* \setminus \{\bm{0}\}} \|\bm{h}\|_2$ entre hyperplans adjacents.
-                \item Plus $d_k$ est grand, plus il y a de larges tranches vides dans $[0,1)^k$.
-            \end{itemize}
-        \end{column}
-        \begin{column}{0.38\textwidth}
-            \centering
-            \begin{tikzpicture}[scale=3.4]
-                \draw[thick] (0,0) rectangle (1,1);
-                \node[below, font=\scriptsize] at (0.5,-0.06) {$u_i$};
-                \node[left, font=\scriptsize] at (-0.06,0.5) {$u_{i+1}$};
-                \foreach \c in {0.2, 0.45, 0.7, 0.95, 1.2, 1.45, 1.7} {
-                    \pgfmathsetmacro{\xa}{max(0, \c - 1.0)}
-                    \pgfmathsetmacro{\ya}{\c - \xa}
-                    \pgfmathsetmacro{\xb}{min(1, \c)}
-                    \pgfmathsetmacro{\yb}{\c - \xb}
-                    \draw[dashed, gray!80, thin] (\xa, \ya) -- (\xb, \yb);
-                }
-                \foreach \x/\y in {
-                    0.05/0.15, 0.15/0.05, 0.10/0.35, 0.225/0.225, 0.35/0.10,
-                    0.10/0.60, 0.25/0.45, 0.40/0.30, 0.55/0.15,
-                    0.15/0.80, 0.30/0.65, 0.45/0.50, 0.60/0.35, 0.75/0.20, 0.90/0.05,
-                    0.35/0.85, 0.50/0.70, 0.65/0.55, 0.80/0.40, 0.95/0.25,
-                    0.60/0.85, 0.75/0.70, 0.90/0.55
-                } {
-                    \fill[bleuUni] (\x, \y) circle (0.6pt);
-                }
-                \draw[<->, thick, briqueChaine] (0.45, 0.50) -- node[above right=-2pt, font=\scriptsize, fill=white, inner sep=1pt] {$d_2$} (0.575, 0.625);
-            \end{tikzpicture}
-        \end{column}
-    \end{columns}
+\begin{frame}[fragile]{Vérifier un théorème par force brute}
+    Pour $m = 2^{10}$, Hull-Dobell prédit : $c$ impair et $a \equiv 1 \pmod 4$. Calculons la période des $1023^2$ couples $(a, c)$ :
+\begin{lstlisting}
+function periode_lcg(a, c, m; x0=0)
+    x = x0
+    for i in 1:m
+        x = mod(a * x + c, m)
+        x == x0 && return i
+    end
+    return -1
+end
+m = 1024
+complets = [(a, c) for a in 1:m-1, c in 1:m-1 if periode_lcg(a, c, m) == m]
+hd = [(a, c) for a in 1:m-1, c in 1:m-1 if isodd(c) && mod(a - 1, 4) == 0]
+println(length(complets), " ", length(hd), " ", sort(complets) == sort(hd))
+# 131072 131072 true
+\end{lstlisting}
+    \begin{itemize}
+        \item Démonstration : annexe du chapitre 5 des notes.
+        \item Une \emph{période} maximale ne dit rien des \emph{vecteurs} $(u_i, u_{i+1}, u_{i+2})$ : pour un LCG, ils tombent sur un nombre limité de plans (Marsaglia ; théorie en supplément).
+    \end{itemize}
 \end{frame}
 
 %------------------------------------------------------------------------------
@@ -215,7 +191,7 @@
         \]
     \end{alertblock}
 
-    \textbf{Preuve algébrique du désastre en dimension $k = 3$ :}
+    \textbf{Le calcul qui révèle le désastre en dimension $k = 3$ :}
     \begin{align*}
         a^2 &= (2^{16} + 3)^2 = 2^{32} + 6 \cdot 2^{16} + 9 = 2 \cdot 2^{31} + 6(a - 3) + 9 \equiv 6a - 9 \pmod{2^{31}} \\
         \implies x_{i+2} &\equiv a^2 x_i \equiv (6a - 9) x_i \equiv 6 x_{i+1} - 9 x_i \pmod{2^{31}}.
@@ -230,13 +206,13 @@
 \end{frame}
 
 %==============================================================================
-\section{Générateurs modernes : MRG, $\mathbb{F}_2$-linéaires et \texttt{Xoshiro256++}}
+\section{Générateurs modernes : MRG, bits et compteurs}
 %==============================================================================
 
 %------------------------------------------------------------------------------
 % Diapositive 9 : MRG et MRG32k3a de L'Écuyer
 %------------------------------------------------------------------------------
-\begin{frame}{Générateurs récursifs multiples (MRG) et \texttt{MRG32k3a}}
+\begin{frame}[shrink=12]{Générateurs récursifs multiples (MRG) et \texttt{MRG32k3a}}
     \begin{block}{Générateurs récursifs multiples d'ordre $k$ (MRG)}
         \[
         x_i = (a_1 x_{i-1} + a_2 x_{i-2} + \dots + a_k x_{i-k}) \bmod m.
@@ -260,40 +236,61 @@
 \end{frame}
 
 %------------------------------------------------------------------------------
-% Diapositive 10 : Générateurs sur F2 : MT19937 vs Xoshiro256++
+% Diapositive 10 : Générateurs sur les bits
 %------------------------------------------------------------------------------
-\begin{frame}{Générateurs sur le corps fini $\mathbb{F}_2$ : \texttt{MT19937} vs \texttt{Xoshiro256++}}
-    Au lieu de l'arithmétique modulo $m$, on fait évoluer un vecteur de bits $\bm{s}_i = \bm{T} \bm{s}_{i-1} \pmod 2$ par opérations logiques (\texttt{xor} $\oplus$, décalages \texttt{<<}, rotations \texttt{rotl}).
+\begin{frame}[fragile]{Générateurs à opérations sur les bits : xorshift et xoshiro}
+    \texttt{xor} ($\oplus$ = addition dans $\mathbb{F}_2$), décalages et rotations : une instruction processeur chacun.
+\begin{lstlisting}
+function suivant!(g::XorShift64)               # Marsaglia (2003), période 2^64 - 1
+    x = g.s
+    x = xor(x, x << 13); x = xor(x, x >> 7); x = xor(x, x << 17)
+    g.s = x
+end
+function suivant!(g::Xoshiro256pp_maison)       # Blackman et Vigna (2018), défaut de Julia
+    sortie = rotl(g.s0 + g.s3, 23) + g.s0        # brouilleur NON linéaire ++
+    t = g.s1 << 17
+    g.s2 = xor(g.s2, g.s0); g.s3 = xor(g.s3, g.s1)  # transition linéaire sur F2
+    g.s1 = xor(g.s1, g.s2); g.s0 = xor(g.s0, g.s3)
+    g.s2 = xor(g.s2, t); g.s3 = rotl(g.s3, 45)
+    return sortie
+end
+uniforme(x::UInt64) = (x >> 11) * 2.0^-53       # 53 bits de poids fort -> [0, 1)
+\end{lstlisting}
+    \begin{itemize}
+        \item Notre xoshiro256++ de dix lignes reproduit \texttt{Random.Xoshiro} \textbf{au bit près} sur $10^6$ tirages.
+        \item Partie linéaire : période maximale et saut rapide. Brouilleur : efface la structure linéaire que détectent les tests (le Mersenne Twister, sans brouilleur, échoue à \texttt{BigCrush} ; son état fait 2,5 Ko).
+    \end{itemize}
+\end{frame}
 
-    \vspace{0.2cm}
-    \begin{columns}[T]
-        \begin{column}{0.48\textwidth}
-            \begin{alertblock}{\texttt{Mersenne Twister} (\texttt{MT19937}, 1998)}
-                \begin{itemize}
-                    \item Période immense : $2^{19937} - 1$
-                    \item Équidistribué en dimension $623$
-                    \item \textbf{Limites :}
-                    \begin{enumerate}
-                        \item État massif de \textbf{2,5 Ko} (624 mots) : coûteux à dupliquer en centaines de flux ;
-                        \item Sortie purement $\mathbb{F}_2$-linéaire : \textbf{échoue} aux tests de complexité linéaire de \texttt{BigCrush}.
-                    \end{enumerate}
-                \end{itemize}
-            \end{alertblock}
-        \end{column}
-        \begin{column}{0.48\textwidth}
-            \begin{exampleblock}{\texttt{Xoshiro256++} (Blackman \& Vigna, 2018)}
-                \begin{itemize}
-                    \item \textbf{Générateur par défaut de Julia ($\ge 1.7$)}
-                    \item État ultra-compact : \textbf{256 bits} (4 mots de 64 bits, soit 32 octets), période $2^{256} - 1$
-                    \item Transition linéaire XOR/Shift/Rotate + \textbf{brouilleur non linéaire \texttt{++}} :
-                    \[
-                    y_i = \mathrm{rotl}(s_0 + s_3, 23) + s_0 \pmod{2^{64}}
-                    \]
-                    \item Passe \textbf{100\,\% des tests de \texttt{BigCrush}} en $< 1$ ns par tirage !
-                \end{itemize}
-            \end{exampleblock}
-        \end{column}
-    \end{columns}
+%------------------------------------------------------------------------------
+% Diapositive 10b : Générateurs à compteur
+%------------------------------------------------------------------------------
+\begin{frame}[fragile]{Générateurs à compteur : Philox et Threefry}
+    \[ u_i = g\bigl(b_{\text{clé}}(i)\bigr), \qquad b_{\text{clé}} \text{ bijection mélangeante sur 128 bits} \]
+    \begin{itemize}
+        \item Pas d'état à faire évoluer : le $i$-ème nombre se calcule directement, par n'importe quel fil ou cœur de GPU ; saut = addition au compteur ; un flux par clé.
+    \end{itemize}
+\begin{lstlisting}
+function philox_uniforme(i::Integer, cle::NTuple{2,UInt32})
+    ctr = (UInt32(i & 0xffffffff), UInt32(i >> 32), 0x00000000, 0x00000000)
+    bloc = RandomDataStreams.philox4x32_10(ctr, cle)    # 10 tours de mult. et xor
+    return ((UInt64(bloc[1]) << 32 | bloc[2]) >> 11) * 2.0^-53
+end
+par = zeros(N)
+@threads for i in 1:N
+    par[i] = philox_uniforme(i, cle)    # identique au calcul séquentiel, quel que soit l'ordre
+end
+\end{lstlisting}
+    \begin{center}
+    \footnotesize
+    \begin{tabular}{lccccc}
+        \toprule
+        & MT19937 & Xoshiro (Julia) & Xoshiro256++ (RDS) & MRG32k3a & Philox \\
+        \midrule
+        ns par tirage (ordre de grandeur) & 0,7 & 0,9 & 0,9 & 3,2 & 6,1 \\
+        \bottomrule
+    \end{tabular}
+    \end{center}
 \end{frame}
 
 %==============================================================================
@@ -303,7 +300,7 @@
 %------------------------------------------------------------------------------
 % Diapositive 11 : Tests d'uniformité (Chi2 et Kolmogorov-Smirnov)
 %------------------------------------------------------------------------------
-\begin{frame}{Tests statistiques d'uniformité : $\chi^2$ et Kolmogorov-Smirnov}
+\begin{frame}[shrink=8]{Tests statistiques d'uniformité : $\chi^2$ et Kolmogorov-Smirnov}
     On teste l'hypothèse nulle $H_0 : U_1, \dots, U_n \stackrel{\text{i.i.d.}}{\sim} \mathcal{U}(0,1)$.
 
     \begin{columns}[T]
@@ -336,7 +333,7 @@
 %------------------------------------------------------------------------------
 % Diapositive 12 : Tests d'indépendance et batteries TestU01
 %------------------------------------------------------------------------------
-\begin{frame}{Tests d'indépendance sérielle et batteries \texttt{TestU01}}
+\begin{frame}[shrink=10]{Tests d'indépendance sérielle et batteries \texttt{TestU01}}
     \begin{columns}[T]
         \begin{column}{0.49\textwidth}
             \begin{block}{Test des courses (\emph{Runs up and down})}
@@ -372,7 +369,7 @@
 %------------------------------------------------------------------------------
 % Diapositive 13 : Implémentation des tests en Julia (fragile)
 %------------------------------------------------------------------------------
-\begin{frame}[fragile]{Implémentation des tests d'uniformité et d'autocorrélation en Julia}
+\begin{frame}[fragile,shrink=6]{Implémentation des tests d'uniformité et d'autocorrélation en Julia}
 \begin{lstlisting}
 using Random, Distributions, Printf, RandomDataStreams
 
@@ -452,7 +449,7 @@ end
     \begin{alertblock}{1. Couplage stochastique accidentel entre processus}
         Dans un simulateur à événements discrets, l'ordre d'exécution des événements dépend des paramètres du système :
         \begin{itemize}
-            \item Si l'on passe de $c = 2$ à $c = 3$ guichets, un client entre en service plus tôt et tire sa durée de service dans le RNG global \emph{avant} l'arrivée du client suivant ;
+            \item Si l'on passe de $c = 2$ à $c = 3$ serveurs, un client entre en service plus tôt et tire sa durée de service dans le RNG global \emph{avant} l'arrivée du client suivant ;
             \item Cela décale tous les tirages suivants : \textbf{les instants d'arrivée des clients changent alors que le processus d'arrivée n'a pas été modifié !}
         \end{itemize}
     \end{alertblock}
@@ -521,7 +518,7 @@ end
 %------------------------------------------------------------------------------
 % Diapositive 16 : Code ConcurrentSim.jl avec flux dédiés (fragile)
 %------------------------------------------------------------------------------
-\begin{frame}[fragile]{Patron d'architecture des flux dans \texttt{ConcurrentSim.jl}}
+\begin{frame}[fragile,shrink=8]{Patron d'architecture des flux dans \texttt{ConcurrentSim.jl}}
 \begin{lstlisting}
 using ConcurrentSim, ResumableFunctions, RandomDataStreams, Distributions
 
@@ -536,17 +533,17 @@ sources(f) = (f.arrivees, f.service, f.patience)
 replication_suivante!(f) = foreach(next_substream!, sources(f))
 retour_au_debut!(f)      = foreach(reset_stream!, sources(f))
 
-@resumable function client(sim::Simulation, guichet::Resource, flux::FluxSimulation,
+@resumable function client(sim::Simulation, serveur::Resource, flux::FluxSimulation,
                            loi_srv::Distribution, loi_pat::Distribution, servis::Ref{Int})
     duree_srv = rand(flux.service, loi_srv)   # tirés dès l'arrivée, sur leurs flux dédiés
     patience  = rand(flux.patience, loi_pat)
-    req = request(guichet)
+    req = request(serveur)
     @yield req | timeout(sim, patience)
     if state(req) == ConcurrentSim.idle       # patience épuisée : abandon
-        cancel(guichet, req)
-    else                                      # guichet obtenu
+        cancel(serveur, req)
+    else                                      # serveur obtenu
         @yield timeout(sim, duree_srv)
-        @yield release(guichet)
+        @yield release(serveur)
         servis[] += 1
     end
 end
@@ -556,7 +553,7 @@ end
 %------------------------------------------------------------------------------
 % Diapositive 16 bis : CRN et réplications
 %------------------------------------------------------------------------------
-\begin{frame}[fragile]{Rejouer les mêmes aléas pour comparer deux configurations}
+\begin{frame}[fragile,shrink=4]{Rejouer les mêmes aléas pour comparer deux configurations}
 \begin{lstlisting}
 flux = FluxSimulation(MRG32k3aGen(2026))
 for c in (2, 3)
@@ -594,12 +591,63 @@ end
     \begin{enumerate}
         \item \textbf{Modèle déterministe $(S, s_0, f, U, g)$} : tout PRNG sur un espace d'états fini est ultimement périodique ($\rho \le |S|$). La reproductibilité par le germe $s_0$ est indispensable en simulation.
         \vspace{0.15cm}
-        \item \textbf{Limites des LCG classiques} : le théorème de Hull-Dobell donne les conditions de période maximale $\rho = m$, mais le théorème de Marsaglia montre que les $k$-uplets tombent sur un nombre fini d'hyperplans (ex.\ les 15 plans catastrophiques de \texttt{RANDU}), mesuré par le \textbf{test spectral}.
+        \item \textbf{Limites des LCG classiques} : Hull-Dobell donne la période maximale $\rho = m$ (vérifiable par force brute), mais les $k$-uplets tombent sur un nombre fini d'hyperplans (les 15 plans de \texttt{RANDU}) ; un test sériel en dimension 3 le détecte.
         \vspace{0.15cm}
-        \item \textbf{Générateurs modernes recommandés} : \texttt{MRG32k3a} (L'Écuyer, $\rho \approx 2^{191}$) et \texttt{Xoshiro256++} (Blackman \& Vigna, défaut de Julia, $\rho = 2^{256}-1$), qui réussissent l'intégralité de la batterie \texttt{BigCrush} de \texttt{TestU01}.
+        \item \textbf{Générateurs modernes} : \texttt{MRG32k3a} (arithmétique modulaire, $\rho \approx 2^{191}$, flux et sous-flux), \texttt{Xoshiro256++} (bits, défaut de Julia) et Philox (à compteur, parallèle et GPU) réussissent \texttt{BigCrush}. Le saut rapide est une exponentiation rapide en $\mathcal{O}(\log \nu)$.
         \vspace{0.15cm}
         \item \textbf{Isolation des flux dans \texttt{ConcurrentSim.jl}} : ne jamais partager un unique RNG global entre processus concurrents ; avec \texttt{RandomDataStreams.jl}, un flux \texttt{MRG32k3a} par source d'aléa, un sous-flux par réplication, \texttt{reset\_stream!} pour les CRN.
     \end{enumerate}
+\end{frame}
+
+\appendix
+\section{Matériel supplémentaire}
+
+\begin{frame}[shrink=10]
+    \suppframetitle{Structure en treillis et test spectral (Marsaglia, 1968)}
+    \begin{columns}[c]
+        \begin{column}{0.58\textwidth}
+            \begin{block}{Théorème (Marsaglia, 1968)}
+                Pour tout LCG multiplicatif ($c = 0$), les vecteurs de $k$ sorties successives :
+                \[
+                \bm{u}_i = (u_i, u_{i+1}, \dots, u_{i+k-1})^\top \in (0,1)^k
+                \]
+                appartiennent à l'intersection de $[0,1)^k$ avec un \textbf{réseau euclidien} (\emph{lattice}) $L_k$ de base :
+                \[
+                \bm{b}_1 = \frac{1}{m}(1, a, \dots, a^{k-1})^\top, \quad \bm{b}_j = \bm{e}_j \;\;(j \ge 2).
+                \]
+                Tous les points reposent sur au plus $(k!\,m)^{1/k}$ hyperplans parallèles !
+            \end{block}
+            \begin{itemize}
+                \item \textbf{Test spectral} : mesure la distance maximale $d_k = 1 / \min_{\bm{h} \in L_k^* \setminus \{\bm{0}\}} \|\bm{h}\|_2$ entre hyperplans adjacents.
+                \item Plus $d_k$ est grand, plus il y a de larges tranches vides dans $[0,1)^k$.
+            \end{itemize}
+        \end{column}
+        \begin{column}{0.38\textwidth}
+            \centering
+            \begin{tikzpicture}[scale=3.4]
+                \draw[thick] (0,0) rectangle (1,1);
+                \node[below, font=\scriptsize] at (0.5,-0.06) {$u_i$};
+                \node[left, font=\scriptsize] at (-0.06,0.5) {$u_{i+1}$};
+                \foreach \c in {0.2, 0.45, 0.7, 0.95, 1.2, 1.45, 1.7} {
+                    \pgfmathsetmacro{\xa}{max(0, \c - 1.0)}
+                    \pgfmathsetmacro{\ya}{\c - \xa}
+                    \pgfmathsetmacro{\xb}{min(1, \c)}
+                    \pgfmathsetmacro{\yb}{\c - \xb}
+                    \draw[dashed, gray!80, thin] (\xa, \ya) -- (\xb, \yb);
+                }
+                \foreach \x/\y in {
+                    0.05/0.15, 0.15/0.05, 0.10/0.35, 0.225/0.225, 0.35/0.10,
+                    0.10/0.60, 0.25/0.45, 0.40/0.30, 0.55/0.15,
+                    0.15/0.80, 0.30/0.65, 0.45/0.50, 0.60/0.35, 0.75/0.20, 0.90/0.05,
+                    0.35/0.85, 0.50/0.70, 0.65/0.55, 0.80/0.40, 0.95/0.25,
+                    0.60/0.85, 0.75/0.70, 0.90/0.55
+                } {
+                    \fill[bleuUni] (\x, \y) circle (0.6pt);
+                }
+                \draw[<->, thick, briqueChaine] (0.45, 0.50) -- node[above right=-2pt, font=\scriptsize, fill=white, inner sep=1pt] {$d_2$} (0.575, 0.625);
+            \end{tikzpicture}
+        \end{column}
+    \end{columns}
 \end{frame}
 
 \end{document}

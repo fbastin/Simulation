@@ -1,7 +1,7 @@
 \chapter{Programmation orientée processus avec \texttt{ConcurrentSim.jl} : fondements}
 \label{chap:concurrentsim_fondements}
 
-Inspiré de la bibliothèque Python \texttt{SimPy} mais entièrement repensé en Julia au-dessus de \texttt{ResumableFunctions.jl} pour offrir des performances proches du C, le paquet \texttt{ConcurrentSim.jl} (anciennement \texttt{SimJulia.jl}) fournit un cadre expressif et rigoureux pour la simulation à événements discrets orientée processus. Dans ce chapitre, nous étudions l'architecture interne de \texttt{ConcurrentSim.jl}, le cycle de vie des événements et des processus, les mécanismes de synchronisation inter-processus par algèbre d'événements, ainsi que la modélisation des comportements d'impatience (\emph{balking} et \emph{reneging}) dans les systèmes d'attente.
+Inspiré de la bibliothèque Python \texttt{SimPy} mais entièrement repensé en Julia au-dessus de \texttt{ResumableFunctions.jl} pour offrir des performances proches du C, le paquet \texttt{ConcurrentSim.jl} (anciennement \texttt{SimJulia.jl}) fournit un cadre expressif et rigoureux pour la simulation à événements discrets orientée processus. Dans ce chapitre, nous étudions l'architecture interne de \texttt{ConcurrentSim.jl}, le cycle de vie des événements et des processus, les mécanismes de synchronisation inter-processus par algèbre d'événements, ainsi que la modélisation des comportements d'impatience (\emph{balking} et \emph{reneging}). Le fil rouge est un \textbf{service web en grappe} : des requêtes arrivent, attendent l'un des $c$ serveurs, sont rejetées si la file est pleine ou abandonnées si le client expire. Nous apprenons aussi à mesurer, à la main, des moyennes pondérées par le temps comme l'utilisation des serveurs.
 
 \section{Architecture interne de \texttt{ConcurrentSim.jl}}
 
@@ -32,7 +32,7 @@ Chaque événement possède une structure interne \texttt{BaseEvent} contenant u
 
 \begin{figure}[htbp]
 \centering
-\begin{tikzpicture}[
+\resizebox{\linewidth}{!}{\begin{tikzpicture}[
     node distance=2.6cm,
     state/.style={rectangle, draw=bleuUni, fill=grisFond, very thick, rounded corners=4pt, minimum width=2.8cm, minimum height=1.0cm, align=center, font=\bfseries\small},
     arrow/.style={-{Stealth[length=2.8mm]}, thick, draw=bleuUni}
@@ -43,7 +43,7 @@ Chaque événement possède une structure interne \texttt{BaseEvent} contenant u
 
     \draw[arrow] (idle) -- node[above, font=\footnotesize] {\texttt{schedule(ev, delay)}} node[below, font=\footnotesize] {\texttt{succeed(ev)} / \texttt{fail(ev)}} (sched);
     \draw[arrow] (sched) -- node[above, font=\footnotesize] {Extraction FEL} node[below, font=\footnotesize] {à $t = t_e$} (proc);
-\end{tikzpicture}
+\end{tikzpicture}}
 \caption{Cycle d'états monotone d'un \texttt{AbstractEvent} dans \texttt{ConcurrentSim.jl}.}
 \label{fig:cycle_event}
 \end{figure}
@@ -68,24 +68,23 @@ Un processus dans \texttt{ConcurrentSim.jl} est défini par une fonction annoté
     \item \texttt{run(sim, until)} exécute la boucle d'événements de la simulation jusqu'à ce que la FEL soit vide ou que l'horloge atteigne la date d'arrêt \texttt{until} (qui peut être un réel $T_{\max}$ ou un événement quelconque).
 \end{itemize}
 
-\begin{lstlisting}[caption={Premier modèle orienté processus dans \texttt{ConcurrentSim.jl} : alternance d'états d'un feu ou d'une machine.}, label={lst:cs_basic_process}]
-using ConcurrentSim, ResumableFunctions
+\begin{lstlisting}[caption={Premier modèle orienté processus : deux tâches périodiques d'un serveur.}, label={lst:cs_basic_process}]
+using ConcurrentSim, ResumableFunctions, Printf
 
-@resumable function cycle_machine(sim::Environment, id::Int, duree_travail::Float64, duree_pause::Float64)
+@resumable function tache_periodique(sim::Environment, nom::String,
+                                     periode::Float64, duree::Float64)
     while true
-        println("[t = ", now(sim), "] Machine ", id, " demarre un cycle de production.")
-        @yield timeout(sim, duree_travail)
-        println("[t = ", now(sim), "] Machine ", id, " entre en refroidissement.")
-        @yield timeout(sim, duree_pause)
+        @yield timeout(sim, periode)
+        @printf("[t = %5.2f h] %s : debut\n", now(sim), nom)
+        @yield timeout(sim, duree)
+        @printf("[t = %5.2f h] %s : fin\n", now(sim), nom)
     end
 end
 
 sim = Simulation()
-@process cycle_machine(sim, 1, 4.0, 1.5)
-@process cycle_machine(sim, 2, 3.0, 2.0)
-
-# Execution de la simulation sur l'horizon [0, 10]
-run(sim, 10.0)
+@process tache_periodique(sim, "sauvegarde", 4.0, 0.5)
+@process tache_periodique(sim, "rotation des journaux", 3.0, 0.25)
+run(sim, 10.0)   # execute la simulation sur l'horizon [0, 10]
 \end{lstlisting}
 
 \subsection{Générateurs d'arrivées dynamiques}
@@ -104,29 +103,28 @@ Lorsque la fonction \texttt{sous\_tache} se termine par \texttt{return val}, l'�
 
 \subsection{Événements partagés : \texttt{Event(sim)}, \texttt{succeed} et \texttt{fail}}
 
-Un objet \texttt{ev = Event(sim)} est un signal de synchronisation pur créé à l'état \texttt{idle}. Plusieurs processus peuvent se suspendre dessus simultanément via \texttt{@yield ev} (diffusion ou \emph{broadcast}, comme l'ouverture d'une barrière ou un signal de départ groupé). Dès qu'un processus tiers appelle \texttt{succeed(ev; priority=0, value=v)}, l'événement \texttt{ev} est planifié à l'instant courant $\texttt{now(sim)}$ et réveille l'ensemble des processus en attente en leur transmettant la valeur \texttt{v}.
+Un objet \texttt{ev = Event(sim)} est un signal de synchronisation pur créé à l'état \texttt{idle}. Plusieurs processus peuvent se suspendre dessus simultanément via \texttt{@yield ev} (diffusion ou \emph{broadcast}, comme une barrière ou un signal de démarrage groupé). Dès qu'un processus tiers appelle \texttt{succeed(ev; priority=0, value=v)}, l'événement \texttt{ev} est planifié à l'instant courant $\texttt{now(sim)}$ et réveille l'ensemble des processus en attente en leur transmettant la valeur \texttt{v}.
 
-\begin{lstlisting}[caption={Synchronisation par barrière d'événement partagé (\texttt{Event}, \texttt{succeed}) et attente de sous-processus.}, label={lst:cs_shared_event}]
-using ConcurrentSim, ResumableFunctions
+\begin{lstlisting}[caption={Barrière d'événement partagé : des serveurs attendent la fin d'une migration de base de données.}, label={lst:cs_shared_event}]
+using ConcurrentSim, ResumableFunctions, Printf
 
-@resumable function passager(sim::Environment, id::Int, signal_embarquement::Event)
-    println("[t = ", now(sim), "] Passager ", id, " attend en salle d'embarquement.")
-    porte = @yield signal_embarquement
-    println("[t = ", now(sim), "] Passager ", id, " embarque par la porte ", porte)
+@resumable function serveur_au_demarrage(sim::Environment, id::Int, pret::Event)
+    @printf("[t = %4.1f s] serveur %d attend la base de donnees\n", now(sim), id)
+    version = @yield pret                  # valeur transmise par succeed
+    @printf("[t = %4.1f s] serveur %d accepte le trafic (schema %s)\n", now(sim), id, version)
 end
 
-@resumable function controle_vol(sim::Environment, signal_embarquement::Event)
-    @yield timeout(sim, 15.0) # Preparation de l'appareil
-    println("[t = ", now(sim), "] Ouverture de l'embarquement !")
-    succeed(signal_embarquement, value="A12")
+@resumable function migration(sim::Environment, pret::Event)
+    @yield timeout(sim, 12.0)              # duree de la migration du schema
+    succeed(pret, value = "v42")           # reveille tous les serveurs en attente
 end
 
 sim = Simulation()
-barriere = Event(sim)
+pret = Event(sim)
 for i in 1:3
-    @process passager(sim, i, barriere)
+    @process serveur_au_demarrage(sim, i, pret)
 end
-@process controle_vol(sim, barriere)
+@process migration(sim, pret)
 run(sim)
 \end{lstlisting}
 
@@ -135,26 +133,26 @@ run(sim)
 L'une des fonctionnalités les plus puissantes de \texttt{ConcurrentSim.jl} est la possibilité de combiner des événements quelconques $e_1, e_2 \in \texttt{AbstractEvent}$ à l'aide d'opérateurs logiques :
 
 \begin{enumerate}
-    \item \textbf{Conjonction \texttt{e1 \& e2} (type \texttt{AllOf}) :} L'événement composé \texttt{e1 \& e2} passe à l'état \texttt{processed} à l'instant $\max(t_{e_1}, t_{e_2})$, c'est-à-dire dès que \textbf{tous} les événements qui le composent sont réalisés. C'est l'outil idéal pour modéliser un poste d'assemblage qui doit attendre simultanément l'arrivée de deux sous-composants fabriqués en parallèle.
-    \item \textbf{Disjonction \texttt{e1 | e2} (type \texttt{AnyOf}) :} L'événement composé \texttt{e1 | e2} passe à l'état \texttt{processed} à l'instant $\min(t_{e_1}, t_{e_2})$, c'est-à-dire dès que \textbf{le premier} des événements se réalise.
+    \item \textbf{Conjonction \texttt{e1 \& e2} (type \texttt{AllOf}) :} L'événement composé \texttt{e1 \& e2} passe à l'état \texttt{processed} à l'instant $\max(t_{e_1}, t_{e_2})$, c'est-à-dire dès que \textbf{tous} les événements qui le composent sont réalisés. C'est l'outil pour modéliser un frontal web qui interroge plusieurs microservices en parallèle et doit attendre toutes les réponses (\emph{scatter-gather}, ou \emph{fan-out}).
+    \item \textbf{Disjonction \texttt{e1 | e2} (type \texttt{AnyOf}) :} L'événement composé \texttt{e1 | e2} passe à l'état \texttt{processed} à l'instant $\min(t_{e_1}, t_{e_2})$, c'est-à-dire dès que \textbf{le premier} des événements se réalise. Exemples : attendre une réponse \emph{ou} l'expiration d'un délai ; envoyer la même requête à deux répliques et garder la première réponse (\emph{requête couverte}, ou \emph{hedged request}).
 \end{enumerate}
 
 Lorsqu'un processus reprend après \texttt{res = @yield (e1 | e2)}, la valeur retournée \texttt{res} est un dictionnaire qui contient \textbf{tous} les événements composants, qu'ils se soient réalisés ou non, chacun associé à son état et à sa valeur. \textbf{Piège classique :} \texttt{haskey(res, e1)} vaut donc toujours \texttt{true} et ne dit rien sur le gagnant de la course. Pour savoir ce qui s'est produit, on interroge l'état de l'événement lui-même : \texttt{state(e1) == ConcurrentSim.idle} signifie que \texttt{e1} n'a pas encore été déclenché.
 
 \begin{figure}[htbp]
 \centering
-\begin{tikzpicture}[
+\resizebox{\linewidth}{!}{\begin{tikzpicture}[
     node distance=0.9cm and 1.8cm,
     ev/.style={rectangle, draw=bleuUni, fill=grisFond, thick, rounded corners=2pt, minimum width=2.4cm, minimum height=0.7cm, align=center, font=\footnotesize},
     gate/.style={circle, draw=violetMotCle, fill=grisFond, very thick, minimum size=9mm, font=\bfseries\small},
-    out/.style={rectangle, draw=vertCode, fill=grisFond, thick, rounded corners=2pt, minimum width=3.2cm, minimum height=0.7cm, align=center, font=\footnotesize},
+    resultat/.style={rectangle, draw=vertCode, fill=grisFond, thick, rounded corners=2pt, minimum width=3.2cm, minimum height=0.7cm, align=center, font=\footnotesize},
     arr/.style={-{Stealth[length=2mm]}, thick}
 ]
     % AllOf
     \node[ev] (a1) at (0, 0.6) {Événement $e_1$ ($t_1$)};
     \node[ev] (a2) at (0, -0.6) {Événement $e_2$ ($t_2$)};
     \node[gate] (and) at (2.4, 0) {\texttt{\&}};
-    \node[out] (out_and) at (5.0, 0) {\texttt{AllOf} : $\max(t_1, t_2)$};
+    \node[resultat] (out_and) at (5.0, 0) {\texttt{AllOf} : $\max(t_1, t_2)$};
     \draw[arr] (a1) -- (and);
     \draw[arr] (a2) -- (and);
     \draw[arr] (and) -- (out_and);
@@ -163,23 +161,62 @@ Lorsqu'un processus reprend après \texttt{res = @yield (e1 | e2)}, la valeur re
     \node[ev] (b1) at (8.0, 0.6) {Événement $e_1$ ($t_1$)};
     \node[ev] (b2) at (8.0, -0.6) {Événement $e_2$ ($t_2$)};
     \node[gate] (or) at (10.4, 0) {\texttt{|}};
-    \node[out] (out_or) at (13.0, 0) {\texttt{AnyOf} : $\min(t_1, t_2)$};
+    \node[resultat] (out_or) at (13.0, 0) {\texttt{AnyOf} : $\min(t_1, t_2)$};
     \draw[arr] (b1) -- (or);
     \draw[arr] (b2) -- (or);
     \draw[arr] (or) -- (out_or);
-\end{tikzpicture}
+\end{tikzpicture}}
 \caption{Opérateurs d'algèbre d'événements : conjonction \texttt{e1 \& e2} (\texttt{AllOf}) et disjonction \texttt{e1 | e2} (\texttt{AnyOf}).}
 \label{fig:algebre_evenements}
 \end{figure}
 
+\begin{lstlisting}[caption={Fan-out (\texttt{\&}) et requête couverte (\texttt{|}) : le processus est lui-même un événement.}, label={lst:cs_fanout_hedge}]
+@resumable function appel_service(sim::Environment, latence::Float64)
+    @yield timeout(sim, latence)
+    return latence
+end
+
+@resumable function frontal_fan_out(sim::Environment, rng, lat, res::Vector{Float64})
+    t0 = now(sim)
+    pA = @process appel_service(sim, rand(rng, lat))
+    pB = @process appel_service(sim, rand(rng, lat))
+    @yield pA & pB                      # attendre les DEUX reponses
+    push!(res, now(sim) - t0)
+end
+
+@resumable function requete_couverte(sim::Environment, rng, lat, res::Vector{Float64})
+    t0 = now(sim)
+    p1 = @process appel_service(sim, rand(rng, lat))
+    p2 = @process appel_service(sim, rand(rng, lat))
+    @yield p1 | p2                      # la premiere replique qui repond gagne
+    push!(res, now(sim) - t0)
+end
+\end{lstlisting}
+
+Avec des latences log-normales de médiane $20$~ms (paramètre de forme $0{,}6$) et $20\,000$ requêtes de chaque type, le notebook obtient :
+
+\begin{center}
+\begin{tabular}{lcc}
+\toprule
+ & médiane & 99\textsuperscript{e} centile \\
+\midrule
+appel simple & $20{,}1$ ms & $81{,}2$ ms \\
+fan-out (\texttt{\&}) & $27{,}9$ ms & $95{,}1$ ms \\
+requête couverte (\texttt{|}) & $14{,}4$ ms & $42{,}9$ ms \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+Le fan-out subit le \emph{maximum} des latences, la requête couverte leur \emph{minimum} : elle divise presque par deux la latence de queue, au prix d'un travail doublé pour les serveurs. Mesurer les centiles élevés, et pas seulement la moyenne, est essentiel pour un service interactif.
+
 \section{Modélisation de comportements réalistes en file d'attente}
 
-Dans les systèmes réels de services (centres d'appels téléphoniques, urgences médicales, commerce en ligne), les clients ne font pas preuve d'une patience infinie. On distingue deux comportements d'abandon majeurs :
+Dans un service réel, les clients ne sont pas infiniment patients : un navigateur ou un client HTTP abandonne une requête après un délai d'expiration (\emph{timeout}), et un serveur surchargé préfère rejeter tout de suite une partie des requêtes (\emph{contrôle d'admission}, réponse HTTP 503) plutôt que de les laisser s'accumuler. On distingue deux comportements d'abandon majeurs :
 
 \begin{definition}[\emph{Balking} (refus d'entrer) et \emph{Reneging} (abandon en cours d'attente)]
 \begin{itemize}
-    \item \textbf{Le refus d'entrer (\emph{Balking}) :} À son instant d'arrivée $t$, le client observe la longueur de la file d'attente $L_q(t)$ (ou l'occupation de la ressource). Si $L_q(t) \ge B_{\max}$, le client renonce immédiatement à entrer dans le système sans même formuler de requête.
-    \item \textbf{L'abandon par impatience (\emph{Reneging}) :} Le client entre dans la file d'attente mais dispose d'un délai de patience maximal $T_{\text{pat}} \ge 0$ (fixe ou aléatoire). Si son service n'a pas débuté avant l'instant $t + T_{\text{pat}}$, il quitte définitivement la file d'attente.
+    \item \textbf{Le refus d'entrer (\emph{Balking}) :} À son instant d'arrivée $t$, le client observe la longueur de la file d'attente $L_q(t)$ (ou l'occupation de la ressource). Si $L_q(t) \ge B_{\max}$, le client renonce immédiatement à entrer dans le système sans même formuler de requête. Dans un service web, c'est le serveur qui applique cette règle : le contrôle d'admission rejette la requête.
+    \item \textbf{L'abandon par impatience (\emph{Reneging}) :} Le client entre dans la file d'attente mais dispose d'un délai de patience maximal $T_{\text{pat}} \ge 0$ (fixe ou aléatoire). Si son service n'a pas débuté avant l'instant $t + T_{\text{pat}}$, il quitte définitivement la file d'attente. Dans un service web, $T_{\text{pat}}$ est le délai d'expiration du client.
 \end{itemize}
 \end{definition}
 
@@ -202,6 +239,197 @@ Avec \texttt{ConcurrentSim.jl}, la modélisation d'un client impatient face à u
 \begin{remarque}[Pourquoi tester \texttt{idle} plutôt que \texttt{processed} ?]
 Si la ressource est accordée \emph{au même instant} que l'expiration de la patience, la requête a déjà été retirée de la file et le serveur réservé, mais, selon l'ordre de traitement des événements simultanés, l'événement peut n'être encore que planifié (état \texttt{triggered}) au moment où le client se réveille. Un test \texttt{state(req) == ConcurrentSim.processed} classerait ce client parmi les abandons alors qu'il détient un serveur, qui ne serait jamais libéré. Le seul test sûr est donc : la requête est-elle encore en attente (\texttt{idle}) ?
 \end{remarque}
+
+\subsection{Mesurer des moyennes pondérées par le temps}
+\label{sec:integrateur}
+
+L'utilisation des serveurs et la longueur de la file sont des fonctions en escalier du temps ; leurs moyennes sont des \emph{intégrales} divisées par la durée d'observation (équation~\eqref{eq:time_average}). Un petit intégrateur accumule l'aire des rectangles : à chaque changement d'état, on ajoute $\text{niveau} \times (t - t_{\text{dernier}})$ puis on enregistre le nouveau niveau. La difficulté est de l'appeler \emph{à chaque endroit où l'état change} : à la création d'une requête (elle entre en file, ou obtient un serveur tout de suite), à l'obtention d'un serveur, à l'annulation, à la libération. Un oubli ne provoque aucune erreur, seulement un résultat faux : il faut donc \textbf{tester} l'intégrateur sur un cas dont on connaît la réponse. Nous remplacerons ce code fait main par le paquet \texttt{SimCollectors.jl} au chapitre~\ref{chap:architecture_logicielle}.
+
+\begin{lstlisting}[caption={Intégrateur temporel fait main et statistiques du service web.}, label={lst:cs_integrateur}]
+mutable struct Integrateur
+    t_debut::Float64
+    t_dernier::Float64
+    niveau::Float64
+    aire::Float64
+end
+Integrateur(t0::Float64 = 0.0, x0::Real = 0.0) = Integrateur(t0, t0, Float64(x0), 0.0)
+
+function maj!(acc::Integrateur, t::Float64, nouveau::Real)
+    acc.aire += acc.niveau * (t - acc.t_dernier)   # rectangle sur [t_dernier, t)
+    acc.t_dernier = t
+    acc.niveau = Float64(nouveau)
+    return acc
+end
+
+moyenne_temporelle(acc::Integrateur, t_fin::Float64) =
+    (acc.aire + acc.niveau * (t_fin - acc.t_dernier)) / (t_fin - acc.t_debut)
+
+mutable struct StatsWeb
+    arrivees::Int
+    rejets::Int               # controle d'admission (HTTP 503)
+    expirations::Int          # le client abandonne avant d'etre servi
+    servies::Int
+    somme_attente::Float64
+    occupation::Integrateur   # nombre de serveurs occupes
+    file::Integrateur         # nombre de requetes en attente
+end
+StatsWeb() = StatsWeb(0, 0, 0, 0, 0.0, Integrateur(), Integrateur())
+
+function noter_etat!(st::StatsWeb, sim::Environment, serveurs::Resource)
+    maj!(st.occupation, now(sim), serveurs.level)
+    maj!(st.file, now(sim), length(serveurs.put_queue))
+end
+\end{lstlisting}
+
+\begin{lstlisting}[caption={Service web en grappe avec contrôle d'admission et expiration des clients.}, label={lst:cs_service_web}]
+@resumable function requete(sim::Environment, serveurs::Resource, st::StatsWeb,
+                            flux::NamedTuple, B_max::Int, patience_moy::Float64,
+                            loi_service::Distribution)
+    t_arr = now(sim)
+    st.arrivees += 1
+    if length(serveurs.put_queue) >= B_max          # file pleine : rejet immediat
+        st.rejets += 1
+        return
+    end
+    req = request(serveurs)
+    noter_etat!(st, sim, serveurs)                   # en file, ou deja servie
+    if isinf(patience_moy)
+        @yield req                                   # client infiniment patient
+    else
+        @yield req | timeout(sim, rand(flux.pat, Exponential(patience_moy)))
+    end
+    if state(req) == ConcurrentSim.idle              # expiration avant d'etre servi
+        cancel(serveurs, req)
+        st.expirations += 1
+        noter_etat!(st, sim, serveurs)
+    else
+        st.servies += 1
+        st.somme_attente += now(sim) - t_arr
+        noter_etat!(st, sim, serveurs)
+        @yield timeout(sim, rand(flux.srv, loi_service))
+        @yield release(serveurs)
+        noter_etat!(st, sim, serveurs)
+    end
+end
+
+@resumable function source_requetes(sim::Environment, serveurs::Resource, st::StatsWeb,
+                                    flux::NamedTuple, lambda::Float64, B_max::Int,
+                                    patience_moy::Float64, loi_service::Distribution)
+    loi_inter = Exponential(1.0 / lambda)
+    while true
+        @yield timeout(sim, rand(flux.arr, loi_inter))
+        @process requete(sim, serveurs, st, flux, B_max, patience_moy, loi_service)
+    end
+end
+
+function simuler_service_web(; c::Int = 3, lambda::Float64 = 2.4, mu::Float64 = 1.0,
+                             patience_moy::Float64 = Inf, B_max::Int = typemax(Int),
+                             horizon::Float64 = 50_000.0, seed::Int = 2026)
+    gen = MRG32k3aGen(seed)
+    # un flux par source d'alea : arrivees, delais d'expiration, traitements
+    flux = (arr = next_stream!(gen), pat = next_stream!(gen), srv = next_stream!(gen))
+    sim = Simulation()
+    serveurs = Resource(sim, c)
+    st = StatsWeb()
+    @process source_requetes(sim, serveurs, st, flux, lambda, B_max, patience_moy,
+                             Exponential(1.0 / mu))
+    run(sim, horizon)
+    return (st = st, U = moyenne_temporelle(st.occupation, horizon) / c,
+            Lq = moyenne_temporelle(st.file, horizon))
+end
+\end{lstlisting}
+
+\subsection{Tester le modèle, puis l'utiliser}
+
+\paragraph{Test sur un cas connu.} Sans rejet ni expiration ($B_{\max} = \infty$, $T_{\text{pat}} = \infty$), le modèle est une file $M/M/c$, pour laquelle la formule d'Erlang C donne la longueur moyenne de la file $L_q$ et l'attente $W_q = L_q/\lambda$. Avec $\lambda = 2{,}4$, $\mu = 1$, $c = 3$ et un horizon de $50\,000$, la simulation donne une utilisation $U = 0{,}795$ (théorie : $\rho = \lambda/(c\mu) = 0{,}8$), $L_q = 2{,}50$ (théorie : $2{,}59$) et $W_q = 1{,}05$ (théorie : $1{,}08$). Les écarts de quelques pour cent sont l'erreur aléatoire d'une simulation unique ; les chapitres~\ref{chap:verif_valid_metriques} et~\ref{chap:analyse_sorties} montrent comment les quantifier par un intervalle de confiance.
+
+\paragraph{Surcharge.} Avec $\lambda = 3{,}6 > c\mu = 3$, une file sans protection croîtrait indéfiniment. Avec un délai d'expiration moyen de $2$ et un contrôle d'admission à $B_{\max} = 5$, le système reste stable : $73{,}6\,\%$ des requêtes sont servies, $5{,}7\,\%$ rejetées et $20{,}8\,\%$ expirées, pour une utilisation de $0{,}879$. Un bilan de flux vérifie la cohérence du modèle : en régime stationnaire, le débit servi $\lambda\,P(\text{servie}) = 2{,}649$ doit égaler le débit de traitement $c\mu U = 2{,}637$.
+
+\subsection{Retour sur la file $M/M/1$ : comparaison avec l'approche par événements}
+
+Revenons au serveur web à un seul fil d'exécution, sans abandon, pour illustrer la concision du paradigme orienté processus sur la file $M/M/1$ étudiée à la Section~\ref{sec:event_scheduling}. Au lieu de gérer manuellement deux types d'événements et une file explicite de dates d'arrivée, chaque client est représenté par une coroutine séquentielle de quelques lignes qui demande une unité de \texttt{Resource(sim, 1)}.
+
+\begin{lstlisting}[caption={File d'attente $M/M/1$ complète en approche orientée processus avec \texttt{ConcurrentSim.jl}.}, label={lst:cs_mm1_simple}]
+using ConcurrentSim, ResumableFunctions, RandomDataStreams, Distributions, Statistics
+
+@resumable function client_mm1(sim::Environment, serveur::Resource,
+                               duree_service::Float64, attentes::Vector{Float64})
+    t_arrivee = now(sim)
+    @yield request(serveur)              # Attente en file FIFO si le serveur est occupe
+    push!(attentes, now(sim) - t_arrivee)
+    @yield timeout(sim, duree_service)   # Execution du service
+    @yield release(serveur)              # Liberation du serveur pour le client suivant
+end
+
+@resumable function source_mm1(sim::Environment, serveur::Resource,
+                               lambda::Float64, mu::Float64,
+                               attentes::Vector{Float64}, flux_arr, flux_srv)
+    loi_arr  = Exponential(1.0 / lambda)
+    loi_serv = Exponential(1.0 / mu)
+    while true
+        @yield timeout(sim, rand(flux_arr, loi_arr))
+        @process client_mm1(sim, serveur, rand(flux_srv, loi_serv), attentes)
+    end
+end
+
+function simuler_mm1_processus(lambda::Float64, mu::Float64, T_max::Float64; seed::Int=42)
+    gen = MRG32k3aGen(seed)
+    flux_arr, flux_srv = next_stream!(gen), next_stream!(gen)  # un flux par source d'alea
+    sim = Simulation()
+    serveur  = Resource(sim, 1)
+    attentes = Float64[]
+    @process source_mm1(sim, serveur, lambda, mu, attentes, flux_arr, flux_srv)
+    run(sim, T_max)
+    return (Wq = mean(attentes), servis = length(attentes))
+end
+\end{lstlisting}
+
+\section{Exercices}
+
+\begin{exercice}[Transmission réseau avec accusé de réception et temporisation (\emph{Timeout Retry})]
+Dans un protocole de communication sans fil bruité, un émetteur envoie un paquet de données et attend soit un accusé de réception (\texttt{ACK}), soit l'expiration d'un chien de garde (\emph{watchdog timeout}) fixé à $T_{\text{out}} = 5{,}0$ ms :
+\begin{itemize}
+    \item À chaque tentative d'envoi, le paquet est perdu avec une probabilité $p_{\text{perte}} = 0{,}25$.
+    \item S'il n'est pas perdu, le temps d'aller-retour (\emph{Round-Trip Time}) avant réception de l'\texttt{ACK} suit une loi log-normale ou uniforme $\mathcal{U}(1{,}0,\, 6{,}5)$ ms (noter qu'un \texttt{ACK} valide peut donc arriver \emph{après} l'expiration de $T_{\text{out}}$ !).
+    \item Si le délai $T_{\text{out}}$ expire avant la réception de l'\texttt{ACK}, l'émetteur retransmet immédiatement le paquet, jusqu'à un maximum de $K_{\max} = 4$ tentatives au total.
+\end{itemize}
+Modéliser ce mécanisme dans \texttt{ConcurrentSim.jl} à l'aide d'un événement \texttt{ack\_ev = Event(sim)} combiné par \texttt{ack\_ev | timeout(sim, T\_out)}, et estimer sur $20\,000$ paquets le délai moyen de livraison réussie ainsi que le taux d'échec définitif après $4$ tentatives.
+\end{exercice}
+
+\begin{exercice}[Sensibilité au délai d'expiration : le modèle d'Erlang-A ($M/M/c + M$)]
+Le modèle $M/M/c + M$, dit d'\textbf{Erlang-A} (pour \emph{Abandonment}), est une grappe de $c$ serveurs de taux $\mu$, avec des arrivées de Poisson de taux $\lambda$ et des délais d'expiration exponentiels de taux $\theta$ (moyenne $1/\theta$), sans contrôle d'admission.
+\begin{enumerate}
+    \item Expliquer pourquoi ce système reste stable même lorsque $\lambda > c\mu$. (Indice : avec $n_q$ requêtes en attente, le taux d'expiration total vaut $n_q\theta$.)
+    \item Avec le listing~\ref{lst:cs_service_web} pour $\lambda = 12$, $\mu = 3$, $c = 3$ ($\lambda/(c\mu) = 4/3$), simuler le système pour $1/\theta \in \{0{,}5;\ 1;\ 2;\ 5;\ 10\}$.
+    \item Tabuler la proportion de requêtes expirées et l'attente moyenne des requêtes servies, et vérifier le bilan de flux $\lambda\,(1 - P_{\text{exp}}) \approx c\mu\,\bar{U}$.
+\end{enumerate}
+\end{exercice}
+
+\begin{exercice}[Requête couverte différée]
+Envoyer systématiquement deux copies de chaque requête double la charge des serveurs. Une variante (Dean et Barroso, 2013) n'envoie la seconde copie que si la première n'a pas répondu après un délai $d$.
+\begin{enumerate}
+    \item Modéliser cette politique avec \texttt{@yield p1 | timeout(sim, d)}, puis, si nécessaire, \texttt{@yield p1 | p2}. Attention : il faut tester l'état de \texttt{p1} et non la valeur renvoyée par \texttt{@yield}.
+    \item Avec les latences log-normales du listing~\ref{lst:cs_fanout_hedge}, tracer le 99\textsuperscript{e} centile de la latence et la proportion de requêtes dupliquées en fonction de $d \in \{20, 30, 40, 60, 80\}$ ms.
+    \item Quel délai $d$ recommanderiez-vous pour réduire la latence de queue de moitié en dupliquant au plus $10\,\%$ des requêtes ?
+\end{enumerate}
+\end{exercice}
+
+\begin{exercice}[Tester l'intégrateur temporel]
+On considère deux serveurs, initialement libres, et trois requêtes qui arrivent toutes à $t = 0$, de durées de traitement $3$, $5$ et $1$ (dans cet ordre), sans expiration.
+\begin{enumerate}
+    \item Calculer à la main l'aire sous la courbe du nombre de serveurs occupés et celle de la longueur de file sur $[0, 10]$.
+    \item Écrire ce scénario avec le listing~\ref{lst:cs_integrateur} (durées déterministes) et vérifier par un \texttt{@assert} que l'intégrateur donne exactement ces valeurs.
+    \item Supprimer un des appels à \texttt{noter\_etat!} du listing~\ref{lst:cs_service_web} et constater lequel de vos tests échoue. Qu'en conclure sur l'intérêt des tests à résultat connu ?
+\end{enumerate}
+\end{exercice}
+
+\section{Matériel supplémentaire}
+\label{sec:supp-ch03}
+\supplementaire
+
+\subsection{Un centre d'appels avec \emph{balking} et \emph{reneging}}
+
+Le service web du chapitre est structurellement identique à un centre d'appels : les agents sont les serveurs, la patience des appelants joue le rôle du délai d'expiration, et le seuil au-delà duquel un appelant renonce à attendre joue celui du contrôle d'admission. Le listing~\ref{lst:cs_balking_reneging} en donne une implémentation avec trois téléconseillers.
 
 \begin{lstlisting}[caption={Centre d'appels avec refus à l'entrée (\emph{balking}) et abandon par impatience (\emph{reneging}) dans \texttt{ConcurrentSim.jl}.}, label={lst:cs_balking_reneging}]
 using ConcurrentSim, ResumableFunctions, RandomDataStreams, Distributions
@@ -284,46 +512,8 @@ function simuler_centre_appels(; horizon::Float64=10_000.0, seed::Int=2026)
 end
 \end{lstlisting}
 
-\subsection{Retour sur la file $M/M/1$ : comparaison avec l'approche par événements}
 
-Revenons un instant au cas sans abandon pour illustrer la concision du paradigme orienté processus sur la file $M/M/1$ classique étudiée à la Section~\ref{sec:event_scheduling}. Au lieu de gérer manuellement deux types d'événements et une file explicite de dates d'arrivée, chaque client est représenté par une coroutine séquentielle de quelques lignes qui demande une unité de \texttt{Resource(sim, 1)}.
-
-\begin{lstlisting}[caption={File d'attente $M/M/1$ complète en approche orientée processus avec \texttt{ConcurrentSim.jl}.}, label={lst:cs_mm1_simple}]
-using ConcurrentSim, ResumableFunctions, RandomDataStreams, Distributions, Statistics
-
-@resumable function client_mm1(sim::Environment, serveur::Resource,
-                               duree_service::Float64, attentes::Vector{Float64})
-    t_arrivee = now(sim)
-    @yield request(serveur)              # Attente en file FIFO si le serveur est occupe
-    push!(attentes, now(sim) - t_arrivee)
-    @yield timeout(sim, duree_service)   # Execution du service
-    @yield release(serveur)              # Liberation du serveur pour le client suivant
-end
-
-@resumable function source_mm1(sim::Environment, serveur::Resource,
-                               lambda::Float64, mu::Float64,
-                               attentes::Vector{Float64}, flux_arr, flux_srv)
-    loi_arr  = Exponential(1.0 / lambda)
-    loi_serv = Exponential(1.0 / mu)
-    while true
-        @yield timeout(sim, rand(flux_arr, loi_arr))
-        @process client_mm1(sim, serveur, rand(flux_srv, loi_serv), attentes)
-    end
-end
-
-function simuler_mm1_processus(lambda::Float64, mu::Float64, T_max::Float64; seed::Int=42)
-    gen = MRG32k3aGen(seed)
-    flux_arr, flux_srv = next_stream!(gen), next_stream!(gen)  # un flux par source d'alea
-    sim = Simulation()
-    serveur  = Resource(sim, 1)
-    attentes = Float64[]
-    @process source_mm1(sim, serveur, lambda, mu, attentes, flux_arr, flux_srv)
-    run(sim, T_max)
-    return (Wq = mean(attentes), servis = length(attentes))
-end
-\end{lstlisting}
-
-\section{Exercices}
+\subsection*{Exercices supplémentaires}
 
 \begin{exercice}[Cellule d'assemblage industriel avec opérateur \texttt{\&} (\texttt{AllOf})]
 Un atelier d'assemblage fabrique un produit électronique à partir de deux sous-ensembles A et B produits en parallèle à la demande pour chaque commande :
@@ -336,25 +526,6 @@ Un atelier d'assemblage fabrique un produit électronique à partir de deux sous
     \item Exprimer mathématiquement le temps total de réalisation d'une commande $T_{\text{tot}}$ en fonction de $T_A$ et $T_B$.
     \item Implémenter ce système dans \texttt{ConcurrentSim.jl} en représentant la fabrication de A et de B par deux sous-processus synchronisés via l'opérateur \texttt{pA \& pB}.
     \item Simuler $10\,000$ commandes et estimer le temps moyen de cycle ainsi que la proportion des commandes pour lesquelles le module A est le chemin critique ($T_A > T_B$).
-\end{enumerate}
-\end{exercice}
-
-\begin{exercice}[Transmission réseau avec accusé de réception et temporisation (\emph{Timeout Retry})]
-Dans un protocole de communication sans fil bruité, un émetteur envoie un paquet de données et attend soit un accusé de réception (\texttt{ACK}), soit l'expiration d'un chien de garde (\emph{watchdog timeout}) fixé à $T_{\text{out}} = 5{,}0$ ms :
-\begin{itemize}
-    \item À chaque tentative d'envoi, le paquet est perdu avec une probabilité $p_{\text{perte}} = 0{,}25$.
-    \item S'il n'est pas perdu, le temps d'aller-retour (\emph{Round-Trip Time}) avant réception de l'\texttt{ACK} suit une loi log-normale ou uniforme $\mathcal{U}(1{,}0,\, 6{,}5)$ ms (noter qu'un \texttt{ACK} valide peut donc arriver \emph{après} l'expiration de $T_{\text{out}}$ !).
-    \item Si le délai $T_{\text{out}}$ expire avant la réception de l'\texttt{ACK}, l'émetteur retransmet immédiatement le paquet, jusqu'à un maximum de $K_{\max} = 4$ tentatives au total.
-\end{itemize}
-Modéliser ce mécanisme dans \texttt{ConcurrentSim.jl} à l'aide d'un événement \texttt{ack\_ev = Event(sim)} combiné par \texttt{ack\_ev | timeout(sim, T\_out)}, et estimer sur $20\,000$ paquets le délai moyen de livraison réussie ainsi que le taux d'échec définitif après $4$ tentatives.
-\end{exercice}
-
-\begin{exercice}[Analyse de sensibilité d'une file $M/M/c + M$ (modèle d'Erlang-A avec \emph{reneging})]
-Dans la théorie des files d'attente, le modèle $M/M/c + M$ (dit modèle d'\textbf{Erlang-A} pour \emph{Abandonment}) désigne un système à $c$ serveurs de taux $\mu$, arrivées Poisson de taux $\lambda$, et délais de patience individuels exponentiels de taux $\theta$ (moyenne $1/\theta$), sans limite de file ($B_{\max} = \infty$).
-\begin{enumerate}
-    \item Pourquoi un système $M/M/c + M$ avec $\theta > 0$ reste-t-il stable (ergodique) même lorsque l'intensité de trafic offerte dépasse la capacité de service ($\lambda > c\mu$) ?
-    \item En utilisant et adaptant le Listing~\ref{lst:cs_balking_reneging} pour $\lambda = 12$, $\mu = 3$, $c = 3$ (noter que $\lambda / (c\mu) = 4/3 > 1$) et $B_{\max} = 10^9$, simuler le système pour différentes valeurs de la patience moyenne $1/\theta \in \{0.5, 1.0, 2.0, 5.0, 10.0\}$ minutes.
-    \item Tracer ou tabuler l'évolution de la probabilité d'abandon $P_{\text{ab}}$ et du temps d'attente moyen des clients servis $\E[W_q \mid \text{servi}]$ en fonction de $1/\theta$, et vérifier par un bilan de conservation des flux que $\lambda (1 - P_{\text{ab}}) \approx c \mu \, \bar{U}$, où $\bar{U}$ est le taux d'occupation moyen des serveurs.
 \end{enumerate}
 \end{exercice}
 

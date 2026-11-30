@@ -19,7 +19,8 @@
         \begin{itemize}
             \item Formaliser un système à événements discrets (SED) : état $S(t)$ constant par morceaux, horloge $t$, événements $e \in \mathcal{E}$ et échéancier (FEL).
             \item Distinguer les moyennes par observation (temps discret) des intégrales temporelles (temps continu).
-            \item Implémenter un moteur orienté événements complet en Julia pur pour la file $M/M/1$.
+            \item Implémenter un moteur orienté événements complet en Julia pur pour un serveur web ($M/M/1$).
+            \item Comparer tas binaire, liste triée et file calendrier : complexité \textbf{et} mesure.
             \item Comprendre le paradigme orienté processus et la transformation d'une coroutine \texttt{@resumable} en machine à états finis via \texttt{ResumableFunctions.jl}.
         \end{itemize}
     \end{block}
@@ -79,6 +80,45 @@
     \end{columns}
 \end{frame}
 
+% Slide 4b
+\begin{frame}{Quelle structure pour la FEL ? Complexité et mesure}
+    \begin{columns}[T]
+        \begin{column}{0.50\textwidth}
+            \footnotesize
+            \begin{tabular}{lcc}
+                \toprule
+                Structure & \texttt{push!} & \texttt{pop!} \\
+                \midrule
+                Liste triée & $\mathcal{O}(m)$ & $\mathcal{O}(1)$ \\
+                Tas binaire & $\mathcal{O}(\log m)$ & $\mathcal{O}(\log m)$ \\
+                File calendrier & $\mathcal{O}(1)$ moy. & $\mathcal{O}(1)$ moy. \\
+                \bottomrule
+            \end{tabular}
+            \vspace{0.2cm}
+            \begin{block}{File calendrier (Brown, 1988)}
+                $B$ seaux (« jours ») de largeur $w$ ; l'événement de date $t$ va dans le seau $\lfloor t/w \rfloor \bmod B$. On parcourt les jours dans l'ordre pour trouver le minimum.
+            \end{block}
+        \end{column}
+        \begin{column}{0.47\textwidth}
+            \begin{exampleblock}{Modèle \emph{hold} : ns par opération}
+                \footnotesize
+                \begin{tabular}{rrrr}
+                    $m$ & tas & liste & calendrier \\
+                    \midrule
+                    $10$ & 31 & 48 & 64 \\
+                    $10^3$ & 56 & 98 & 62 \\
+                    $10^4$ & 70 & 523 & 76 \\
+                    $10^5$ & 90 & -- & 157 \\
+                    $10^6$ & 124 & -- & 382 \\
+                \end{tabular}
+            \end{exampleblock}
+            \begin{alertblock}{Leçon}
+                Tester d'abord que l'ordre des événements est identique, puis \textbf{mesurer} : au-delà de $10^5$ événements, les défauts de cache pénalisent la file calendrier.
+            \end{alertblock}
+        \end{column}
+    \end{columns}
+\end{frame}
+
 % Slide 5
 \begin{frame}{Moyennes par observation vs intégrales temporelles}
     \begin{columns}[T]
@@ -129,8 +169,9 @@
 \end{frame}
 
 % Slide 7
-\begin{frame}{Application de référence : la file d'attente $M/M/1$}
+\begin{frame}{Application de référence : un serveur web $M/M/1$}
     \begin{itemize}
+        \item Serveur à un seul fil d'exécution ; requêtes HTTP traitées dans l'ordre d'arrivée.
         \item Arrivées selon un processus de Poisson de taux $\lambda$ (inter-arrivées $\sim \mathrm{Exponential}(1/\lambda)$).
         \item Un seul serveur FIFO avec durées de service i.i.d.\ $\sim \mathrm{Exponential}(1/\mu)$.
         \item Condition de stabilité (ergodicité) : intensité du trafic $\rho = \frac{\lambda}{\mu} < 1$.
@@ -209,7 +250,7 @@ end
         \begin{column}{0.48\textwidth}
             \begin{alertblock}{Limites de la vue par événements}
                 \begin{itemize}
-                    \item Le parcours d'un client complexe est \textbf{éclaté} entre 10 ou 20 routines d'événements disjointes.
+                    \item Le parcours d'une requête (répartiteur, cache, base de données, expirations) est \textbf{éclaté} entre 10 ou 20 routines d'événements disjointes.
                     \item Aucune mémoire locale automatique : il faut stocker manuellement l'état de chaque client dans des dictionnaires ou files globales.
                 \end{itemize}
             \end{alertblock}
@@ -269,7 +310,7 @@ total = c(8.0)   # Reprend en injectant 8.0 dans t_fin -> retourne 6.0
 % Slide 13
 \begin{frame}[fragile]{Sous le capot : la machine à états finis générée}
     La macro \texttt{@resumable} génère automatiquement un foncteur typé équivalent à :
-\begin{lstlisting}
+\begin{lstlisting}[basicstyle=\ttfamily\tiny]
 mutable struct ParcoursClientFSM
     _state::UInt8
     id::Int
@@ -295,6 +336,7 @@ function (fsm::ParcoursClientFSM)(_arg::Any = nothing)
     end
 end
 \end{lstlisting}
+    \footnotesize Vérifiable avec \texttt{fieldnames(typeof(c))} : les variables locales deviennent des champs, souvent de type \texttt{Any} (coût en performance, voir semaine 8).
 \end{frame}
 
 % Slide 14
@@ -343,14 +385,27 @@ end
 \begin{frame}{Synthèse de la Semaine 2 et travaux pratiques}
     \begin{block}{Points clés à retenir}
         \begin{itemize}
-            \item Tout moteur SED repose sur un échéancier (FEL) ordonné par un tas binaire minimal en $\mathcal{O}(\log m)$.
+            \item Tout moteur SED repose sur un échéancier (FEL) ; le tas binaire ($\mathcal{O}(\log m)$) est le choix par défaut, et la mesure confirme ce choix.
             \item Les moyennes temporelles $\bar{L}(T) = \frac{1}{T}\int_0^T N(t)\dd t$ se calculent exactement par intégration de fonctions en escalier.
             \item \texttt{ResumableFunctions.jl} transforme une écriture séquentielle avec \texttt{@yield} en une machine à états finis ultra-performante, formant la brique de base de \texttt{ConcurrentSim.jl}.
         \end{itemize}
     \end{block}
     \begin{exampleblock}{Au programme du Notebook Jupyter (\texttt{semaine02\_sed\_mm1\_resumable.ipynb})}
-        Implémentation de la file $M/M/1$ par événements, validation avec les formules théoriques et la loi de Little, exploration de \texttt{@resumable} et extension au système $M/M/c/K$.
+        Serveur web $M/M/1$ par événements, validation avec les formules théoriques et la loi de Little, banc d'essai des structures de FEL, machine à états générée par \texttt{@resumable}, grappe $M/M/c/K$ avec rejets.
     \end{exampleblock}
+\end{frame}
+
+\appendix
+\section{Matériel supplémentaire}
+
+\begin{frame}
+    \suppframetitle{Le même raisonnement hors informatique : un service d'urgences}
+    \begin{itemize}
+        \item Parcours d'un patient : triage, attente d'un lit, soin infirmier interruptible, examen radiologique, retour chez le médecin.
+        \item Par événements : une dizaine de routines (fin de triage, libération d'un lit, interruption\ldots) partageant l'état du patient dans des structures globales.
+        \item Par processus : une seule fonction séquentielle, un \texttt{@yield} à chaque attente.
+        \item Cas d'étude complet : chapitre 15 des notes.
+    \end{itemize}
 \end{frame}
 
 \end{document}

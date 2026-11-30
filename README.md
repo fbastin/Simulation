@@ -2,6 +2,12 @@
 
 Ce dépôt contient le matériel pédagogique complet pour un cours universitaire de fin de baccalauréat (3e année, 3 crédits, 15 semaines) portant sur la **simulation stochastique et à événements discrets** en **Julia** avec la librairie orientée processus **`ConcurrentSim.jl`** (et `ResumableFunctions.jl`).
 
+Le cours s'adresse à des étudiant·e·s de dernière année de baccalauréat en **informatique** : il met l'accent sur l'algorithmique, la conception logicielle, la performance, les tests et la reproductibilité. Le fil rouge est un service web en grappe (répartition de charge, expirations, pannes, tampons, mise à l'échelle automatique).
+
+Conventions du matériel :
+- les **démonstrations** sont regroupées dans une annexe à la fin de chaque chapitre des notes ; les diapositives n'en contiennent pas ;
+- chaque chapitre, présentation et notebook se termine par du **matériel supplémentaire** : exemples d'autres domaines (finance, santé, logistique) et sujets optionnels, comme le quasi-Monte-Carlo en semaine 11, à couvrir si le temps le permet.
+
 ---
 
 ## Structure du dépôt
@@ -54,13 +60,15 @@ Ce dépôt contient le matériel pédagogique complet pour un cours universitair
 
 ## Installation de l'environnement Julia
 
-Depuis la racine du dépôt, lancez Julia pour instancier tous les paquets requis (`ConcurrentSim`, `ResumableFunctions`, `RandomDataStreams`, `Distributions`, `StatsBase`, `HypothesisTests`, `DataFrames`, `DataStructures`, `Plots`, `StatsPlots`, `IJulia`) :
+Depuis la racine du dépôt, lancez Julia pour instancier tous les paquets requis (`ConcurrentSim`, `ResumableFunctions`, `RandomDataStreams`, `SimCollectors`, `BenchmarkTools`, `Distributions`, `StatsBase`, `HypothesisTests`, `DataFrames`, `DataStructures`, `Plots`, `StatsPlots`, `IJulia`) :
 
 ```bash
 julia --project=. -e 'using Pkg; Pkg.instantiate()'
 ```
 
 Les générateurs aléatoires utilisent `RandomDataStreams.jl` (MRG32k3a, flux et sous-flux non chevauchants). Le fichier `Manifest.toml` n'est pas versionné ; pour figer exactement les versions d'une session, distribuez le `Manifest.toml` généré par `Pkg.instantiate()`.
+
+Les collecteurs statistiques (à partir de la semaine 8) viennent de [`SimCollectors.jl`](https://github.com/fbastin/SimCollectors.jl), référencé par son URL dans la section `[sources]` de `Project.toml` (prise en compte à partir de Julia 1.11). Avec Julia 1.10, ajoutez-le d'abord à la main : `julia --project=. -e 'using Pkg; Pkg.add(url="https://github.com/fbastin/SimCollectors.jl")'`.
 
 Pour ouvrir les notebooks Jupyter :
 

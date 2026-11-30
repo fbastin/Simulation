@@ -1,318 +1,249 @@
 \documentclass[aspectratio=169,10pt]{beamer}
 \input{preamble_beamer.tex}
 
-\title[Semaine 11 : Réduction de la variance (Partie 1)]{Simulation stochastique et à événements discrets}
-\subtitle{Semaine 11 : Techniques de réduction de la variance (Partie 1)\\Variables antithétiques, variables de contrôle et conditionnement}
+\title[Semaine 11 : Réduction de la variance (1)]{Simulation stochastique et à événements discrets}
+\subtitle{Semaine 11 : Réduction de la variance (partie 1)\\Antithétiques, contrôles, conditionnement}
 \author{Département d'informatique et de recherche opérationnelle}
 \date{Automne 2026}
 
 \begin{document}
 
-% Slide 1
 \begin{frame}
     \titlepage
 \end{frame}
 
-% Slide 2
 \begin{frame}{Plan de la séance}
     \begin{enumerate}
-        \item \textbf{Introduction et critère d'efficacité :}
-        \begin{itemize}
-            \item Pourquoi réduire la variance plutôt que d'augmenter $R$ ?
-            \item Facteur de réduction de variance (VRF) et produit Coût $\times$ Variance
-        \end{itemize}
-        \item \textbf{Variables antithétiques (\emph{Antithetic Variates} — AV) :}
-        \begin{itemize}
-            \item Paires complémentaires $(U, 1-U)$ et condition $\Cov(Y^{(1)}, Y^{(2)}) < 0$
-            \item Théorème de monotonie de Chebyshev--Harris et application aux files d'attente
-        \end{itemize}
-        \item \textbf{Variables de contrôle (\emph{Control Variates} — CV) :}
-        \begin{itemize}
-            \item Estimateur contrôlé $Y(\beta) = Y - \beta(C - \E[C])$, coefficient optimal $\beta^*$ et gain $1 - \rho_{YC}^2$
-            \item Variables de contrôle multiples et estimation par moindres carrés (OLS)
-        \end{itemize}
-        \item \textbf{Monte-Carlo conditionnel (CMC) :}
-        \begin{itemize}
-            \item Loi de la variance totale et théorème de Rao-Blackwell $\Var(\E[Y \mid Z]) \le \Var(Y)$
-        \end{itemize}
+        \item Pourquoi réduire la variance : le critère coût $\times$ variance
+        \item Variables antithétiques : $U \leftrightarrow 1 - U$
+        \item Variables de contrôle : une régression linéaire
+        \item Monte-Carlo conditionnel : remplacer du hasard par un calcul
+        \item Mise en \oe{}uvre : synchroniser les flux dans \texttt{ConcurrentSim.jl}
     \end{enumerate}
+    \vspace{0.3cm}
+    \begin{block}{Fil rouge}
+        Serveur d'API après redémarrage : attente moyenne des $n = 300$ premières requêtes ($\rho = 0{,}8$).
+    \end{block}
 \end{frame}
 
-% Slide 3
-\begin{frame}{Pourquoi réduire la variance ? Critère d'efficacité}
-    La demi-largeur d'un intervalle de confiance décroît en $\mathcal{O}\big(\sqrt{\Var(Y)/R}\big)$ :
+\begin{frame}{Pourquoi réduire la variance ?}
     \begin{itemize}
-        \item Diviser l'erreur par $10$ par force brute exige de multiplier $R$ (et le temps CPU) par \textbf{$100$} !
-        \item Diviser $\Var(Y)$ par $10$ grâce à l'analyse mathématique procure un gain de vitesse de \textbf{$10\times$} à précision identique.
+        \item Erreur en $\sigma/\sqrt{R}$ : diviser l'erreur par $10$ coûte $100$ fois plus de calcul
+        \item Une TRV est une \textbf{optimisation algorithmique} : même espérance, variance plus faible
     \end{itemize}
-
-    \begin{block}{Définition : VRF et Efficacité computationnelle}
-        Soient deux estimateurs sans biais $\hat{\mu}_1$ (coût CPU $c_1$, variance $v_1$) et $\hat{\mu}_2$ (coût $c_2$, variance $v_2$) :
+    \begin{block}{Comparer à budget égal}
+        Variance $v_i$ et coût $c_i$ par réplication. Avec un budget $B$, la variance finale vaut $c_i v_i / B$.
         \[
-            \mathrm{VRF}(\hat{\mu}_2 \mid \hat{\mu}_1) = \frac{v_1}{v_2}, \qquad \mathrm{Eff}(\hat{\mu}_2 \mid \hat{\mu}_1) = \frac{c_1 \, v_1}{c_2 \, v_2}.
+            \mathrm{VRF} = \frac{v_1}{v_2}, \qquad \mathrm{Eff} = \frac{c_1 v_1}{c_2 v_2}
         \]
-        À budget de temps de calcul total fixé, $\hat{\mu}_2$ est meilleur si et seulement si \textbf{$c_2 v_2 < c_1 v_1$}.
+        On mesure le coût avec \texttt{@elapsed} ou \texttt{BenchmarkTools}.
     \end{block}
 \end{frame}
 
-% Slide 4
-\begin{frame}{Variables antithétiques (AV) : principe général}
-    On génère $R$ paires de réplications $(Y_r^{(1)}, Y_r^{(2)})$ telles que $\E[Y_r^{(1)}] = \E[Y_r^{(2)}] = \mu$, et on forme la moyenne de paire :
-    \[
-        Z_r^{\text{AV}} = \frac{Y_r^{(1)} + Y_r^{(2)}}{2}, \qquad \hat{\mu}_{\text{AV}} = \frac{1}{R}\sum_{r=1}^R Z_r^{\text{AV}}.
-    \]
-    \begin{block}{Variance d'une paire antithétique}
-        \[
-            \Var(Z_r^{\text{AV}}) = \frac{\Var(Y^{(1)}) + \Var(Y^{(2)}) + 2\Cov(Y^{(1)}, Y^{(2)})}{4} = \frac{\sigma_Y^2}{2}\Big(1 + \Corr\big(Y^{(1)}, Y^{(2)}\big)\Big).
-        \]
-    \end{block}
+\begin{frame}{Variables antithétiques : principe}
     \begin{itemize}
-        \item Deux réplications indépendantes donneraient une variance de $\sigma_Y^2 / 2$.
-        \item On gagne donc en précision si et seulement si \textbf{$\Cov\big(Y^{(1)}, Y^{(2)}\big) < 0$} : une trajectoire « chanceuse » est compensée par sa trajectoire jumelle « malchanceuse » !
+        \item Paires $(Y^{(1)}, Y^{(2)})$ de même loi, $Z = (Y^{(1)} + Y^{(2)})/2$
+        \[
+            \Var(Z) = \frac{\sigma^2}{2}\big(1 + \Corr(Y^{(1)}, Y^{(2)})\big)
+        \]
+        \item Gain si et seulement si la corrélation est \textbf{négative}
+        \item Construction : $U$ et $1 - U$ ont la même loi ; inversion $F^{-1}(U)$ et $F^{-1}(1 - U)$
     \end{itemize}
-\end{frame}
-
-% Slide 5
-\begin{frame}{Couplage par inversion $U \leftrightarrow 1 - U$ et théorème de monotonie}
-    Si $U \sim \mathcal{U}([0, 1])$, alors $1 - U \sim \mathcal{U}([0, 1])$ avec $\Corr(U, 1-U) = -1$.\\
-    Par la méthode d'inversion $X = F^{-1}(U)$, la variable antithétique est $X^{\text{anti}} = F^{-1}(1 - U)$.
-
-    \begin{block}{Théorème (Inégalité de Chebyshev--Harris)}
-        Soit $\bm{U} = (U_1, \dots, U_m) \sim \mathcal{U}([0, 1]^m)$ à composantes indépendantes. Si la fonction de réponse $h(u_1, \dots, u_m)$ est \textbf{monotone (croissante ou décroissante) par rapport à chacune de ses coordonnées}, alors :
-        \[
-            \Cov\big(h(\bm{U}), \, h(\bm{1} - \bm{U})\big) \le 0.
-        \]
-    \end{block}
-
-    \textbf{Preuve en dimension 1 :} Si $h$ est croissante et $U, V \sim \mathcal{U}([0, 1])$ sont indépendantes :
-    \[
-        \big(h(U) - h(V)\big)\big(h(1-U) - h(1-V)\big) \le 0 \implies \E\big[\dots\big] = 2\Cov\big(h(U), h(1-U)\big) \le 0.
-    \]
-\end{frame}
-
-% Slide 6
-\begin{frame}{Application des variables antithétiques aux files d'attente}
-    Dans une file d'attente $G/G/1$, la récurrence de Lindley s'écrit :
-    \[
-        W_{q, i+1} = \max\big(0, \, W_{q,i} + S_i - A_{i+1}\big).
-    \]
-    \begin{itemize}
-        \item $W_{q, i+1}$ est une fonction \textbf{croissante} des durées de service $S_i = F_S^{-1}(U_{S,i})$.
-        \item $W_{q, i+1}$ est une fonction \textbf{décroissante} des temps inter-arrivées $A_i = F_A^{-1}(U_{A,i})$.
-        \item La réponse globale $\bar{W}_q$ est donc monotone par rapport à chaque composante uniforme !
-    \end{itemize}
-
-    \begin{alertblock}{Précautions d'implémentation dans \texttt{ConcurrentSim.jl}}
-        \begin{enumerate}
-            \item Toujours générer les lois par inversion (\texttt{quantile(dist, u)}) et non par rejet.
-            \item Utiliser des flux dédiés (\texttt{rng\_a}, \texttt{rng\_s}, obtenus par \texttt{next\_stream!}) et rejouer le même sous-flux pour que le $i$-ème client de la réplication antithétique reçoive exactement $1 - U_{A,i}$ et $1 - U_{S,i}$.
-        \end{enumerate}
-    \end{alertblock}
-\end{frame}
-
-% Slide 7
-\begin{frame}{Variables de contrôle (CV) : principe et intuition}
-    Soit $Y$ la sortie d'intérêt ($\mu = \E[Y]$ inconnu) et $C$ une variable auxiliaire observée au cours de la \emph{même réplication}, dont l'\textbf{espérance théorique $\mu_C = \E[C]$ est connue exactement}.
-
-    \begin{block}{Estimateur à variable de contrôle}
-        Pour toute constante fixée $\beta \in \R$, on définit :
-        \[
-            Y(\beta) = Y - \beta (C - \mu_C) \implies \E\big[Y(\beta)\big] = \E[Y] - \beta\big(\E[C] - \mu_C\big) = \mu.
-        \]
-    \end{block}
-
-    \textbf{Exemple type dans une SED :}
-    \begin{itemize}
-        \item $Y = \bar{W}_q$ (attente moyenne observée) et $C = \bar{S} = \frac{1}{n}\sum_{i=1}^n S_i$ (service moyen observé, $\mu_C = 1/\mu$).
-        \item Si, sur la réplication $r$, les services tirés ont été plus longs que leur moyenne théorique ($\bar{S}_r > \mu_C$), alors $Y_r$ est trop grand : retrancher $\beta(\bar{S}_r - \mu_C)$ corrige l'excès aléatoire !
-    \end{itemize}
-\end{frame}
-
-% Slide 8
-\begin{frame}{Coefficient optimal $\beta^*$ et réduction de variance}
-    La variance de $Y(\beta) = Y - \beta(C - \mu_C)$ est un polynôme convexe du second degré en $\beta$ :
-    \[
-        \Var\big(Y(\beta)\big) = \Var(Y) - 2\beta \Cov(Y, C) + \beta^2 \Var(C).
-    \]
-    \begin{block}{Théorème (Multiplicateur optimal et variance minimale)}
-        En annulant la dérivée par rapport à $\beta$, le minimum global est atteint en :
-        \[
-            \beta^* = \frac{\Cov(Y, C)}{\Var(C)}, \qquad \text{et} \qquad \Var\big(Y(\beta^*)\big) = \Var(Y)\big(1 - \rho_{YC}^2\big),
-        \]
-        où $\rho_{YC} = \Corr(Y, C)$. Le facteur de réduction de variance vaut :
-        \[
-            \mathrm{VRF} = \frac{\Var(Y)}{\Var(Y(\beta^*))} = \frac{1}{1 - \rho_{YC}^2}.
-        \]
-    \end{block}
-    \textbf{Remarque :} Le signe de $\rho_{YC}$ n'a aucune importance ; si $|\rho_{YC}| = 0{,}90$, on élimine $81\,\%$ de la variance ($\mathrm{VRF} = 5{,}26$) !
-\end{frame}
-
-% Slide 9
-\begin{frame}{Variables de contrôle multiples et régression linéaire (OLS)}
-    Avec $q$ variables de contrôle $\bm{C} = (C_1, \dots, C_q)^\top$ d'espérance connue $\bm{\mu}_C = \E[\bm{C}]$ :
-    \[
-        Y(\bm{\beta}) = Y - \bm{\beta}^\top (\bm{C} - \bm{\mu}_C), \qquad \bm{\beta}^* = \bm{\Sigma}_{CC}^{-1} \bm{\sigma}_{CY}, \qquad \Var\big(Y(\bm{\beta}^*)\big) = \Var(Y)(1 - R_{Y,\bm{C}}^2).
-    \]
-    \begin{exampleblock}{Lien direct avec les moindres carrés ordinaires (OLS)}
-        Sur $R$ réplications $(Y_r, \bm{C}_r)$, estimer $\hat{\bm{\beta}}$ et $\hat{\mu}_{\text{CV}} = \bar{Y}_R - \hat{\bm{\beta}}^\top(\bar{\bm{C}}_R - \bm{\mu}_C)$ revient exactement à ajuster la régression linéaire multiple :
-        \[
-            Y_r = \alpha + \bm{\beta}^\top (\bm{C}_r - \bm{\mu}_C) + \varepsilon_r, \qquad r = 1, \dots, R,
-        \]
-        où l'ordonnée à l'origine estimée $\hat{\alpha}_{\text{OLS}}$ est exactement $\hat{\mu}_{\text{CV}}$ !\\
-        En Julia : \texttt{beta\_hat = X\_mat \textbackslash{} Y\_vec} avec $\texttt{X\_mat} = [\bm{1} \;\; (\bm{C} - \bm{\mu}_C^\top)]$.
+    \begin{theoreme}[Monotonie]
+        Si $h$ est monotone en chaque coordonnée, $\Cov\big(h(\bm{U}), h(\bm{1} - \bm{U})\big) \le 0$.
+    \end{theoreme}
+    \begin{exampleblock}{Vérification}
+        $h(u) = e^{2u}$ : VRF $= 8{,}5$. $h(u) = (u - 1/2)^2$ (non monotone) : VRF $= 0{,}5$, la méthode \emph{double} la variance.
     \end{exampleblock}
 \end{frame}
 
-% Slide 10
-\begin{frame}{Monte-Carlo conditionnel (CMC) et Rao-Blackwellisation}
-    Idée : remplacer une variable aléatoire brute $Y$ par son \textbf{espérance conditionnelle analytique} $\tilde{Y} = \E[Y \mid Z]$ sachant une variable auxiliaire $Z$ observée pendant la simulation.
-
-    \begin{block}{Théorème (Loi de la variance totale et inégalité de Rao-Blackwell)}
+\begin{frame}{Antithétiques dans un simulateur à événements}
+    \begin{itemize}
+        \item Lindley : l'attente croît avec les services, décroît avec les inter-arrivées $\Rightarrow$ monotone
+        \item Deux règles d'implémentation :
         \begin{enumerate}
-            \item \textbf{Absence de biais :} $\E[\tilde{Y}] = \E\big[\E[Y \mid Z]\big] = \E[Y] = \mu$.
-            \item \textbf{Formule d'Eve :}
-            \[
-                \Var(Y) = \E\big[\Var(Y \mid Z)\big] + \Var\big(\E[Y \mid Z]\big).
-            \]
-            \item \textbf{Réduction garantie :} Comme $\Var(Y \mid Z) \ge 0$, on a toujours :
-            \[
-                \Var(\tilde{Y}) = \Var\big(\E[Y \mid Z]\big) = \Var(Y) - \E\big[\Var(Y \mid Z)\big] \le \Var(Y).
-            \]
+            \item \textbf{Inversion} (\texttt{quantile(loi, u)}) : l'acceptation-rejet consomme un nombre aléatoire d'uniformes
+            \item \textbf{Un flux par source}, uniformes tirées à la création de la requête ; la trajectoire antithétique rejoue le sous-flux (\texttt{reset\_substream!})
         \end{enumerate}
+    \end{itemize}
+\end{frame}
+
+\begin{frame}[fragile]{Générateur de requêtes synchronisé}
+\begin{lstlisting}
+@resumable function source(sim, srv, n, loi_a, loi_s, fa, fs, anti, attentes, A, S)
+    for _ in 1:n
+        ua, us = rand(fa), rand(fs)          # deux flux, un tirage par requête
+        if anti
+            ua, us = 1 - ua, 1 - us
+        end
+        a, s = quantile(loi_a, ua), quantile(loi_s, us)   # inversion
+        add!(A, a); add!(S, s)                # contrôles : moyennes des entrées
+        @yield timeout(sim, a)
+        @process requete(sim, srv, s, attentes)
+    end
+end
+
+y1 = trajectoire(n, loi_a, loi_s, fa, fs).Y
+reset_substream!(fa); reset_substream!(fs)       # rejouer les mêmes uniformes
+y2 = trajectoire(n, loi_a, loi_s, fa, fs; anti = true).Y
+next_substream!(fa); next_substream!(fs)
+\end{lstlisting}
+\end{frame}
+
+\begin{frame}{Variables de contrôle}
+    \begin{itemize}
+        \item $C$ observée dans la même réplication, d'espérance $\mu_C$ \textbf{connue exactement}
+        \[
+            Y(\beta) = Y - \beta(C - \mu_C), \qquad \beta^* = \frac{\Cov(Y, C)}{\Var(C)}, \qquad \Var(Y(\beta^*)) = \Var(Y)(1 - \rho_{YC}^2)
+        \]
+        \item Intuition : services plus longs que la normale $\Rightarrow$ attente gonflée $\Rightarrow$ on corrige
+        \item Le signe de $\rho_{YC}$ n'a pas d'importance ; surcoût quasi nul
+    \end{itemize}
+    \begin{block}{Plusieurs contrôles = régression linéaire}
+        \texttt{X = hcat(ones(R), C1 .- mu1, C2 .- mu2); coef = X \textbackslash{} Y}\\
+        L'ordonnée à l'origine \texttt{coef[1]} est l'estimateur ; $\mathrm{VRF} \approx 1/(1 - R^2)$.
     \end{block}
 \end{frame}
 
-% Slide 11
-\begin{frame}{Exemple de conditionnement dans une file d'attente}
-    On cherche à estimer la probabilité $p = \Prob(W_{q,i} > x)$ qu'un client attende plus d'un seuil $x$ dans un système où le serveur est exponentiel de taux $\mu$.
-    \begin{columns}[T]
-        \begin{column}{0.46\textwidth}
-            \begin{alertblock}{Estimateur brut (indicatrice)}
-                \[
-                    Y_i = \ind\{W_{q,i} > x\} \in \{0, 1\}.
-                \]
-                \begin{itemize}
-                    \item Subit l'aléa complet des durées de service futures des clients devant lui.
-                    \item Très bruité si $x$ est grand (beaucoup de $0$, quelques $1$).
-                \end{itemize}
-            \end{alertblock}
-        \end{column}
-        \begin{column}{0.51\textwidth}
-            \begin{exampleblock}{Estimateur conditionnel (CMC)}
-                Soit $N_i$ le nombre de clients trouvés par le client $i$ à son arrivée. Sachant $N_i = n \ge 1$, on sait que $(W_{q,i} \mid N_i = n) \sim \mathrm{Gamma}(n, 1/\mu)$ !
-                \[
-                    \tilde{Y}_i = \E\big[\ind\{W_{q,i} > x\} \mid N_i\big] = 1 - F_{\mathrm{Gamma}(N_i, 1/\mu)}(x).
-                \]
-                \begin{itemize}
-                    \item Élimine totalement la variance des services futurs !
-                \end{itemize}
-            \end{exampleblock}
-        \end{column}
-    \end{columns}
+\begin{frame}{Piège : l'espérance du contrôle doit être exacte}
+    \begin{itemize}
+        \item Simulation arrêtée à un temps $T$ : la moyenne des inter-arrivées \emph{observées avant $T$} n'a pas exactement pour espérance $1/\lambda$
+    \end{itemize}
+    \begin{center}
+        \begin{tabular}{lccc}
+            \toprule
+            Arrivées & $T = 10$ & $T = 50$ & $T = 300$ \\
+            \midrule
+            Poisson & $1{,}245$ & $1{,}250$ & $1{,}249$ \\
+            Gamma, CV $= 2$ & $\mathbf{1{,}022}$ & $1{,}247$ & $1{,}251$ \\
+            \bottomrule
+        \end{tabular}
+        \\[0.1cm]{\footnotesize (vraie moyenne $1{,}25$ ; $100\,000$ répétitions)}
+    \end{center}
+    \begin{alertblock}{Remèdes}
+        Horizon en \textbf{nombre de requêtes} ; ou contrôle $N(T)$, d'espérance exacte $\lambda T$.\\
+        Estimer $\hat{\beta}$ sur les mêmes données : biais en $1/R$, négligeable (sinon, réplications pilotes).
+    \end{alertblock}
 \end{frame}
 
-% Slide 12
-\begin{frame}[fragile]{Implémentation Julia : Trajectoire $M/G/1$ pour AV et CV}
-\begin{lstlisting}
-@resumable function arrival_proc(sim::Simulation, srv::Resource,
-                                 dist_a::Distribution, dist_s::Distribution,
-                                 rng_a::AbstractRNG, rng_s::AbstractRNG,
-                                 antithetic::Bool, waits::Vector{Float64},
-                                 a_list::Vector{Float64}, s_list::Vector{Float64})
-    while true
-        ua = rand(rng_a); us = rand(rng_s)
-        if antithetic
-            ua = 1.0 - ua; us = 1.0 - us
-        end
-        ia = quantile(dist_a, ua)
-        is = quantile(dist_s, us)
-        @yield timeout(sim, ia)
-        push!(a_list, ia); push!(s_list, is)
-        @process client_proc(sim, srv, is, waits)
-    end
-end
-\end{lstlisting}
+\begin{frame}{Résultats sur le serveur d'API}
+    \begin{center}
+        \begin{tabular}{lccc}
+            \toprule
+            Méthode ($600$ trajectoires) & Estimation & Erreur-type & VRF \\
+            \midrule
+            Monte-Carlo & $2{,}860$ & $0{,}056$ & $1$ \\
+            Antithétiques & $2{,}810$ & $0{,}047$ & $1{,}44$ \\
+            Contrôle $\bar{S}$ & $2{,}883$ & $0{,}050$ & $1{,}27$ \\
+            Contrôles $(\bar{S}, \bar{A})$ & $2{,}812$ & $0{,}038$ & $2{,}18$ \\
+            \bottomrule
+        \end{tabular}
+    \end{center}
+    \begin{itemize}
+        \item $\Corr(Y, Y') = -0{,}28$ ; $R^2 = 0{,}54$
+        \item Efficacité mesurée des antithétiques : $1{,}47$ (une paire coûte deux trajectoires)
+        \item Gains modestes : file chargée, réponse très non linéaire. \textbf{Toujours mesurer.}
+    \end{itemize}
 \end{frame}
 
-% Slide 13
-\begin{frame}[fragile]{Implémentation Julia : Évaluation de AV et CV par OLS}
-\begin{lstlisting}
-# 1. Variables Antithetiques : la paire r rejoue le sous-flux r
-fa, fs = next_stream!(gen), next_stream!(gen)   # gen = MRG32k3aGen(germe)
-Z_av = zeros(Float64, R_pairs)
-for r in 1:R_pairs
-    o1 = run_one_path(dist_a, dist_s, T, fa, fs; antithetic = false)
-    reset_substream!(fa); reset_substream!(fs)
-    o2 = run_one_path(dist_a, dist_s, T, fa, fs; antithetic = true)
-    next_substream!(fa); next_substream!(fs)
-    Z_av[r] = 0.5 * (o1.Y + o2.Y)
-end
-var_av_mean = var(Z_av) / R_pairs
-
-# 2. Variables de Controle multiples (C_serv et C_arr) par regression OLS
-n_tot = 2 * R_pairs
-X_mat = hcat(ones(n_tot),
-             [o.C_serv - mean(dist_s) for o in mc_out],
-             [o.C_arr  - mean(dist_a) for o in mc_out])
-beta_hat = X_mat \ Y_mc
-residuals = Y_mc .- X_mat * beta_hat
-var_cv_mean = (sum(residuals.^2) / (n_tot - 3)) / n_tot
-\end{lstlisting}
+\begin{frame}{Monte-Carlo conditionnel}
+    \begin{itemize}
+        \item Si $g(Z) = \E[Y \mid Z]$ est calculable exactement, enregistrer $g(Z)$ au lieu de $Y$
+        \item Même espérance, variance plus faible (Rao-Blackwell) :
+        \[
+            \Var(Y) = \E[\Var(Y \mid Z)] + \Var(\E[Y \mid Z])
+        \]
+    \end{itemize}
+    \begin{exampleblock}{$\Prob(W_q > x)$, service exponentiel, FIFO}
+        La requête trouve $k \ge 1$ requêtes présentes : son attente suit $\mathrm{Gamma}(k, 1/\mu)$.\\
+        On enregistre \texttt{ccdf(Gamma(k, 1/mu), x)} au lieu d'un bit $0/1$.\\
+        $\lambda = 0{,}7$ : VRF $= 1{,}4$ pour $x = 6$, $1{,}7$ pour $x = 12$.
+    \end{exampleblock}
 \end{frame}
 
-% Slide 14
-\begin{frame}[fragile]{Implémentation Julia : Monte-Carlo conditionnel (CMC)}
+\begin{frame}[fragile]{Monte-Carlo conditionnel dans \texttt{ConcurrentSim.jl}}
 \begin{lstlisting}
-@resumable function client_cmc(sim::Simulation, srv::Resource, mu::Float64,
-                               threshold::Float64, n_in_sys::Ref{Int},
-                               rng::AbstractRNG, raw_ind::Vector{Float64},
-                               cmc_prob::Vector{Float64})
-    t_arr = now(sim)
-    n_found = n_in_sys[]
-    # Esperance conditionnelle exacte P(Gamma(n_found, 1/mu) > threshold)
-    p_cond = n_found == 0 ? 0.0 : ccdf(Gamma(n_found, 1.0 / mu), threshold)
-    push!(cmc_prob, p_cond)
-
-    n_in_sys[] += 1
+@resumable function requete_cmc(sim, srv, mu, x, n_sys, fs, brut, cond)
+    t0 = now(sim)
+    k = n_sys[]                                        # présentes à l'arrivée
+    add!(cond, k == 0 ? 0.0 : ccdf(Gamma(k, 1 / mu), x))  # E[1{W > x} | N = k]
+    n_sys[] += 1
     @yield request(srv)
-    push!(raw_ind, (now(sim) - t_arr > threshold) ? 1.0 : 0.0)
-    @yield timeout(sim, rand(rng, Exponential(1.0 / mu)))
-    n_in_sys[] -= 1
+    add!(brut, now(sim) - t0 > x ? 1.0 : 0.0)          # estimateur brut
+    @yield timeout(sim, rand(fs, Exponential(1 / mu)))
+    n_sys[] -= 1
     @yield release(srv)
 end
 \end{lstlisting}
 \end{frame}
 
-% Slide 15
-\begin{frame}{Peut-on combiner plusieurs techniques de réduction de variance ?}
-    \textbf{Oui !} Les techniques vues aujourd'hui sont largement orthogonales et cumulables :
+\begin{frame}{Résumé de la semaine 11}
     \begin{itemize}
-        \item \textbf{AV + CV :} On forme d'abord les moyennes de paires antithétiques $Z_r^{\text{AV}} = \frac{1}{2}(Y_r^{(1)} + Y_r^{(2)})$ et les paires de variables de contrôle $C_r^{\text{AV}} = \frac{1}{2}(C_r^{(1)} + C_r^{(2)})$, puis on régresse $Z_r^{\text{AV}}$ sur $C_r^{\text{AV}} - \mu_C$.
-        \begin{itemize}
-            \item Attention : si $C$ est une fonction strictement linéaire de $U$ (ex.\ $U$ lui-même), alors $\frac{1}{2}(U + (1-U)) = \frac{1}{2}$ a une variance nulle ; mais pour $C = F^{-1}(U)$ non linéaire (ex.\ loi exponentielle ou Gamma), $C_r^{\text{AV}}$ conserve une corrélation utile avec $Z_r^{\text{AV}}$ !
-        \end{itemize}
-        \item \textbf{CMC + AV :} Comme l'espérance conditionnelle $g(N_i) = \Prob(W_{q,i} > x \mid N_i)$ est une fonction croissante de $N_i$, elle reste monotone par rapport aux variables uniformes d'entrée et se combine parfaitement avec les variables antithétiques.
+        \item Juger une TRV sur l'efficacité coût $\times$ variance, mesurée
+        \item Antithétiques : réponse monotone, inversion, flux synchronisés
+        \item Contrôles : régression linéaire ; espérance du contrôle \textbf{exacte}
+        \item Conditionnement : intégrer analytiquement une partie de l'aléa
+        \item Démonstrations : annexe du chapitre~11 des notes
     \end{itemize}
 \end{frame}
 
-% Slide 16
-\begin{frame}{Résumé de la Semaine 11}
-    \begin{table}
-        \centering
-        \renewcommand{\arraystretch}{1.35}
-        \begin{tabular}{l l l}
+\appendix
+\section{Matériel supplémentaire}
+
+\begin{frame}
+    \suppframetitle{Exemple classique : stock $(s, S) = (20, 80)$}
+    \begin{itemize}
+        \item $30$ jours, demande $\mathrm{Gamma}(4, 10)$, coûts de commande, de stockage et de pénurie
+        \item Coût non monotone en la demande : aucune garantie pour les antithétiques
+        \item Contrôle : demande moyenne, d'espérance exacte $40$
+    \end{itemize}
+    \begin{exampleblock}{Résultats ($2\,000$ paires)}
+        Antithétiques : VRF $1{,}33$. Contrôle : VRF $2{,}09$.
+    \end{exampleblock}
+\end{frame}
+
+\begin{frame}
+    \suppframetitle{Quasi-Monte-Carlo : remplir l'espace régulièrement}
+    \begin{itemize}
+        \item Points \textbf{à faible discrépance} au lieu de points aléatoires : erreur proche de $\mathcal{O}(n^{-1})$ au lieu de $\mathcal{O}(n^{-1/2})$ pour une intégrande lisse
+        \item \textbf{Halton} : inverse radical $\phi_b(i)$ (chiffres de $i$ renversés autour de la virgule), une base première par coordonnée. Base $2$ : $0{,}5$ ; $0{,}25$ ; $0{,}75$ ; $0{,}125$\dots
+        \item \textbf{Randomisation} : décalage aléatoire $(\bm{x}_i + \bm{V}) \bmod 1$ ; $M$ décalages $\Rightarrow$ $M$ estimations i.i.d.\ $\Rightarrow$ IC de Student
+    \end{itemize}
+    \begin{center}
+        \begin{tabular}{rcc}
             \toprule
-            \textbf{Méthode} & \textbf{Formule de l'estimateur} & \textbf{Variance obtenue} \\
+            $n$ & Erreur-type MC & Erreur-type RQMC \\
             \midrule
-            \textbf{Antithétiques (AV)} & $Z_r = \dfrac{h(\bm{U}_r) + h(\bm{1}-\bm{U}_r)}{2}$ & $\dfrac{\sigma_Y^2}{2}\big(1 + \Corr(Y^{(1)}, Y^{(2)})\big)$ \\
-            \textbf{Contrôle (CV)} & $Y(\beta^*) = Y - \beta^*(C - \mu_C)$ & $\sigma_Y^2 \big(1 - \rho_{YC}^2\big)$ \\
-            \textbf{Conditionnel (CMC)} & $\tilde{Y} = \E[Y \mid Z]$ & $\sigma_Y^2 - \E\big[\Var(Y \mid Z)\big]$ \\
+            $2^8$ & $1{,}9 \cdot 10^{-2}$ & $4{,}0 \cdot 10^{-3}$ \\
+            $2^{14}$ & $2{,}4 \cdot 10^{-3}$ & $1{,}1 \cdot 10^{-4}$ \\
             \bottomrule
         \end{tabular}
-    \end{table}
-    \begin{itemize}
-        \item Dans une SED, les \textbf{moyennes empiriques des variables d'entrée} ($\bar{S}$, $\bar{A}$) fournissent toujours d'excellentes variables de contrôle gratuites dont l'espérance est connue.
-    \end{itemize}
+        \\[0.1cm]{\footnotesize ($d = 5$, $M = 20$ décalages, intégrande lisse d'intégrale $1$)}
+    \end{center}
+\end{frame}
+
+\begin{frame}[fragile]
+    \suppframetitle{Halton et RQMC en quelques lignes}
+\begin{lstlisting}
+function inverse_radical(i::Integer, b::Integer)
+    x, f = 0.0, 1.0 / b
+    while i > 0
+        x += f * (i % b); i = div(i, b); f /= b
+    end
+    return x
+end
+halton(n, d) = [inverse_radical(i, PREMIERS[j]) for i in 1:n, j in 1:d]
+
+function rqmc(n, d, M, rng)
+    P = halton(n, d)
+    est = map(1:M) do _
+        decalage = rand(rng, d)
+        mean(f(mod.(P[i, :] .+ decalage, 1.0)) for i in 1:n)
+    end
+    return mean(est), std(est) / sqrt(M)
+end
+\end{lstlisting}
+    Limites : le gain diminue avec la dimension effective ; en pratique, suites de Sobol' ou réseaux de rang~1.
 \end{frame}
 
 \end{document}

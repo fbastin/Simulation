@@ -1,9 +1,9 @@
 \chapter{Génération de nombres pseudo-aléatoires}
 \label{chap:rng}
 
-Au cœur de toute simulation stochastique ou à événements discrets se trouve un paradoxe fondamental : comment reproduire sur un ordinateur, machine intrinsèquement déterministe, le comportement imprévisible de phénomènes aléatoires ? Qu'il s'agisse de générer des temps inter-arrivées de clients dans une file d'attente, des durées de réparation de machines industrielles ou des trajectoires de prix financiers, tous les algorithmes d'échantillonnage reposent sur une brique élémentaire unique : une source de nombres indépendants et identiquement distribués (i.i.d.) suivant la loi uniforme continue sur l'intervalle unité, notée $\mathcal{U}(0,1)$.
+Au cœur de toute simulation stochastique ou à événements discrets se trouve un paradoxe fondamental : comment reproduire sur un ordinateur, machine intrinsèquement déterministe, le comportement imprévisible de phénomènes aléatoires ? Qu'il s'agisse de générer des temps inter-arrivées de clients dans une file d'attente, des durées de traitement de requêtes ou des instants de panne de serveurs, tous les algorithmes d'échantillonnage reposent sur une brique élémentaire unique : une source de nombres indépendants et identiquement distribués (i.i.d.) suivant la loi uniforme continue sur l'intervalle unité, notée $\mathcal{U}(0,1)$.
 
-Ce chapitre étudie les fondements mathématiques, algorithmiques et statistiques des générateurs de nombres pseudo-aléatoires (\emph{Pseudo-Random Number Generators}, PRNG ou simplement RNG). Nous verrons pourquoi le choix d'un mauvais générateur peut invalider silencieusement les conclusions d'une étude de simulation, comment les générateurs modernes surmontent les limitations des générateurs historiques, et comment organiser rigoureusement des flux aléatoires disjoints, avec le paquet \texttt{RandomDataStreams.jl}, au sein d'un simulateur écrit avec \texttt{ConcurrentSim.jl}.
+Ce chapitre aborde les générateurs comme des \emph{algorithmes} : leur état, leur coût, leurs opérations sur les entiers et sur les bits, leur parallélisation et la façon de les tester. Il étudie les générateurs de nombres pseudo-aléatoires (\emph{Pseudo-Random Number Generators}, PRNG ou simplement RNG). Nous verrons pourquoi le choix d'un mauvais générateur peut invalider silencieusement les conclusions d'une étude de simulation, comment les générateurs modernes surmontent les limitations des générateurs historiques, et comment organiser rigoureusement des flux aléatoires disjoints, avec le paquet \texttt{RandomDataStreams.jl}, au sein d'un simulateur écrit avec \texttt{ConcurrentSim.jl}.
 
 %==============================================================================
 \section{Rôle fondamental de la loi $\mathcal{U}(0,1)$ et générateurs déterministes}
@@ -94,7 +94,8 @@ La figure~\ref{fig:automate_rng} illustre le fonctionnement séquentiel d'un tel
 \label{fig:automate_rng}
 \end{figure}
 
-\begin{proposition}[Ultimement périodicité et période maximale]
+\begin{proposition}[Ultime périodicité et période maximale]
+\label{prop:periodicite}
 Soit $(S, s_0, f, U, g)$ un générateur déterministe avec $|S| < \infty$. Alors il existe deux entiers $t \ge 0$ (la longueur du transitoire ou pré-période) et $\rho \ge 1$ (la \emph{période} du générateur) tels que :
 \[
 s_{i + \rho} = s_i \quad \text{et} \quad u_{i + \rho} = u_i, \qquad \forall i \ge t.
@@ -102,9 +103,7 @@ s_{i + \rho} = s_i \quad \text{et} \quad u_{i + \rho} = u_i, \qquad \forall i \g
 De plus, la période vérifie nécessairement $t + \rho \le |S|$, d'où $\rho \le |S|$. Lorsque $f$ est une bijection sur $S$, la suite est purement périodique ($t = 0$).
 \end{proposition}
 
-\begin{proof}
-Considérons les $|S| + 1$ premiers états $s_0, s_1, \dots, s_{|S|}$ appartenant à l'ensemble fini $S$. Par le principe des tiroirs de Dirichlet, au moins deux états de cette liste sont identiques : il existe deux indices $0 \le t < j \le |S|$ tels que $s_t = s_j$. Choisissons le plus petit couple $(t, j)$ au sens lexicographique. Posons $\rho = j - t \ge 1$. Par déterminisme de la fonction $f$, une récurrence immédiate montre que pour tout $k \ge 0$, $s_{t + k + \rho} = f^{(k)}(s_{t+\rho}) = f^{(k)}(s_t) = s_{t+k}$, d'où $u_{i+\rho} = g(s_{i+\rho}) = g(s_i) = u_i$ pour tout $i \ge t$. Comme les états $s_0, s_1, \dots, s_{t+\rho-1}$ sont tous distincts par minimalité de $j$, on a $t + \rho \le |S|$. Enfin, si $f$ est bijective et $t > 0$, alors $f(s_{t-1}) = s_t = s_{t+\rho} = f(s_{t+\rho-1})$ entraîne $s_{t-1} = s_{t+\rho-1}$, ce qui contredit la minimalité de $t$ ; d'où $t = 0$.
-\end{proof}
+\paragraph{Intuition.} L'état ne peut prendre qu'un nombre fini de valeurs : tôt ou tard, il en revisite une, et le déterminisme impose alors de répéter exactement la même suite (principe des tiroirs). Un générateur est donc un \emph{cycle} ; toute la question est de le rendre immense et bien mélangé. \voirannexe{sec:annexe-ch05}
 
 \subsection{Critères de qualité d'un bon générateur pour la simulation}
 
@@ -118,10 +117,10 @@ Pour être utilisable de manière fiable dans un simulateur à événements disc
 \end{enumerate}
 
 %==============================================================================
-\section{Générateurs congruents linéaires (LCG) et structure en treillis}
+\section{Générateurs congruents linéaires (LCG)}
 %==============================================================================
 
-Introduits par Lehmer en 1951, les générateurs congruents linéaires (\emph{Linear Congruential Generators}, LCG) ont constitué la pierre angulaire de la simulation pendant plus de quatre décennies. Leur étude reste essentielle tant pour comprendre la théorie algébrique des PRNG que pour illustrer les pièges géométriques des récurrences trop simples.
+Introduits par Lehmer en 1951, les générateurs congruents linéaires (\emph{Linear Congruential Generators}, LCG) ont constitué la pierre angulaire de la simulation pendant plus de quatre décennies. Ils restent l'exemple le plus simple d'un générateur : une ligne de code, un état de quelques octets, et des pièges instructifs.
 
 \subsection{Définition et théorème de Hull-Dobell}
 
@@ -151,47 +150,31 @@ Un générateur congruent linéaire~\eqref{eq:lcg} d'incrément $c \ne 0$ possè
 \end{enumerate}
 \end{theoreme}
 
-\begin{proof}[Justification algébrique]
-Supposons que $m = \prod_{r=1}^\ell p_r^{e_r}$ soit la décomposition de $m$ en facteurs premiers. Par le théorème des restes chinois, l'anneau $\Z/m\Z$ est isomorphe au produit direct $\prod_{r=1}^\ell \Z/p_r^{e_r}\Z$. La récurrence~\eqref{eq:lcg} possède donc la période $m$ dans $\Z/m\Z$ si et seulement si sa projection modulo chaque puissance première $p_r^{e_r}$ possède la période maximale $p_r^{e_r}$.
+\paragraph{Vérification par force brute.} Pour un petit module, un ordinateur vérifie le théorème en quelques millisecondes : on calcule la période de chacun des $1023^2$ couples $(a, c)$ pour $m = 2^{10}$ et on compare à la prédiction (pour $m = 2^{10}$, les conditions se réduisent à $c$ impair et $a \equiv 1 \pmod 4$). \voirannexe{sec:annexe-ch05}
 
-On est ainsi ramené au cas où $m = p^e$ avec $p$ premier et $e \ge 1$. Par ailleurs, une permutation a un unique cycle de longueur $m$ si et seulement si l'orbite de $x_0 = 0$ visite tous les éléments de $\{0, \dots, m-1\}$. D'après~\eqref{eq:lcg_explicite}, pour $x_0 = 0$, on a $x_i = c S_i \bmod p^e$ où $S_i = \sum_{j=0}^{i-1} a^j$.
-\begin{itemize}
-    \item Si $\gcd(c, p^e) > 1$, alors $p$ divise $c$, et donc $p$ divise $x_i$ pour tout $i \ge 1$ : l'état $1$ n'est jamais atteint, d'où la nécessité de (i).
-    \item Lorsque $\gcd(c, p^e) = 1$, $c$ est inversible modulo $p^e$, donc la période est le plus petit entier $i \ge 1$ tel que $S_i \equiv 0 \pmod{p^e}$.
-    \item Si $a \equiv 1 \pmod p$, posons $a = 1 + k p$ avec $k \in \Z$. Le développement binomial donne :
-    \[
-    S_i = \sum_{j=0}^{i-1} (1 + kp)^j = i + \binom{i}{2} kp + \binom{i}{3} k^2 p^2 + \dots
-    \]
-    Lorsque $p$ est impair (ou $p=2$ et $e=1$), si $p \mid (a-1)$, l'analyse de la valuation $p$-adique des termes $\binom{i}{r} p^{r-1}$ montre que le terme dominant est $i$, de sorte que $S_i \equiv 0 \pmod{p^e}$ si et seulement si $p^e \mid i$.
-    \item En revanche, pour $p = 2$ et $e \ge 2$ (c'est-à-dire $4 \mid m$), si $a - 1 = 2k$ avec $k$ impair ($a \equiv 3 \pmod 4$), alors pour $i = 2^{e-1}$, on a $i + \binom{i}{2}(a-1) = 2^{e-1} + 2^{e-2}(2^{e-1}-1)(2k) \equiv 2^{e-1}(1 - k) \equiv 0 \pmod{2^e}$, ce qui réduit la période de moitié. Il est donc indispensable que $4 \mid (a-1)$, ce qui établit (iii). \qedhere
-\end{itemize}
-\end{proof}
+\begin{lstlisting}[caption={Vérification exhaustive du théorème de Hull-Dobell pour $m = 1024$.}, label={lst:hull_dobell_brute}]
+function periode_lcg(a, c, m; x0=0)
+    x = x0
+    for i in 1:m
+        x = mod(a * x + c, m)
+        x == x0 && return i
+    end
+    return -1
+end
+m = 1024
+complets = [(a, c) for a in 1:m-1, c in 1:m-1 if periode_lcg(a, c, m) == m]
+hd = [(a, c) for a in 1:m-1, c in 1:m-1 if isodd(c) && mod(a - 1, 4) == 0]
+println(length(complets), " ", length(hd), " ", sort(complets) == sort(hd))
+# 131072 131072 true
+\end{lstlisting}
 
 \begin{remarque}[Cas multiplicatif $c = 0$]
 Lorsque $c = 0$, l'état $x = 0$ est un point fixe absorbant ($a \cdot 0 \bmod m = 0$), de sorte que la période ne peut excéder $m - 1$. Cette borne $\rho = m - 1$ est atteinte sur $S = \{1, \dots, m-1\}$ si et seulement si $m$ est un nombre premier et $a$ est une \emph{racine primitive modulo $m$}, c'est-à-dire que $a^{(m-1)/q} \not\equiv 1 \pmod m$ pour tout facteur premier $q$ de $m - 1$. Un exemple historique célèbre est le « standard minimal » de Park et Miller (1988) : $m = 2^{31} - 1 = 2\,147\,483\,647$ (nombre premier de Mersenne) et $a = 16\,807 = 7^5$. Bien que supérieur aux pires générateurs des années 1970, sa période $\rho \approx 2{,}15 \times 10^9$ est aujourd'hui épuisée en quelques secondes de calcul sur un processeur moderne !
 \end{remarque}
 
-\subsection{Structure en treillis dans $\R^k$ et phénomène de Marsaglia}
+\subsection{Les nombres pseudo-aléatoires tombent dans des plans}
 
-Une période maximale $\rho = m$ garantit uniquement qu'en dimension $k = 1$, l'ensemble des sorties sur un cycle complet est la grille régulière $\{0, 1/m, 2/m, \dots, (m-1)/m\}$. Qu'en est-il en dimension $k \ge 2$ lorsque l'on considère les $k$-uplets de sorties successives $\bm{u}_i = (u_i, u_{i+1}, \dots, u_{i+k-1})^\top \in [0,1)^k$ ?
-
-En 1968, George Marsaglia a mis en évidence un résultat géométrique fondamental, résumé par sa célèbre formule : \emph{« Random numbers fall mainly in the planes »} (les nombres pseudo-aléatoires tombent principalement dans des plans).
-
-\begin{theoreme}[Structure en réseau / treillis d'un LCG -- Marsaglia, 1968]
-\label{thm:marsaglia}
-Considérons un LCG multiplicatif ($c=0$) de module $m$ et de multiplicateur $a$. L'ensemble de tous les vecteurs de $k$ sorties successives possibles sur un cycle complet, prolongé périodiquement à $\R^k$, forme l'intersection de l'hypercube $[0,1)^k$ avec le réseau euclidien (\emph{lattice}) :
-\begin{equation}
-\label{eq:lattice_lcg}
-L_k = \left\{ \bm{v} = z_1 \bm{b}_1 + \sum_{j=2}^k z_j \bm{e}_j : z_1, \dots, z_k \in \Z \right\},
-\end{equation}
-engendré par la base $\bm{b}_1 = \frac{1}{m}(1, a, a^2, \dots, a^{k-1})^\top$ et $\bm{b}_j = \bm{e}_j = (0,\dots,1,\dots,0)^\top$ pour $j = 2, \dots, k$. En conséquence, tous les points $\bm{u}_i \in [0,1)^k$ sont contenus dans une famille d'hyperplans parallèles équidistants dont le nombre ne dépasse jamais $(k!\, m)^{1/k}$.
-\end{theoreme}
-
-\begin{proof}
-Pour tout état initial $z_1 = x_i \in \Z$, le vecteur non réduit des $k$ états suivants est $(z_1, a z_1, a^2 z_1, \dots, a^{k-1} z_1)^\top = m z_1 \bm{b}_1$. La réduction modulo $m$ de chaque composante $j \in \{2, \dots, k\}$ revient à soustraire un multiple entier $z_j m$ de la $j$-ième coordonnée. Après division par $m$, tout point $\bm{u}_i$ s'écrit donc comme combinaison linéaire à coefficients entiers de $(\bm{b}_1, \bm{e}_2, \dots, \bm{e}_k)$, ce qui prouve~\eqref{eq:lattice_lcg}. La borne $(k!\, m)^{1/k}$ découle du théorème de Minkowski sur les corps convexes appliqué au déterminant du réseau $\det(L_k) = 1/m$.
-\end{proof}
-
-Pour $m = 2^{31}$, la borne théorique de Marsaglia indique qu'en dimension $k = 3$, tous les triplets générés par \emph{n'importe quel} LCG reposent sur au plus $(6 \times 2^{31})^{1/3} \approx 2344$ plans parallèles ; mais si le multiplicateur $a$ est mal choisi, ce nombre peut chuter dramatiquement !
+Une période maximale ne dit rien de la qualité des \emph{vecteurs} de sorties successives $(u_i, u_{i+1}, \dots, u_{i+k-1})$. Pour un LCG, Marsaglia (1968) a montré que ces vecteurs se rangent toujours sur un nombre limité d'hyperplans parallèles (\emph{\og Random numbers fall mainly in the planes\fg{}}) : pour $m = 2^{31}$ et $k = 3$, au plus $2\,344$ plans, et beaucoup moins si le multiplicateur est mal choisi. La théorie (structure en réseau et test spectral) est présentée en annexe (section~\ref{sec:annexe-ch05}) ; l'exemple suivant suffit à en comprendre l'enjeu.
 
 \begin{exemple}[La catastrophe historique du générateur RANDU]
 \label{ex:randu}
@@ -212,67 +195,15 @@ En divisant par $m = 2^{31}$, on obtient que chaque triplet $(u_i, u_{i+1}, u_{i
 \label{eq:randu_plans}
 u_{i+2} - 6 u_{i+1} + 9 u_i = k \in \Z.
 \end{equation}
-Puisque $(u_i, u_{i+1}, u_{i+2}) \in (0,1)^3$, l'entier $k = u_{i+2} - 6 u_{i+1} + 9 u_i$ est strictement compris entre $-6$ et $10$, soit $k \in \{-5, -4, \dots, 8, 9\}$. Tous les triplets générés par \texttt{RANDU} dans le cube $[0,1]^3$ sont donc confinés sur \textbf{seulement 15 plans parallèles} séparés par une distance de $1/\sqrt{1^2 + (-6)^2 + 9^2} = 1/\sqrt{118} \approx 0{,}092$, laissant d'immenses tranches du cube totalement vides de points !
+Puisque $(u_i, u_{i+1}, u_{i+2}) \in (0,1)^3$, l'entier $k = u_{i+2} - 6 u_{i+1} + 9 u_i$ est strictement compris entre $-6$ et $10$, soit $k \in \{-5, -4, \dots, 8, 9\}$. Tous les triplets générés par \texttt{RANDU} dans le cube $[0,1]^3$ sont donc confinés sur \textbf{seulement 15 plans parallèles} séparés par une distance de $1/\sqrt{1^2 + (-6)^2 + 9^2} = 1/\sqrt{118} \approx 0{,}092$, laissant d'immenses tranches du cube totalement vides de points ! La section~\ref{sec:tests_rng} montre qu'un test statistique en dimension 3 le détecte immédiatement, alors que les tests en dimension 1 ne voient rien.
 \end{exemple}
 
-\subsection{Le test spectral}
-
-Afin de quantifier rigoureusement la qualité de la structure en treillis d'un LCG (ou d'un MRG) en dimension $k$ sans même générer la suite, Coveyou et MacPherson (1967) ont introduit le \textbf{test spectral}. Soit $L_k^*$ le \emph{réseau dual} de $L_k$, défini par :
-\[
-L_k^* = \left\{ \bm{h} \in \R^k : \bm{h}^\top \bm{v} \in \Z, \;\forall \bm{v} \in L_k \right\} = \left\{ \bm{h} \in \Z^k : h_1 + a h_2 + \dots + a^{k-1} h_k \equiv 0 \pmod m \right\}.
-\]
-À tout vecteur non nul $\bm{h} \in L_k^* \setminus \{\bm{0}\}$ correspond une famille d'hyperplans parallèles d'équation $\bm{h}^\top \bm{u} = z$ ($z \in \Z$) qui recouvre tous les points de $L_k$, et dont la distance inter-plans est $1/\|\bm{h}\|_2$. La distance maximale entre deux hyperplans adjacents parmi toutes les familles possibles en dimension $k$ est donc :
-\begin{equation}
-\label{eq:distance_spectrale}
-d_k = \frac{1}{\ell_k^*}, \qquad \text{où} \qquad \ell_k^* = \min_{\bm{h} \in L_k^* \setminus \{\bm{0}\}} \|\bm{h}\|_2.
-\end{equation}
-Un bon générateur en dimension $k$ est un générateur pour lequel $d_k$ est le plus petit possible (proche de la borne théorique minimale $d_k^*(m) \approx m^{-1/k}$). La figure~\ref{fig:treillis_spectral} illustre géométriquement la distance $d_2$ dans le carré unité $[0,1]^2$.
-
-\begin{figure}[htbp]
-\centering
-\begin{tikzpicture}[scale=4.2]
-    % Cadre du carré unité
-    \draw[thick, black] (0,0) rectangle (1,1);
-    \node[below left, font=\small] at (0,0) {$0$};
-    \node[below, font=\small] at (1,0) {$1$};
-    \node[left, font=\small] at (0,1) {$1$};
-    \node[below, font=\small] at (0.5,-0.08) {$u_i$};
-    \node[left, font=\small] at (-0.08,0.5) {$u_{i+1}$};
-
-    % Droites parallèles de pente -1/2 : 2 u_{i+1} + u_i = k / 4
-    \foreach \c in {0.2, 0.45, 0.7, 0.95, 1.2, 1.45, 1.7} {
-        \pgfmathsetmacro{\xa}{max(0, \c - 1.0)}
-        \pgfmathsetmacro{\ya}{\c - \xa}
-        \pgfmathsetmacro{\xb}{min(1, \c)}
-        \pgfmathsetmacro{\yb}{\c - \xb}
-        \draw[dashed, gray!80, thin] (\xa, \ya) -- (\xb, \yb);
-    }
-
-    % Points du réseau sur ces droites
-    \foreach \x/\y in {
-        0.05/0.15, 0.15/0.05,
-        0.10/0.35, 0.225/0.225, 0.35/0.10,
-        0.10/0.60, 0.25/0.45, 0.40/0.30, 0.55/0.15,
-        0.15/0.80, 0.30/0.65, 0.45/0.50, 0.60/0.35, 0.75/0.20, 0.90/0.05,
-        0.35/0.85, 0.50/0.70, 0.65/0.55, 0.80/0.40, 0.95/0.25,
-        0.60/0.85, 0.75/0.70, 0.90/0.55,
-        0.85/0.85
-    } {
-        \fill[bleuUni] (\x, \y) circle (0.6pt);
-    }
-
-    % Flèche de distance spectrale d_2
-    \draw[<->, thick, briqueChaine] (0.45, 0.50) -- node[above right=-2pt, font=\footnotesize, fill=white, inner sep=1pt] {$d_2 = 1/\|\bm{h}\|_2$} (0.575, 0.625);
-\end{tikzpicture}
-\caption{Structure en treillis des paires $(u_i, u_{i+1})$ d'un LCG dans $[0,1]^2$ et distance spectrale $d_2$ séparant deux hyperplans adjacents.}
-\label{fig:treillis_spectral}
-\end{figure}
 
 %==============================================================================
-\section{Générateurs modernes : MRG, générateurs combinés et $\mathbb{F}_2$-linéaires}
+\section{Générateurs modernes : MRG, opérations sur les bits et compteurs}
 %==============================================================================
 
-Pour dépasser la limite fondamentale des LCG simples (période bornée par $m$ et structure en treillis pauvre dès que $k \ge 4$), la recherche en simulation a développé deux grandes familles de générateurs modernes : les générateurs récursifs multiples combinés et les générateurs linéaires sur le corps fini $\mathbb{F}_2$.
+Pour dépasser les limites des LCG simples (période bornée par $m$, mauvaise structure dès la dimension 4), trois familles de générateurs modernes coexistent : les générateurs récursifs multiples combinés (arithmétique modulaire), les générateurs à opérations sur les bits (xor, décalages, rotations) et les générateurs à compteur, conçus pour le calcul parallèle.
 
 \subsection{Générateurs récursifs multiples (MRG) et MRG32k3a}
 
@@ -295,27 +226,112 @@ z_i &= (x_{1,i} - x_{2,i}) \bmod m_1, && u_i = \begin{cases} z_i / (m_1 + 1) & \
 \end{align*}
 La période de MRG32k3a est $(m_1^3 - 1)(m_2^3 - 1)/2 \approx 2^{191} \approx 3{,}1 \times 10^{57}$, et sa structure en réseau est théoriquement garantie par le test spectral jusqu'en dimension $45$. De plus, comme la transition d'état s'écrit $\bm{s}_{j,i} = \bm{A}_j \bm{s}_{j,i-1} \bmod m_j$ avec $\bm{A}_j \in \Z^{3\times 3}$, on peut sauter directement de $\nu$ pas en avant en précalculant la matrice $\bm{A}_j^\nu \bmod m_j$ par exponentiation rapide en $\mathcal{O}(\log \nu)$ opérations. C'est ce saut qui permet de découper la période en \textbf{flux} (\emph{streams}) disjoints, eux-mêmes découpés en \textbf{sous-flux} (\emph{substreams}), selon l'architecture de L'Écuyer, Simard, Chen et Kelton (2002) : les flux de MRG32k3a sont espacés de $2^{127}$ pas et les sous-flux de $2^{76}$ pas. Le paquet Julia \texttt{RandomDataStreams.jl}, utilisé dans tout le cours, implémente exactement cette architecture (section~\ref{sec:flux_rds}).
 
-\subsection{Générateurs basés sur $\mathbb{F}_2$ : Mersenne Twister et Xoshiro256++}
 
-Plutôt que d'effectuer de l'arithmétique entière modulo un grand nombre premier $m$, les ordinateurs manipulent nativement des mots binaires de $w = 64$ bits via des opérations bit à bit ultra-rapides : le OU exclusif (\texttt{xor}, $\oplus$, qui est l'addition dans $\mathbb{F}_2 = \{0,1\}$), les décalages logiques (\texttt{<<}, \texttt{>>}) et les rotations circulaires (\texttt{rotl}).
+\subsection{Saut rapide : l'exponentiation rapide au service des flux}
 
-\begin{definition}[Générateur linéaire sur $\mathbb{F}_2$]
-Un générateur $\mathbb{F}_2$-linéaire possède un état interne représenté par un vecteur binaire $\bm{s}_i \in \mathbb{F}_2^p$ (par exemple $p = 256$ ou $p = 19\,937$ bits). À chaque étape :
+Le saut de $\nu$ pas d'un générateur linéaire est un problème d'algorithmique classique. La transition d'un LCG s'écrit comme un produit matrice-vecteur dans $\Z/m\Z$ :
 \[
-\bm{s}_i = \bm{T} \bm{s}_{i-1} \pmod 2, \qquad \bm{y}_i = \bm{O} \bm{s}_i \pmod 2,
+\begin{pmatrix} x_{i+1} \\ 1 \end{pmatrix} = \bm{M} \begin{pmatrix} x_i \\ 1 \end{pmatrix} \bmod m, \quad \bm{M} = \begin{pmatrix} a & c \\ 0 & 1 \end{pmatrix},
 \]
-où $\bm{T} \in \mathbb{F}_2^{p \times p}$ est la matrice de transition binaire et $\bm{O} \in \mathbb{F}_2^{w \times p}$ est la matrice de sortie produisant un mot de $w$ bits converti en flottant $u_i \in [0,1)$. La période atteint $\rho = 2^p - 1$ si et seulement si le polynôme caractéristique de $\bm{T}$ sur $\mathbb{F}_2$ est primitif.
-\end{definition}
+d'où
+\[
+\begin{pmatrix} x_{i+\nu} \\ 1 \end{pmatrix} = \bm{M}^\nu \begin{pmatrix} x_i \\ 1 \end{pmatrix} \bmod m.
+\]
+L'exponentiation rapide (élévation au carré répétée) calcule $\bm{M}^\nu$ en $\mathcal{O}(\log \nu)$ produits de matrices : pour $\nu = 2^{127}$, il suffit de $127$ élévations au carré. C'est exactement ce que fait \texttt{RandomDataStreams.jl} pour espacer les flux de MRG32k3a de $2^{127}$ pas (le notebook de la semaine en donne une implémentation pour un LCG).
 
-Deux représentants majeurs de cette famille doivent être connus :
+\subsection{Générateurs à opérations sur les bits : xorshift et xoshiro}
+
+Plutôt que de calculer modulo un grand nombre premier, les processeurs manipulent nativement des mots de 64 bits avec des opérations en un cycle : le OU exclusif (\texttt{xor}, noté $\oplus$, qui est l'addition dans $\mathbb{F}_2 = \{0,1\}$), les décalages (\texttt{<<}, \texttt{>>}) et les rotations. Marsaglia (2003) a montré que trois \texttt{xor} avec décalage suffisent à obtenir un générateur de période $2^{64}-1$ :
+
+\begin{lstlisting}[caption={Le générateur xorshift64 de Marsaglia (2003) et la conversion d'un mot de 64 bits en flottant de $[0,1)$.}, label={lst:xorshift}]
+mutable struct XorShift64
+    s::UInt64            # l'état ne doit jamais valoir 0
+end
+function suivant!(g::XorShift64)
+    x = g.s
+    x = xor(x, x << 13)
+    x = xor(x, x >> 7)
+    x = xor(x, x << 17)
+    g.s = x
+end
+# 53 bits de poids fort -> flottant uniforme de [0, 1) (mantisse d'un Float64)
+uniforme(x::UInt64) = (x >> 11) * 2.0^-53
+\end{lstlisting}
+
+Chaque opération est \emph{linéaire} sur $\mathbb{F}_2$ : l'état de $p$ bits évolue par $\bm{s}_i = \bm{T}\bm{s}_{i-1}$ pour une matrice binaire $\bm{T}$. C'est ce qui garantit la période maximale ($2^p - 1$ si le polynôme caractéristique de $\bm{T}$ est primitif) et permet le saut rapide ; c'est aussi un défaut, car des tests de complexité linéaire détectent cette structure. Les générateurs modernes ajoutent donc un \textbf{brouilleur} (\emph{scrambler}) non linéaire à la sortie.
+
+\texttt{Xoshiro256++} (Blackman et Vigna, 2018), générateur par défaut de Julia depuis la version~1.7, en est l'exemple type : un état de $4$ mots de $64$ bits (période $2^{256}-1$), une transition par \texttt{xor}, décalage et rotation, et une sortie $\mathrm{rotl}(s_0 + s_3, 23) + s_0$ calculée avec des additions entières (non linéaires sur $\mathbb{F}_2$). L'algorithme complet tient en une dizaine de lignes, et l'on peut vérifier qu'il reproduit au bit près le générateur de la bibliothèque standard :
+
+\begin{lstlisting}[caption={Xoshiro256++ réimplémenté et comparé au générateur par défaut de Julia.}, label={lst:xoshiro}]
+using Random
+mutable struct Xoshiro256pp_maison
+    s0::UInt64; s1::UInt64; s2::UInt64; s3::UInt64
+end
+rotl(x::UInt64, k) = (x << k) | (x >> (64 - k))
+function suivant!(g::Xoshiro256pp_maison)
+    sortie = rotl(g.s0 + g.s3, 23) + g.s0        # brouilleur non linéaire ++
+    t = g.s1 << 17
+    g.s2 = xor(g.s2, g.s0); g.s3 = xor(g.s3, g.s1)  # transition linéaire sur F2
+    g.s1 = xor(g.s1, g.s2); g.s0 = xor(g.s0, g.s3)
+    g.s2 = xor(g.s2, t)
+    g.s3 = rotl(g.s3, 45)
+    return sortie
+end
+etat = (0x0123456789abcdef, 0xfedcba9876543210, 0x0f0f0f0f0f0f0f0f, 0x1234567812345678)
+maison, officiel = Xoshiro256pp_maison(etat...), Random.Xoshiro(etat...)
+println(all(suivant!(maison) == rand(officiel, UInt64) for _ in 1:10^6))   # true
+\end{lstlisting}
+
+Le Mersenne Twister (\texttt{MT19937}, Matsumoto et Nishimura, 1998), longtemps générateur par défaut de Python, R, MATLAB et des premières versions de Julia, appartient à la même famille mais sans brouilleur : sa période est colossale ($2^{19937}-1$), mais son état occupe $2{,}5$ Ko, il échoue aux tests de complexité linéaire de \texttt{BigCrush} et se remet lentement d'un état contenant beaucoup de zéros.
+
+\subsection{Générateurs à compteur : Philox et Threefry}
+
+Tous les générateurs précédents sont \emph{séquentiels} : pour obtenir $u_i$, il faut avoir calculé $s_{i-1}$. Sur un processeur graphique (GPU) qui exécute des milliers de fils en parallèle, ou dans une simulation massivement parallèle, cette dépendance est un goulot d'étranglement. Les \textbf{générateurs à compteur} (Salmon et al., 2011) renversent le problème :
+\[
+u_i = g\bigl(b_{\text{clé}}(i)\bigr),
+\]
+où $b_{\text{clé}}$ est une \emph{bijection} sur les mots de 128 bits, paramétrée par une clé, et suffisamment \og mélangeante \fg{} pour que les images des entiers $0, 1, 2, \dots$ passent les tests statistiques. Philox applique $10$ tours de multiplications entières et de \texttt{xor} ; Threefry, des tours d'additions, rotations et \texttt{xor} inspirés du chiffrement Threefish. Conséquences :
 \begin{itemize}
-    \item \textbf{Mersenne Twister (\texttt{MT19937}, Matsumoto et Nishimura, 1998)} : longtemps le générateur par défaut de Python, R, MATLAB et des premières versions de Julia. Son état comporte $624$ mots de 32 bits ($p = 19\,937$), offrant une période colossale de $2^{19937} - 1$ et une équidistribution en dimension $623$. Cependant, il souffre de trois défauts pour la simulation moderne : (1) son état occupe $2{,}5$ Ko de mémoire, ce qui alourdit la création de nombreux flux indépendants et dégrade le cache CPU ; (2) sa sortie est purement $\mathbb{F}_2$-linéaire, ce qui le fait échouer aux tests de complexité linéaire et de rang matriciel binaire de \texttt{BigCrush} ; (3) il se remet très lentement d'un état contenant beaucoup de zéros.
-    \item \textbf{\texttt{Xoshiro256++} (Blackman et Vigna, 2018 -- défaut de Julia $\ge 1.7$)} : le nom \emph{Xoshiro} signifie \emph{XOR, shift, rotate}. Son état interne est constitué de seulement $4$ mots de $64$ bits ($p = 256$ bits, soit $32$ octets), avec une période de $2^{256} - 1 \approx 1{,}15 \times 10^{77}$. Sa grande force réside dans l'application d'un \textbf{brouilleur non linéaire} (\emph{scrambler} \texttt{++}) à l'état linéaire avant de produire la sortie de 64 bits :
-    \[
-    y_i = \mathrm{rotl}(s_i[0] + s_i[3],\, 23) + s_i[0] \pmod{2^{64}},
-    \]
-    où les additions $+$ sont effectuées dans $\Z/2^{64}\Z$ (avec retenue). Ce couplage entre une transition linéaire dans $\mathbb{F}_2^{256}$ (qui garantit la période maximale et le saut rapide) et une fonction de sortie arithmétique non linéaire dans $\mathbb{F}_2$ élimine complètement les artefacts linéaires : \texttt{Xoshiro256++} passe l'intégralité de la batterie \texttt{BigCrush} de \texttt{TestU01}, s'exécute en moins d'une nanoseconde par tirage et occupe seulement 32 octets en mémoire.
+    \item \textbf{aucun état à faire évoluer} : le $i$-ème nombre se calcule directement, en temps constant, par n'importe quel fil ;
+    \item \textbf{saut trivial} : avancer de $\nu$ pas revient à ajouter $\nu$ au compteur ;
+    \item \textbf{flux indépendants} : un flux par clé, et le résultat ne dépend pas de l'ordre d'exécution des fils.
 \end{itemize}
+\texttt{RandomDataStreams.jl} fournit \texttt{PhiloxGen} et \texttt{Threefry4x64Gen} avec l'interface de flux du cours, ainsi que la bijection Philox elle-même (\texttt{philox4x32\_10}), utilisable dans un noyau GPU.
+
+\begin{lstlisting}[caption={Générateur à compteur : le $i$-ème nombre ne dépend que de $i$ et de la clé, donc le calcul parallèle est reproductible.}, label={lst:philox}]
+using RandomDataStreams, Base.Threads
+function philox_uniforme(i::Integer, cle::NTuple{2,UInt32})
+    ctr = (UInt32(i & 0xffffffff), UInt32(i >> 32), 0x00000000, 0x00000000)
+    bloc = RandomDataStreams.philox4x32_10(ctr, cle)    # 4 mots de 32 bits
+    return ((UInt64(bloc[1]) << 32 | bloc[2]) >> 11) * 2.0^-53
+end
+cle = (0x00c0ffee, 0x0badcafe)
+N = 10^6
+seq = [philox_uniforme(i, cle) for i in 1:N]
+par = zeros(N)
+@threads for i in 1:N               # n'importe quel ordre, n'importe quel fil
+    par[i] = philox_uniforme(i, cle)
+end
+println(seq == par)                 # true, quel que soit le nombre de fils
+\end{lstlisting}
+
+\subsection{Coût par tirage}
+
+Le coût d'un tirage dépend de l'algorithme. Mesuré sur un portable récent (Julia~1.13, \texttt{rand(rng)} en boucle, ordre de grandeur seulement) :
+\begin{center}
+\begin{tabular}{lc}
+\toprule
+\textbf{Générateur} & \textbf{ns par tirage} \\
+\midrule
+Mersenne Twister (\texttt{Random.MersenneTwister}) & 0,7 \\
+Xoshiro256++ (\texttt{Random.Xoshiro}, défaut de Julia) & 0,9 \\
+Xoshiro256++ (\texttt{RandomDataStreams}) & 0,9 \\
+MRG32k3a (\texttt{RandomDataStreams}) & 3,2 \\
+Philox4x32-10 (\texttt{RandomDataStreams}) & 6,1 \\
+\bottomrule
+\end{tabular}
+\end{center}
+MRG32k3a est trois à quatre fois plus lent que Xoshiro, mais ce coût est négligeable dans une simulation à événements discrets, où chaque événement coûte des centaines de nanosecondes. Ses atouts (flux et sous-flux bien étudiés, standard de la littérature en simulation) justifient qu'il soit le générateur du cours.
 
 Le tableau~\ref{tab:comparaison_rng} synthétise les caractéristiques des principaux générateurs étudiés.
 
@@ -323,6 +339,7 @@ Le tableau~\ref{tab:comparaison_rng} synthétise les caractéristiques des princ
 \centering
 \caption{Comparaison des principaux générateurs de nombres pseudo-aléatoires.}
 \label{tab:comparaison_rng}
+\small
 \begin{tabularx}{\textwidth}{l l c c X}
 \toprule
 \textbf{Générateur} & \textbf{Famille} & \textbf{Taille d'état} & \textbf{Période $\rho$} & \textbf{Verdict pour la simulation (TestU01)} \\
@@ -332,12 +349,14 @@ Park-Miller & MLCG ($m=2^{31}-1$) & 32 bits & $2^{31}-2$ & Obsolète : période 
 \texttt{MRG32k3a} & MRG combiné & 192 bits & $\approx 2^{191}$ & Référence académique, passe tous les tests (\texttt{BigCrush}), flux/sous-flux natifs ; générateur du cours via \texttt{RandomDataStreams.jl}. \\
 \texttt{MT19937} & $\mathbb{F}_2$-linéaire & 19\,968 bits & $2^{19937}-1$ & État massif (2,5 Ko), échoue aux tests de linéaires sur $\mathbb{F}_2$ dans \texttt{BigCrush}. \\
 \texttt{Xoshiro256++} & $\mathbb{F}_2$ + brouilleur & 256 bits & $2^{256}-1$ & Défaut de Julia (\texttt{Xoshiro}, sans interface de flux) : ultra-rapide, compact, passe 100\,\% de \texttt{BigCrush}. \\
+\texttt{Philox4x32-10} & à compteur & 128 + 64 bits & $2^{128}$ blocs par clé & Sans état à faire évoluer : idéal en parallèle et sur GPU ; passe \texttt{BigCrush}. \\
 \bottomrule
 \end{tabularx}
 \end{table}
 
 %==============================================================================
 \section{Tests statistiques empiriques d'uniformité et d'indépendance}
+\label{sec:tests_rng}
 %==============================================================================
 
 Même lorsqu'un générateur possède une longue période et une bonne structure théorique, il doit être soumis à des tests statistiques empiriques. Tous ces tests formulent l'hypothèse nulle composite :
@@ -487,7 +506,7 @@ end
 \end{lstlisting}
 
 %==============================================================================
-\section{Flux et sous-flux avec \texttt{RandomDataStreams.jl} dans \texttt{ConcurrentSim.jl}}
+\section[Flux et sous-flux avec RandomDataStreams.jl]{Flux et sous-flux avec \texttt{RandomDataStreams.jl}\\ dans \texttt{ConcurrentSim.jl}}
 \label{sec:flux_rds}
 %==============================================================================
 
@@ -497,7 +516,7 @@ Dans une simulation à événements discrets complexe, de multiples processus co
 
 Un réflexe fréquent chez le programmeur débutant consiste à appeler \texttt{rand()} ou \texttt{rand(Exponential(theta))} sans spécifier de générateur explicite, ce qui utilise le générateur global de la tâche courante (\texttt{Random.default\_rng()}). Cette pratique est une \textbf{erreur méthodologique grave} en simulation à événements discrets pour trois raisons :
 \begin{enumerate}[label=\textbf{\arabic*.}]
-    \item \textbf{Couplage stochastique caché entre processus} : dans \texttt{ConcurrentSim.jl}, l'ordre dans lequel les processus s'exécutent dépend de la chronologie des événements. Si l'on ajoute un serveur supplémentaire (par exemple on passe de $s = 2$ à $s = 3$ guichets), un client commence son service plus tôt, tire sa durée de service dans le générateur global \emph{avant} l'arrivée du client suivant, et décale ainsi toute la séquence pseudo-aléatoire ! Le processus des arrivées s'en trouve modifié alors même que le taux d'arrivée n'a pas changé.
+    \item \textbf{Couplage stochastique caché entre processus} : dans \texttt{ConcurrentSim.jl}, l'ordre dans lequel les processus s'exécutent dépend de la chronologie des événements. Si l'on ajoute un serveur supplémentaire (par exemple on passe de $s = 2$ à $s = 3$ serveurs), un client commence son service plus tôt, tire sa durée de service dans le générateur global \emph{avant} l'arrivée du client suivant, et décale ainsi toute la séquence pseudo-aléatoire ! Le processus des arrivées s'en trouve modifié alors même que le taux d'arrivée n'a pas changé.
     \item \textbf{Impossibilité d'appliquer les nombres aléatoires communs (CRN)} : pour comparer équitablement deux configurations système (chapitre~\ref{chap:reduction_variance_2_crn}), il est indispensable que le $j$-ième client arrive exactement au même instant et demande exactement la même quantité de travail dans les deux configurations. Cela exige que chaque source logique d'aléa possède son propre flux dédié (\emph{stream}).
     \item \textbf{Réplications indépendantes} : lorsque l'on exécute $R$ réplications indépendantes d'un modèle (éventuellement en parallèle avec \texttt{Threads.@threads}), chaque réplication doit utiliser, pour chaque source d'aléa, une portion de la période dont on sait qu'elle ne chevauche aucune autre.
 \end{enumerate}
@@ -535,7 +554,7 @@ Nous adopterons dans tout le reste du cours la convention suivante :
     \item \textbf{un sous-flux par réplication} : après chaque réplication, on appelle \texttt{next\_substream!} sur chaque flux ;
     \item \textbf{les mêmes sous-flux pour chaque configuration comparée} : avant de simuler une nouvelle configuration, on appelle \texttt{reset\_stream!} sur chaque flux, de sorte que la réplication $r$ de chaque configuration consomme exactement les mêmes nombres (CRN).
 \end{itemize}
-Le listing~\ref{lst:flux_concurrentsim} applique ce patron à un guichet avec abandons.
+Le listing~\ref{lst:flux_concurrentsim} applique ce patron à un serveur web dont les clients abandonnent après un délai d'expiration (\emph{reneging}).
 
 \begin{lstlisting}[caption={Flux et sous-flux \texttt{RandomDataStreams.jl} dans un modèle \texttt{ConcurrentSim.jl}.}, label={lst:flux_concurrentsim}]
 using ConcurrentSim, ResumableFunctions, RandomDataStreams, Distributions, Printf
@@ -555,49 +574,49 @@ sources(f::FluxSimulation) = (f.arrivees, f.service, f.patience)
 replication_suivante!(f::FluxSimulation) = foreach(next_substream!, sources(f))
 retour_au_debut!(f::FluxSimulation)      = foreach(reset_stream!, sources(f))
 
-@resumable function parcours_client(sim::Simulation, guichet::Resource,
+@resumable function parcours_client(sim::Simulation, serveur::Resource,
                                     flux::FluxSimulation, loi_service::Distribution,
                                     loi_patience::Distribution, compteurs::Dict{Symbol,Int})
     # Tirage de la durée de service et de la patience dès l'arrivée, sur leurs flux dédiés
     duree_srv = rand(flux.service, loi_service)
     patience  = rand(flux.patience, loi_patience)
 
-    req = request(guichet)
+    req = request(serveur)
     @yield req | timeout(sim, patience)
     if state(req) == ConcurrentSim.idle      # patience épuisée : la requête est encore en file
-        cancel(guichet, req)                 # abandon (reneging)
+        cancel(serveur, req)                 # abandon (reneging)
         compteurs[:abandons] += 1
-    else                                     # guichet obtenu (même à égalité de temps)
+    else                                     # serveur obtenu (même à égalité de temps)
         @yield timeout(sim, duree_srv)
-        @yield release(guichet)
+        @yield release(serveur)
         compteurs[:servis] += 1
     end
 end
 
-@resumable function source_arrivees(sim::Simulation, guichet::Resource,
+@resumable function source_arrivees(sim::Simulation, serveur::Resource,
                                     flux::FluxSimulation, taux_lambda::Float64,
                                     loi_srv::Distribution, loi_pat::Distribution,
                                     compteurs::Dict{Symbol,Int})
     loi_inter = Exponential(1.0 / taux_lambda)
     while true
-        # Le flux d'arrivées est totalement isolé de l'occupation du guichet !
+        # Le flux d'arrivées est totalement isolé de l'occupation du serveur !
         @yield timeout(sim, rand(flux.arrivees, loi_inter))
         compteurs[:arrivees] += 1
-        @process parcours_client(sim, guichet, flux, loi_srv, loi_pat, compteurs)
+        @process parcours_client(sim, serveur, flux, loi_srv, loi_pat, compteurs)
     end
 end
 
 # Une réplication sur le sous-flux courant de chaque source
-function simuler_systeme(nb_guichets::Int, flux::FluxSimulation; horizon::Float64=500.0)
+function simuler_systeme(nb_serveurs::Int, flux::FluxSimulation; horizon::Float64=500.0)
     sim = Simulation()
-    guichet = Resource(sim, nb_guichets)
+    serveur = Resource(sim, nb_serveurs)
     compteurs = Dict(:arrivees => 0, :servis => 0, :abandons => 0)
-    @process source_arrivees(sim, guichet, flux, 4.0, Gamma(2.0, 0.2), Exponential(1.5), compteurs)
+    @process source_arrivees(sim, serveur, flux, 4.0, Gamma(2.0, 0.2), Exponential(1.5), compteurs)
     run(sim, horizon)
     return compteurs
 end
 
-# Comparaison de 2 et 3 guichets avec les mêmes nombres aléatoires (CRN)
+# Comparaison de 2 et 3 serveurs avec les mêmes nombres aléatoires (CRN)
 flux = FluxSimulation(MRG32k3aGen(2026))
 R = 5
 for c in (2, 3)
@@ -614,7 +633,7 @@ end
 # c = 3 : arrivées = [2003, 2014, 1976, 2040, 2017] | abandons = [62, 64, 53, 58, 59]
 \end{lstlisting}
 
-La sortie montre l'effet recherché : pour chaque réplication, le nombre d'arrivées est \emph{identique} dans les deux configurations, alors que le nombre d'abandons diminue fortement avec un troisième guichet. Deux bonnes pratiques rendent cette synchronisation possible :
+La sortie montre l'effet recherché : pour chaque réplication, le nombre d'arrivées est \emph{identique} dans les deux configurations, alors que le nombre d'abandons diminue fortement avec un troisième serveur. Deux bonnes pratiques rendent cette synchronisation possible :
 \begin{itemize}
     \item les attributs stochastiques propres au client (\texttt{duree\_srv} et \texttt{patience}) sont tirés \textbf{dès la création du processus client}, dans l'ordre strict des arrivées. Ainsi, même si un client abandonne avec $c = 2$ et est servi avec $c = 3$, le client suivant reçoit la même durée de service et la même patience dans les deux expériences ;
     \item le test d'abandon porte sur l'état de la requête (\texttt{state(req) == ConcurrentSim.idle}) : le résultat de \texttt{@yield req | timeout(...)} contient \emph{tous} les événements de la disjonction, déclenchés ou non, et ne permet donc pas de savoir lequel s'est produit.
@@ -673,7 +692,7 @@ Soit un générateur congruent linéaire $x_i = (a x_{i-1} + c) \bmod m$.
 \end{enumerate}
 \end{exercice}
 
-\begin{exercice}[Structure en hyperplans et visualisation 3D]
+\begin{exercice}[Structure en hyperplans et visualisation 3D (s'appuie sur l'annexe)]
 Considérons le générateur jouet $x_i = 18 x_{i-1} \bmod 101$ avec $x_0 = 1$.
 \begin{enumerate}[label=\alph*)]
     \item Vérifiez que $m = 101$ est premier et déterminez la période exacte de ce générateur en calculant l'ordre multiplicatif de $18$ modulo $101$.
@@ -682,10 +701,155 @@ Considérons le générateur jouet $x_i = 18 x_{i-1} \bmod 101$ avec $x_0 = 1$.
 \end{enumerate}
 \end{exercice}
 
+\begin{exercice}[Couplage accidentel des flux dans un service web à deux étages]
+Un service web comporte un frontal (1 serveur, durée de traitement $\mathcal{U}(0{,}5;\ 1{,}5)$ ms) suivi d'une base de données ($c_2$ réplicas en parallèle, durée $\mathrm{Exp}$ de moyenne $1$ ms). Les requêtes arrivent selon un processus de Poisson de taux $\lambda = 0{,}8$ par ms.
+\begin{enumerate}[label=\alph*)]
+    \item Écrivez une version naïve qui utilise un unique flux \texttt{rng = next\_stream!(MRG32k3aGen(123))} pour les arrivées et les deux étages, en tirant les durées au moment où un serveur devient disponible. Montrez qu'en faisant varier $c_2 \in \{1, 2\}$, les instants d'arrivée changent dès la deuxième requête.
+    \item Corrigez l'architecture avec trois flux dédiés (\texttt{rng\_arr}, \texttt{rng\_front}, \texttt{rng\_bd}) et vérifiez que les arrivées et les durées au frontal restent identiques au bit près quand $c_2$ varie.
+\end{enumerate}
+\end{exercice}
+
+\begin{exercice}[Tester xorshift64]
+\begin{enumerate}[label=\alph*)]
+    \item Appliquez au générateur xorshift64 du listing~\ref{lst:xorshift} les tests du $\chi^2$, d'autocorrélation et sériel en dimension 3 du listing~\ref{lst:tests_rng_julia}. Détectent-ils un défaut ?
+    \item Construisez la variante « xorshift sur les 8 bits de poids faible » (conserver \texttt{x \& 0xff} comme sortie, divisée par $256$). Combien de valeurs distinctes peut-elle produire ? Quel test la rejette, et pourquoi ?
+\end{enumerate}
+\end{exercice}
+
+\begin{exercice}[Monte-Carlo parallèle reproductible avec Philox]
+Estimez $\pi$ par la méthode du chapitre~1 avec $10^8$ points, en parallèle sur tous les fils disponibles, en générant le point $i$ à partir des compteurs $2i$ et $2i+1$ avec la fonction \texttt{philox\_uniforme} du listing~\ref{lst:philox}. Vérifiez que l'estimation est identique au bit près avec $1$, $2$ et $4$ fils (\texttt{julia -t N}). Comparez avec une version qui partage un même \texttt{Random.Xoshiro} entre les fils : que se passe-t-il ?
+\end{exercice}
+
+%==============================================================================
+\section{Matériel supplémentaire}
+\label{sec:supp-ch05}
+%==============================================================================
+
+\supplementaire
+
+\subsection{Définition formelle d'un générateur $\mathbb{F}_2$-linéaire}
+
+\begin{definition}[Générateur linéaire sur $\mathbb{F}_2$]
+Un générateur $\mathbb{F}_2$-linéaire possède un état représenté par un vecteur binaire $\bm{s}_i \in \mathbb{F}_2^p$. À chaque étape,
+\[
+\bm{s}_i = \bm{T} \bm{s}_{i-1} \pmod 2, \qquad \bm{y}_i = \bm{O} \bm{s}_i \pmod 2,
+\]
+où $\bm{T} \in \mathbb{F}_2^{p \times p}$ est la matrice de transition et $\bm{O} \in \mathbb{F}_2^{w \times p}$ la matrice de sortie, qui produit un mot de $w$ bits converti en flottant. La période vaut $2^p - 1$ si et seulement si le polynôme caractéristique de $\bm{T}$ est primitif sur $\mathbb{F}_2$.
+\end{definition}
+
+Xorshift, Mersenne Twister et la partie linéaire de Xoshiro sont de cette forme ; le saut de $\nu$ pas se fait en calculant $\bm{T}^\nu$, ou plus efficacement un polynôme de saut.
+
+\subsection{Exercice supplémentaire}
+
 \begin{exercice}[Couplage accidentel des flux dans \texttt{ConcurrentSim.jl}]
-On considère un atelier composé de deux postes en série : le Poste~1 (1 machine, durée de traitement $\mathcal{U}(0{,}5,\, 1{,}5)$) suivi du Poste~2 ($c_2$ machines en parallèle, durée de traitement $\mathrm{Exp}(1{,}0)$). Les pièces arrivent selon un processus de Poisson de taux $\lambda = 0{,}8$.
+Version industrielle de l'exercice sur le couplage des flux : on considère un atelier composé de deux postes en série : le Poste~1 (1 machine, durée de traitement $\mathcal{U}(0{,}5,\, 1{,}5)$) suivi du Poste~2 ($c_2$ machines en parallèle, durée de traitement $\mathrm{Exp}(1{,}0)$). Les pièces arrivent selon un processus de Poisson de taux $\lambda = 0{,}8$.
 \begin{enumerate}[label=\alph*)]
     \item Écrivez une première version naïve sous \texttt{ConcurrentSim.jl} qui utilise un unique générateur \texttt{rng = next\_stream!(MRG32k3aGen(123))} partagé par les arrivées, le Poste~1 et le Poste~2 (en tirant les durées de traitement uniquement au moment où une machine devient disponible). Montrez qu'en faisant varier $c_2 \in \{1, 2\}$, les instants d'arrivée des pièces changent dès la deuxième pièce !
     \item Corrigez l'architecture en utilisant trois flux dédiés (\texttt{rng\_arr}, \texttt{rng\_p1}, \texttt{rng\_p2}) obtenus par \texttt{next\_stream!} sur un même \texttt{MRG32k3aGen} et vérifiez que les instants d'arrivée et les durées au Poste~1 restent rigoureusement identiques au bit près lorsque $c_2$ varie.
 \end{enumerate}
 \end{exercice}
+
+%==============================================================================
+\section{Annexe : démonstrations}
+\label{sec:annexe-ch05}
+%==============================================================================
+
+\annexepreuves
+
+\begin{proof}[Démonstration de la proposition~\ref{prop:periodicite}]
+Considérons les $|S| + 1$ premiers états $s_0, s_1, \dots, s_{|S|}$ appartenant à l'ensemble fini $S$. Par le principe des tiroirs de Dirichlet, au moins deux états de cette liste sont identiques : il existe deux indices $0 \le t < j \le |S|$ tels que $s_t = s_j$. Choisissons le plus petit couple $(t, j)$ au sens lexicographique. Posons $\rho = j - t \ge 1$. Par déterminisme de la fonction $f$, une récurrence immédiate montre que pour tout $k \ge 0$, $s_{t + k + \rho} = f^{(k)}(s_{t+\rho}) = f^{(k)}(s_t) = s_{t+k}$, d'où $u_{i+\rho} = g(s_{i+\rho}) = g(s_i) = u_i$ pour tout $i \ge t$. Comme les états $s_0, s_1, \dots, s_{t+\rho-1}$ sont tous distincts par minimalité de $j$, on a $t + \rho \le |S|$. Enfin, si $f$ est bijective et $t > 0$, alors $f(s_{t-1}) = s_t = s_{t+\rho} = f(s_{t+\rho-1})$ entraîne $s_{t-1} = s_{t+\rho-1}$, ce qui contredit la minimalité de $t$ ; d'où $t = 0$.
+\end{proof}
+
+
+\begin{proof}[Démonstration du théorème~\ref{thm:hull_dobell} (Hull et Dobell)]
+Supposons que $m = \prod_{r=1}^\ell p_r^{e_r}$ soit la décomposition de $m$ en facteurs premiers. Par le théorème des restes chinois, l'anneau $\Z/m\Z$ est isomorphe au produit direct $\prod_{r=1}^\ell \Z/p_r^{e_r}\Z$. La récurrence~\eqref{eq:lcg} possède donc la période $m$ dans $\Z/m\Z$ si et seulement si sa projection modulo chaque puissance première $p_r^{e_r}$ possède la période maximale $p_r^{e_r}$.
+
+On est ainsi ramené au cas où $m = p^e$ avec $p$ premier et $e \ge 1$. Par ailleurs, une permutation a un unique cycle de longueur $m$ si et seulement si l'orbite de $x_0 = 0$ visite tous les éléments de $\{0, \dots, m-1\}$. D'après~\eqref{eq:lcg_explicite}, pour $x_0 = 0$, on a $x_i = c S_i \bmod p^e$ où $S_i = \sum_{j=0}^{i-1} a^j$.
+\begin{itemize}
+    \item Si $\gcd(c, p^e) > 1$, alors $p$ divise $c$, et donc $p$ divise $x_i$ pour tout $i \ge 1$ : l'état $1$ n'est jamais atteint, d'où la nécessité de (i).
+    \item Lorsque $\gcd(c, p^e) = 1$, $c$ est inversible modulo $p^e$, donc la période est le plus petit entier $i \ge 1$ tel que $S_i \equiv 0 \pmod{p^e}$.
+    \item Si $a \equiv 1 \pmod p$, posons $a = 1 + k p$ avec $k \in \Z$. Le développement binomial donne :
+    \[
+    S_i = \sum_{j=0}^{i-1} (1 + kp)^j = i + \binom{i}{2} kp + \binom{i}{3} k^2 p^2 + \dots
+    \]
+    Lorsque $p$ est impair (ou $p=2$ et $e=1$), si $p \mid (a-1)$, l'analyse de la valuation $p$-adique des termes $\binom{i}{r} p^{r-1}$ montre que le terme dominant est $i$, de sorte que $S_i \equiv 0 \pmod{p^e}$ si et seulement si $p^e \mid i$.
+    \item En revanche, pour $p = 2$ et $e \ge 2$ (c'est-à-dire $4 \mid m$), si $a - 1 = 2k$ avec $k$ impair ($a \equiv 3 \pmod 4$), alors pour $i = 2^{e-1}$, on a $i + \binom{i}{2}(a-1) = 2^{e-1} + 2^{e-2}(2^{e-1}-1)(2k) \equiv 2^{e-1}(1 - k) \equiv 0 \pmod{2^e}$, ce qui réduit la période de moitié. Il est donc indispensable que $4 \mid (a-1)$, ce qui établit (iii). \qedhere
+\end{itemize}
+\end{proof}
+
+
+\subsection*{Structure en treillis dans $\R^k$ et phénomène de Marsaglia}
+
+Une période maximale $\rho = m$ garantit uniquement qu'en dimension $k = 1$, l'ensemble des sorties sur un cycle complet est la grille régulière $\{0, 1/m, 2/m, \dots, (m-1)/m\}$. Qu'en est-il en dimension $k \ge 2$ lorsque l'on considère les $k$-uplets de sorties successives $\bm{u}_i = (u_i, u_{i+1}, \dots, u_{i+k-1})^\top \in [0,1)^k$ ?
+
+En 1968, George Marsaglia a mis en évidence un résultat géométrique fondamental, résumé par sa célèbre formule : \emph{« Random numbers fall mainly in the planes »} (les nombres pseudo-aléatoires tombent principalement dans des plans).
+
+\begin{theoreme}[Structure en réseau / treillis d'un LCG -- Marsaglia, 1968]
+\label{thm:marsaglia}
+Considérons un LCG multiplicatif ($c=0$) de module $m$ et de multiplicateur $a$. L'ensemble de tous les vecteurs de $k$ sorties successives possibles sur un cycle complet, prolongé périodiquement à $\R^k$, forme l'intersection de l'hypercube $[0,1)^k$ avec le réseau euclidien (\emph{lattice}) :
+\begin{equation}
+\label{eq:lattice_lcg}
+L_k = \left\{ \bm{v} = z_1 \bm{b}_1 + \sum_{j=2}^k z_j \bm{e}_j : z_1, \dots, z_k \in \Z \right\},
+\end{equation}
+engendré par la base $\bm{b}_1 = \frac{1}{m}(1, a, a^2, \dots, a^{k-1})^\top$ et $\bm{b}_j = \bm{e}_j = (0,\dots,1,\dots,0)^\top$ pour $j = 2, \dots, k$. En conséquence, tous les points $\bm{u}_i \in [0,1)^k$ sont contenus dans une famille d'hyperplans parallèles équidistants dont le nombre ne dépasse jamais $(k!\, m)^{1/k}$.
+\end{theoreme}
+
+\begin{proof}[Démonstration du théorème~\ref{thm:marsaglia}]
+Pour tout état initial $z_1 = x_i \in \Z$, le vecteur non réduit des $k$ états suivants est $(z_1, a z_1, a^2 z_1, \dots, a^{k-1} z_1)^\top = m z_1 \bm{b}_1$. La réduction modulo $m$ de chaque composante $j \in \{2, \dots, k\}$ revient à soustraire un multiple entier $z_j m$ de la $j$-ième coordonnée. Après division par $m$, tout point $\bm{u}_i$ s'écrit donc comme combinaison linéaire à coefficients entiers de $(\bm{b}_1, \bm{e}_2, \dots, \bm{e}_k)$, ce qui prouve~\eqref{eq:lattice_lcg}. La borne $(k!\, m)^{1/k}$ découle du théorème de Minkowski sur les corps convexes appliqué au déterminant du réseau $\det(L_k) = 1/m$.
+\end{proof}
+
+Pour $m = 2^{31}$, la borne théorique de Marsaglia indique qu'en dimension $k = 3$, tous les triplets générés par \emph{n'importe quel} LCG reposent sur au plus $(6 \times 2^{31})^{1/3} \approx 2344$ plans parallèles ; mais si le multiplicateur $a$ est mal choisi, ce nombre peut chuter dramatiquement !
+
+\subsection*{Le test spectral}
+
+Afin de quantifier rigoureusement la qualité de la structure en treillis d'un LCG (ou d'un MRG) en dimension $k$ sans même générer la suite, Coveyou et MacPherson (1967) ont introduit le \textbf{test spectral}. Soit $L_k^*$ le \emph{réseau dual} de $L_k$, défini par :
+\[
+L_k^* = \left\{ \bm{h} \in \R^k : \bm{h}^\top \bm{v} \in \Z, \;\forall \bm{v} \in L_k \right\} = \left\{ \bm{h} \in \Z^k : h_1 + a h_2 + \dots + a^{k-1} h_k \equiv 0 \pmod m \right\}.
+\]
+À tout vecteur non nul $\bm{h} \in L_k^* \setminus \{\bm{0}\}$ correspond une famille d'hyperplans parallèles d'équation $\bm{h}^\top \bm{u} = z$ ($z \in \Z$) qui recouvre tous les points de $L_k$, et dont la distance inter-plans est $1/\|\bm{h}\|_2$. La distance maximale entre deux hyperplans adjacents parmi toutes les familles possibles en dimension $k$ est donc :
+\begin{equation}
+\label{eq:distance_spectrale}
+d_k = \frac{1}{\ell_k^*}, \qquad \text{où} \qquad \ell_k^* = \min_{\bm{h} \in L_k^* \setminus \{\bm{0}\}} \|\bm{h}\|_2.
+\end{equation}
+Un bon générateur en dimension $k$ est un générateur pour lequel $d_k$ est le plus petit possible (proche de la borne théorique minimale $d_k^*(m) \approx m^{-1/k}$). La figure~\ref{fig:treillis_spectral} illustre géométriquement la distance $d_2$ dans le carré unité $[0,1]^2$.
+
+\begin{figure}[htbp]
+\centering
+\begin{tikzpicture}[scale=4.2]
+    % Cadre du carré unité
+    \draw[thick, black] (0,0) rectangle (1,1);
+    \node[below left, font=\small] at (0,0) {$0$};
+    \node[below, font=\small] at (1,0) {$1$};
+    \node[left, font=\small] at (0,1) {$1$};
+    \node[below, font=\small] at (0.5,-0.08) {$u_i$};
+    \node[left, font=\small] at (-0.08,0.5) {$u_{i+1}$};
+
+    % Droites parallèles de pente -1/2 : 2 u_{i+1} + u_i = k / 4
+    \foreach \c in {0.2, 0.45, 0.7, 0.95, 1.2, 1.45, 1.7} {
+        \pgfmathsetmacro{\xa}{max(0, \c - 1.0)}
+        \pgfmathsetmacro{\ya}{\c - \xa}
+        \pgfmathsetmacro{\xb}{min(1, \c)}
+        \pgfmathsetmacro{\yb}{\c - \xb}
+        \draw[dashed, gray!80, thin] (\xa, \ya) -- (\xb, \yb);
+    }
+
+    % Points du réseau sur ces droites
+    \foreach \x/\y in {
+        0.05/0.15, 0.15/0.05,
+        0.10/0.35, 0.225/0.225, 0.35/0.10,
+        0.10/0.60, 0.25/0.45, 0.40/0.30, 0.55/0.15,
+        0.15/0.80, 0.30/0.65, 0.45/0.50, 0.60/0.35, 0.75/0.20, 0.90/0.05,
+        0.35/0.85, 0.50/0.70, 0.65/0.55, 0.80/0.40, 0.95/0.25,
+        0.60/0.85, 0.75/0.70, 0.90/0.55,
+        0.85/0.85
+    } {
+        \fill[bleuUni] (\x, \y) circle (0.6pt);
+    }
+
+    % Flèche de distance spectrale d_2
+    \draw[<->, thick, briqueChaine] (0.45, 0.50) -- node[above right=-2pt, font=\footnotesize, fill=white, inner sep=1pt] {$d_2 = 1/\|\bm{h}\|_2$} (0.575, 0.625);
+\end{tikzpicture}
+\caption{Structure en treillis des paires $(u_i, u_{i+1})$ d'un LCG dans $[0,1]^2$ et distance spectrale $d_2$ séparant deux hyperplans adjacents.}
+\label{fig:treillis_spectral}
+\end{figure}
+

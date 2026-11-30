@@ -45,7 +45,7 @@
     \end{exampleblock}
 
     \begin{itemize}
-        \item \textbf{Preuve clé} : repose sur l'équivalence de Galois $F^{-1}(u) \le x \iff u \le F(x)$ (découlant de la croissance et de la continuité à droite de $F$).
+        \item \textbf{Vérification par l'expérience} : un test de Kolmogorov-Smirnov sur $10^5$ tirages par inversion ne détecte aucun écart (valeur-$p$ de $0{,}35$ pour Weibull$(2, 10)$, $0{,}08$ pour Pareto$(1{,}5;\ 10)$). Démonstration : annexe du chapitre 6.
         \item \textbf{Propriétés majeures} : consomme \textbf{exactement un seul} uniforme $U$ par tirage et \textbf{préserve la monotonie} ($u_1 \le u_2 \implies F^{-1}(u_1) \le F^{-1}(u_2)$), idéale pour la réduction de variance (CRN, antithétiques).
     \end{itemize}
 \end{frame}
@@ -57,14 +57,15 @@
     Lorsque $F$ est continue et strictement croissante, on résout analytiquement $F(x) = u$ :
 
     \vspace{0.15cm}
-    \renewcommand{\arraystretch}{1.4}
+    \footnotesize
+    \renewcommand{\arraystretch}{1.2}
     \begin{tabularx}{\textwidth}{l l l X}
         \toprule
         \textbf{Loi} & \textbf{Répartition $F(x)$} & \textbf{Formule d'inversion $X = F^{-1}(U)$} & \textbf{Usage typique en SED} \\
         \midrule
         Exponentielle $\mathrm{Exp}(\lambda)$ & $1 - e^{-\lambda x}$ & $-\dfrac{1}{\lambda} \ln(1 - U) \stackrel{d}{=} -\dfrac{1}{\lambda} \ln U$ & Temps inter-arrivées (HPP), service sans mémoire \\
         Weibull $\mathrm{Weibull}(\alpha, \beta)$ & $1 - e^{-(x/\beta)^\alpha}$ & $\beta \bigl(-\ln(1 - U)\bigr)^{1/\alpha}$ & Temps avant panne, fiabilité ($\alpha > 1$ : usure) \\
-        Pareto $\mathrm{Pareto}(\alpha, x_m)$ & $1 - (x_m / x)^\alpha$ & $\dfrac{x_m}{(1 - U)^{1/\alpha}}$ & Tailles de fichiers réseau, sinistres à queue lourde \\
+        Pareto $\mathrm{Pareto}(\alpha, x_m)$ & $1 - (x_m / x)^\alpha$ & $\dfrac{x_m}{(1 - U)^{1/\alpha}}$ & Tailles de fichiers et de réponses HTTP (queue lourde) \\
         Cauchy $\mathrm{Cauchy}(x_0, \gamma)$ & $\frac{1}{2} + \frac{1}{\pi}\arctan\!\left(\frac{x-x_0}{\gamma}\right)$ & $x_0 + \gamma \tan\!\bigl(\pi(U - 1/2)\bigr)$ & Perturbations extrêmes (espérance non définie) \\
         Loi tronquée sur $[a,b]$ & $\dfrac{F(x) - F(a)}{F(b) - F(a)}$ & $F^{-1}\!\Bigl(F(a) + \bigl(F(b)-F(a)\bigr)U\Bigr)$ & Toute loi bornée physiquement entre $a$ et $b$ \\
         \bottomrule
@@ -149,26 +150,21 @@
 \end{frame}
 
 %------------------------------------------------------------------------------
-% Diapositive 7 : Théorème et preuve de l'acceptation-rejet
+% Diapositive 7 : Validité de l'acceptation-rejet
 %------------------------------------------------------------------------------
-\begin{frame}{Validité et efficacité de l'acceptation-rejet : démonstration}
-    \begin{exampleblock}{Théorème (Exactitude et loi du nombre d'essais)}
+\begin{frame}{Validité et efficacité de l'acceptation-rejet}
+    \begin{exampleblock}{Théorème (exactitude et nombre d'essais)}
         \begin{enumerate}
-            \item La probabilité d'acceptation à chaque essai vaut exactement $p_{\text{acc}} = \dfrac{1}{c}$.
-            \item Le nombre d'itérations $N$ suit une loi géométrique de moyenne $\E[N] = c$.
-            \item La variable acceptée $X$ suit exactement la densité cible $f(x)$.
+            \item La probabilité d'acceptation à chaque essai vaut $p_{\text{acc}} = 1/c$.
+            \item Le nombre d'essais $N$ suit une loi géométrique de moyenne $\E[N] = c$.
+            \item La valeur acceptée $X$ a exactement la densité cible $f$.
         \end{enumerate}
     \end{exampleblock}
-
-    \textbf{Démonstration :}
-    Conditionnellement à $Y = y$, comme $U \sim \mathcal{U}(0,1)$ est indépendant de $Y$, $\Prob\!\left(U \le \frac{f(Y)}{c g(Y)} \,\middle|\, Y = y\right) = \frac{f(y)}{c g(y)}$. Pour tout borélien $B \subseteq \R^d$ :
-    \[
-    \Prob(Y \in B \text{ et Accepté}) = \int_B \frac{f(y)}{c\,g(y)} g(y) \dd y = \frac{1}{c} \int_B f(y) \dd y.
-    \]
     \begin{itemize}
-        \item En prenant $B = \R^d$, on obtient $p_{\text{acc}} = \Prob(\text{Accepté}) = \frac{1}{c} \int_{\R^d} f(y)\dd y = \frac{1}{c}$, d'où $\E[N] = c$.
-        \item Par la formule de Bayes : $\Prob(X \in B) = \Prob(Y \in B \mid \text{Accepté}) = \dfrac{\frac{1}{c} \int_B f(y)\dd y}{1/c} = \int_B f(y)\dd y$. \qed
-        \item \textbf{Choix optimal de $c$} : minimiser $\E[N] = c$ impose $c^* = \sup_{x : g(x) > 0} \dfrac{f(x)}{g(x)}$.
+        \item \textbf{Intuition :} $(Y, U\,c\,g(Y))$ est un point uniforme sous la courbe $c\,g$ ; on ne garde que les points tombés sous $f$. Aire sous $f$ : $1$ ; aire sous $c\,g$ : $c$. On accepte donc une fois sur $c$.
+        \item \textbf{Choix optimal} : $c^* = \sup_{x : g(x) > 0} f(x)/g(x)$.
+        \item \textbf{Vérification} : Bêta$(2{,}5;\ 4)$ avec enveloppe uniforme, $c^* = 2{,}058$ ; nombre moyen d'essais mesuré sur $10^5$ tirages : $2{,}061$.
+        \item Démonstration : annexe du chapitre 6 des notes.
     \end{itemize}
 \end{frame}
 
@@ -204,7 +200,7 @@
                         Z_2 &= \sqrt{-2\ln U_1} \sin(2\pi U_2).
                     \end{align*}
                     \item \textbf{Méthode polaire de Marsaglia} : tire $(V_1, V_2) \sim \mathcal{U}([-1,1]^2)$ conditionné à $W = V_1^2 + V_2^2 < 1$ (évite $\cos$ et $\sin$).
-                    \item \textbf{Ziggurat} (utilisé par \texttt{randn} en Julia) : rejet par 256 tranches horizontales.
+                    \item \textbf{Ziggurat} (\texttt{randn} avec le générateur par défaut de Julia) : rejet par 256 tranches horizontales. Avec \texttt{RandomDataStreams.jl}, \texttt{randn} procède par inversion (un uniforme par normale).
                 \end{itemize}
             \end{block}
         \end{column}
@@ -231,7 +227,7 @@
         \end{enumerate}
     \end{exampleblock}
 
-    \textbf{Justification immédiate :}
+    \textbf{Pourquoi ça marche} (vérifié : écart maximal de $0{,}006$ entre covariance empirique et $\bm{\Sigma}$ sur $2 \times 10^5$ tirages) :
     \[
     \E[\bm{X}] = \bm{\mu} + \bm{L}\E[\bm{Z}] = \bm{\mu}, \qquad \Cov(\bm{X}) = \bm{L} \Cov(\bm{Z}) \bm{L}^\top = \bm{L} \bm{I}_d \bm{L}^\top = \bm{\Sigma}.
     \]
@@ -245,7 +241,7 @@
 % Diapositive 10 : Copules, théorème de Sklar et NORTA
 %------------------------------------------------------------------------------
 \begin{frame}{Dépendance non gaussienne : copules et méthode NORTA}
-    Comment coupler des lois marginales quelconques $F_1, \dots, F_d$ (ex.\ durée d'appel Gamma corrélée au montant de transaction log-normal) ?
+    Comment coupler des lois marginales quelconques $F_1, \dots, F_d$ (ex.\ temps de calcul d'une requête, Gamma, corrélé à son temps d'accès au stockage, log-normal) ?
 
     \begin{block}{Théorème de Sklar (1959)}
         Toute fonction de répartition conjointe $F(x_1, \dots, x_d)$ de marginales continues $F_1, \dots, F_d$ s'écrit de manière unique sous la forme :
@@ -272,7 +268,7 @@
 % Diapositive 11 : Processus de Poisson non homogène (NHPP)
 %------------------------------------------------------------------------------
 \begin{frame}{Processus de Poisson non homogène (NHPP) à taux variable $\lambda(t)$}
-    Dans les systèmes de services réels (urgences, centres d'appels, trafic routier), le taux d'arrivée $\lambda(t)$ varie fortement selon l'heure $t$.
+    Dans un service web (comme aux urgences ou dans un centre d'appels), le taux d'arrivée $\lambda(t)$ varie fortement selon l'heure $t$.
 
     \begin{block}{Définition d'un NHPP d'intensité $\lambda(t) \ge 0$}
         Processus de comptage $(N(t))_{t \ge 0}$ avec $N(0) = 0$, à accroissements indépendants, tel que pour tous $0 \le s < t$ :
@@ -336,23 +332,30 @@
 \end{frame}
 
 %------------------------------------------------------------------------------
-% Diapositive 13 : Preuve de l'amincissement de Lewis-Shedler
+% Diapositive 13 : Vérification de l'amincissement
 %------------------------------------------------------------------------------
-\begin{frame}{Pourquoi l'amincissement de Lewis-Shedler est-il exact ?}
-    \begin{block}{Démonstration par conditionnement sur le HPP majorant $N^*(t)$}
-        \begin{itemize}
-            \item Sur tout intervalle $(s, t]$, le nombre de candidats du HPP majorant suit $N^*(t) - N^*(s) \sim \mathcal{P}\bigl(\lambda^*(t - s)\bigr)$.
-            \item Conditionnellement à $N^*(t) - N^*(s) = n$, les $n$ instants candidats sont distribués indépendamment et uniformément sur $(s, t]$, de densité $\frac{1}{t - s}$.
-            \item La probabilité qu'un tel candidat uniforme sur $(s, t]$ soit accepté vaut donc :
-            \[
-            p_{s,t} = \int_s^t \frac{\lambda(u)}{\lambda^*} \frac{\dd u}{t - s} = \frac{\Lambda(t) - \Lambda(s)}{\lambda^*(t - s)}.
-            \]
-            \item Le nombre d'arrivées acceptées $N(t) - N(s)$ est un sous-échantillonnage binomial de paramètre $p_{s,t}$ d'une loi de Poisson de paramètre $\lambda^*(t - s)$, ce qui donne une loi de Poisson de moyenne :
-            \[
-            \lambda^*(t - s) \times p_{s,t} = \Lambda(t) - \Lambda(s). \qquad \qed
-            \]
-        \end{itemize}
-    \end{block}
+\begin{frame}{Pourquoi l'amincissement est-il exact ? Vérifions-le}
+    \begin{itemize}
+        \item \textbf{Intuition :} supprimer au hasard des arrivées d'un processus de Poisson, avec une probabilité qui ne dépend que de l'instant, laisse un processus de Poisson de taux $\lambda^* \times \lambda(t)/\lambda^* = \lambda(t)$. Démonstration : annexe du chapitre 6.
+        \item \textbf{Charge diurne d'un service web} : $\lambda(t) = 20 + 15\sin\bigl(2\pi(t/60 - 8)/24\bigr)$ requêtes/min, $\lambda^* = 35$, 4 serveurs à 10 requêtes/min ; 20 journées simulées.
+    \end{itemize}
+    \begin{center}
+    \footnotesize
+    \begin{tabular}{lccc}
+        \toprule
+        \textbf{Tranche} & \textbf{Arrivées simulées} & \textbf{$\Lambda(t) - \Lambda(s)$} & \textbf{Attente moyenne} \\
+        \midrule
+        2~h -- 3~h & 313,1 & 310,2 & 0,00 s \\
+        8~h -- 9~h & 1\,316,5 & 1\,317,1 & 0,60 s \\
+        14~h -- 15~h & 2\,098,2 & 2\,089,8 & 7,26 s \\
+        20~h -- 21~h & 1\,078,2 & 1\,082,9 & 0,28 s \\
+        Journée & 28\,782,7 & 28\,800 & \\
+        \bottomrule
+    \end{tabular}
+    \end{center}
+    \begin{alertblock}{Dimensionner pour la pointe}
+        Utilisation moyenne sur la journée : $50\,\%$ ; à 14~h : $87{,}5\,\%$. Un modèle à taux constant calibré sur la moyenne journalière sous-dimensionne le service.
+    \end{alertblock}
 \end{frame}
 
 %------------------------------------------------------------------------------
@@ -360,36 +363,28 @@
 %------------------------------------------------------------------------------
 \begin{frame}[fragile]{Implémentation d'une source NHPP dans \texttt{ConcurrentSim.jl}}
 \begin{lstlisting}
-using ConcurrentSim, ResumableFunctions, Random, RandomDataStreams, Distributions
+taux_web(t) = 20.0 + 15.0 * sin(2pi * (t / 60 - 8) / 24)   # requêtes par minute
+const LAMBDA_MAX_WEB = 35.0                                   # majorant exact
 
-taux_horaire(t::Float64) = 10.0 + 8.0 * sin(2 * pi * (t - 8.0) / 24.0)
-const LAMBDA_MAX = 18.0
-
-@resumable function patient(sim::Simulation, id::Int, medecins::Resource,
-                            rng_srv::AbstractRNG, attentes::Vector{Float64})
-    t_arr = now(sim)
-    @yield request(medecins)
-    push!(attentes, now(sim) - t_arr)
-    @yield timeout(sim, rand(rng_srv, Gamma(3.0, 0.1)))
-    @yield release(medecins)
-end
-
-@resumable function source_nhpp(sim::Simulation, medecins::Resource,
-                                rng_nhpp::AbstractRNG, rng_srv::AbstractRNG,
-                                attentes::Vector{Float64})
-    loi_cand = Exponential(1.0 / LAMBDA_MAX)
-    id = 0
+@resumable function source_diurne(sim::Simulation, serveurs::Resource, rng_arr, rng_srv,
+                                  attentes, arrivees::Vector{Int})
+    loi_cand = Exponential(1 / LAMBDA_MAX_WEB)
     while true
-        @yield timeout(sim, rand(rng_nhpp, loi_cand)) # Avance au prochain candidat
-        if rand(rng_nhpp) <= taux_horaire(now(sim)) / LAMBDA_MAX
-            id += 1
-            @process patient(sim, id, medecins, rng_srv, attentes)
+        @yield timeout(sim, rand(rng_arr, loi_cand))     # candidat du processus majorant
+        t = now(sim)
+        t >= 1440 && continue
+        if rand(rng_arr) <= taux_web(t) / LAMBDA_MAX_WEB  # amincissement
+            arrivees[floor(Int, t / 60) + 1] += 1
+            @process requete_web(sim, serveurs, rng_srv, attentes)
         end
     end
 end
-# Un flux par source : gen = MRG32k3aGen(2026)
-# @process source_nhpp(sim, medecins, next_stream!(gen), next_stream!(gen), attentes)
+# Un flux par source : gen = MRG32k3aGen(2026) ; fa, fs = next_stream!(gen), next_stream!(gen)
+# Une journée par sous-flux : next_substream!(fa) ; next_substream!(fs)
 \end{lstlisting}
+    \begin{itemize}
+        \item Le délai entre candidats est un \texttt{@yield timeout} ; une requête n'est créée (\texttt{@process}) que si le test d'amincissement réussit.
+    \end{itemize}
 \end{frame}
 
 %------------------------------------------------------------------------------
@@ -399,7 +394,7 @@ end
 \begin{lstlisting}
 using LinearAlgebra, Random, RandomDataStreams, Distributions, Statistics
 
-# Simulation NORTA : Durée d'appel Gamma(2, 3) corrélée au suivi LogNormal(1, 0.5)
+# NORTA : temps de calcul Gamma(2, 3) corrélé au temps d'accès au stockage LogNormal(1, 0.5)
 function generer_couple_norta(rng::AbstractRNG, n::Int, rho_gauss::Float64,
                               loi1::ContinuousUnivariateDistribution,
                               loi2::ContinuousUnivariateDistribution)
@@ -435,8 +430,46 @@ println("Corrélation de Pearson induite : ", round(cor(x1, x2), digits=3))
         \vspace{0.15cm}
         \item \textbf{Vecteurs corrélés} : factorisation de Cholesky $\bm{X} = \bm{\mu} + \bm{L}\bm{Z}$ pour la loi normale multivariée, et copules / méthode NORTA $X_j = F_j^{-1}(\Phi(Y_j))$ pour des marginales arbitraires.
         \vspace{0.15cm}
-        \item \textbf{Processus de Poisson non homogène (NHPP)} : l'algorithme d'amincissement (\emph{thinning}) de Lewis-Shedler s'implémente naturellement dans une boucle \texttt{@resumable} de \texttt{ConcurrentSim.jl}.
+        \item \textbf{Processus de Poisson non homogène (NHPP)} : l'amincissement de Lewis-Shedler s'implémente naturellement dans une boucle \texttt{@resumable} ; on le vérifie heure par heure contre $\Lambda$. Dimensionner sur la moyenne journalière masque la pointe.
     \end{enumerate}
+\end{frame}
+
+\appendix
+\section{Matériel supplémentaire}
+
+\begin{frame}[fragile,shrink=12]
+    \suppframetitle{Arrivées NHPP aux urgences hospitalières}
+\begin{lstlisting}
+using ConcurrentSim, ResumableFunctions, Random, RandomDataStreams, Distributions
+
+taux_horaire(t::Float64) = 10.0 + 8.0 * sin(2 * pi * (t - 8.0) / 24.0)
+const LAMBDA_MAX = 18.0
+
+@resumable function patient(sim::Simulation, id::Int, medecins::Resource,
+                            rng_srv::AbstractRNG, attentes::Vector{Float64})
+    t_arr = now(sim)
+    @yield request(medecins)
+    push!(attentes, now(sim) - t_arr)
+    @yield timeout(sim, rand(rng_srv, Gamma(3.0, 0.1)))
+    @yield release(medecins)
+end
+
+@resumable function source_nhpp(sim::Simulation, medecins::Resource,
+                                rng_nhpp::AbstractRNG, rng_srv::AbstractRNG,
+                                attentes::Vector{Float64})
+    loi_cand = Exponential(1.0 / LAMBDA_MAX)
+    id = 0
+    while true
+        @yield timeout(sim, rand(rng_nhpp, loi_cand)) # Avance au prochain candidat
+        if rand(rng_nhpp) <= taux_horaire(now(sim)) / LAMBDA_MAX
+            id += 1
+            @process patient(sim, id, medecins, rng_srv, attentes)
+        end
+    end
+end
+# Un flux par source : gen = MRG32k3aGen(2026)
+# @process source_nhpp(sim, medecins, next_stream!(gen), next_stream!(gen), attentes)
+\end{lstlisting}
 \end{frame}
 
 \end{document}

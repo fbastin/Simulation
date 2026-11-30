@@ -1,43 +1,43 @@
 \chapter{Introduction à la simulation et méthode de Monte-Carlo}
 \label{chap:intro_mc}
 
-La simulation numérique constitue l'un des piliers méthodologiques de la recherche opérationnelle, du génie industriel, de l'informatique des systèmes et de la finance quantitative. Lorsqu'un système réel présente des interactions non linéaires complexes, des contraintes opérationnelles multiples ou des phénomènes aléatoires fortement couplés, les approches purement analytiques atteignent rapidement leurs limites. Ce premier chapitre introduit les concepts fondamentaux de la modélisation par simulation, formalise la méthode d'estimation de Monte-Carlo sous l'angle probabiliste et statistique, et présente l'écosystème du langage \textbf{Julia} pour le calcul scientifique et stochastique.
+La simulation est l'outil de l'informaticien lorsqu'un système est trop complexe pour être analysé par une formule : un service web soumis à des pics de charge, un protocole réseau qui retransmet des paquets perdus, une grappe de calcul dont les machines tombent en panne, un algorithme randomisé dont le temps d'exécution est aléatoire. Ce premier chapitre introduit les concepts de base de la modélisation par simulation, présente la méthode de Monte-Carlo sous l'angle de l'estimation statistique, et met en place l'environnement \textbf{Julia} reproductible utilisé pendant tout le cours. Les résultats mathématiques sont énoncés et vérifiés par l'expérience ; leurs démonstrations sont regroupées en annexe (section~\ref{sec:annexe-ch01}).
 
 \section{Typologie des systèmes et des modèles}
 
 \subsection{Système réel, frontière et état}
 
 \begin{definition}[Système et état]
-Un \emph{système} est une collection d'entités (clients, machines, paquets réseau, actifs financiers) qui interagissent au cours du temps pour accomplir une ou plusieurs fonctions. L'\emph{environnement externe} regroupe tout ce qui se situe hors de la frontière du système mais peut exercer une influence sur lui (par exemple, le flux d'arrivée exogène de demandes). L'\emph{état du système} à l'instant $t$, noté $S(t) \in \mathcal{S}$, est l'ensemble minimal de variables nécessaires pour décrire complètement le système à l'instant $t$ afin de pouvoir déterminer son évolution future à partir de ses entrées.
+Un \emph{système} est une collection d'entités (requêtes, serveurs, paquets réseau, tâches de calcul) qui interagissent au cours du temps pour accomplir une ou plusieurs fonctions. L'\emph{environnement externe} regroupe tout ce qui se situe hors de la frontière du système mais peut l'influencer (par exemple, le flux des requêtes envoyées par les utilisateurs). L'\emph{état du système} à l'instant $t$, noté $S(t) \in \mathcal{S}$, est l'ensemble minimal de variables qui décrit complètement le système à l'instant $t$ et permet de déterminer son évolution future à partir de ses entrées.
 \end{definition}
 
-Lorsqu'il est impossible, trop coûteux ou dangereux d'expérimenter directement sur le système physique (par exemple modifier l'ordonnancement d'un bloc opératoire ou tester un nouveau protocole de routage aérien), on construit un \emph{modèle}. Un modèle mathématique traduit les relations logiques et quantitatives entre les variables d'état, les paramètres du système et les entrées exogènes. Si ce modèle est suffisamment simple, il admet une \emph{solution analytique} (formule fermée ou algorithme numérique exact, comme les formules d'Erlang pour les files markoviennes simples). Dans le cas contraire, on recourt à la \emph{simulation}, qui consiste à évaluer numériquement le modèle en générant des trajectoires artificielles afin d'estimer ses mesures de performance.
+Lorsqu'il est impossible, trop coûteux ou risqué d'expérimenter directement sur le système (changer la politique de répartition de charge d'un service en production, ajouter des serveurs à une grappe avant de savoir si c'est utile), on construit un \emph{modèle}. Si le modèle est assez simple, il admet une \emph{solution analytique} (une formule fermée, comme les formules d'Erlang pour les files d'attente markoviennes). Sinon, on recourt à la \emph{simulation} : on exécute le modèle sur ordinateur en générant des trajectoires artificielles, et on estime ses mesures de performance par des moyennes.
 
 \subsection{Classification des modèles de simulation}
 
-On distingue les modèles de simulation selon trois axes orthogonaux fondamentaux :
+On distingue les modèles de simulation selon trois axes :
 
 \begin{enumerate}[label=\textbf{\arabic*.}]
-    \item \textbf{Modèles statiques vs modèles dynamiques :}
+    \item \textbf{Modèles statiques ou dynamiques :}
     \begin{itemize}
-        \item Un modèle \emph{statique} représente un système à un instant précis ou sur une période globale où le passage du temps ne joue aucun rôle explicite. C'est le cadre classique de la simulation de \textbf{Monte-Carlo} (intégration numérique, évaluation de fiabilité d'un réseau à un instant donné, tarification d'une option européenne à maturité fixe).
-        \item Un modèle \emph{dynamique} décrit l'évolution temporelle d'un système : l'état $S(t)$ est une fonction du temps $t \in [0, T]$ (file d'attente, chaîne d'assemblage, gestion des stocks sur plusieurs périodes).
+        \item Un modèle \emph{statique} représente un système à un instant donné, sans que l'écoulement du temps joue un rôle. C'est le cadre de la simulation de \textbf{Monte-Carlo} : fiabilité d'un réseau à un instant fixé, nombre de collisions dans une table de hachage, coût d'un algorithme randomisé, intégration numérique.
+        \item Un modèle \emph{dynamique} décrit l'évolution d'un système dans le temps : l'état $S(t)$ est une fonction de $t \in [0, T]$ (file de requêtes, ordonnanceur de processus, tampon d'un routeur).
     \end{itemize}
-    \item \textbf{Modèles déterministes vs modèles stochastiques :}
+    \item \textbf{Modèles déterministes ou stochastiques :}
     \begin{itemize}
-        \item Un modèle \emph{déterministe} ne comporte aucune composante aléatoire. Pour un état initial $S(0)$ et des paramètres fixés, la trajectoire $\{S(t), t \ge 0\}$ est unique et entièrement reproductible.
-        \item Un modèle \emph{stochastique} intègre au moins une variable aléatoire en entrée (temps inter-arrivées, durées de traitement, pannes). La sortie du simulateur est alors elle-même une variable aléatoire dont il faut caractériser la loi ou l'espérance par l'inférence statistique.
+        \item Un modèle \emph{déterministe} ne comporte aucune composante aléatoire : pour un état initial et des paramètres fixés, la trajectoire est unique.
+        \item Un modèle \emph{stochastique} contient au moins une variable aléatoire (temps entre deux requêtes, durée de traitement, panne). Sa sortie est elle-même aléatoire, et il faut l'analyser par des méthodes statistiques.
     \end{itemize}
-    \item \textbf{Modèles à temps continu vs modèles à événements discrets :}
+    \item \textbf{Modèles à temps continu ou à événements discrets :}
     \begin{itemize}
-        \item Dans un modèle \emph{à temps continu}, l'état $S(t)$ évolue continûment dans le temps, généralement régi par un système d'équations différentielles ordinaires ($\dd S(t)/\dd t = f(S(t), t)$) ou d'équations différentielles stochastiques.
-        \item Dans un modèle \emph{à événements discrets} (SED), l'état $S(t)$ est constant par morceaux et ne change qu'à une suite dénombrable d'instants $0 \le t_1 < t_2 < \dots < t_k < \dots$ appelés instants d'occurrence d'événements.
+        \item Dans un modèle \emph{à temps continu}, l'état évolue continûment, en général selon des équations différentielles.
+        \item Dans un modèle \emph{à événements discrets} (SED), l'état est constant par morceaux et ne change qu'à des instants isolés $0 \le t_1 < t_2 < \dots$, appelés instants d'événements (arrivée d'une requête, fin d'un traitement, panne d'un serveur).
     \end{itemize}
 \end{enumerate}
 
 \begin{figure}[htbp]
 \centering
-\begin{tikzpicture}[
+\resizebox{\linewidth}{!}{\begin{tikzpicture}[
     node distance=1.1cm and 1.8cm,
     box/.style={rectangle, draw=bleuUni, fill=grisFond, thick, rounded corners=3pt, minimum width=3.4cm, minimum height=0.85cm, align=center, font=\small},
     arrow/.style={-{Stealth[length=2.5mm]}, thick, draw=bleuUni}
@@ -54,7 +54,7 @@ On distingue les modèles de simulation selon trois axes orthogonaux fondamentau
     \draw[arrow] (dyn) -- (cont);
     \draw[arrow] (dyn) -- (sed);
     \draw[arrow] (sed) -- (proc);
-\end{tikzpicture}
+\end{tikzpicture}}
 \caption{Taxonomie des modèles de simulation étudiés dans ce cours.}
 \label{fig:taxonomie_simulation}
 \end{figure}
@@ -74,141 +74,101 @@ Une étude de simulation rigoureuse ne se résume jamais à l'écriture de code 
     \item \textbf{Analyse statistique et documentation.} Construire des intervalles de confiance pour chaque indicateur, tester statistiquement les différences entre scénarios et formuler les recommandations.
 \end{enumerate}
 
-\section{Fondements mathématiques de la méthode de Monte-Carlo}
+\section{La méthode de Monte-Carlo}
 
-La méthode de Monte-Carlo, formalisée à Los Alamos dans les années 1940 par Stanislaw Ulam, John von Neumann et Nicholas Metropolis, consiste à reformuler une quantité déterministe d'intérêt (intégrale multidimensionnelle, probabilité d'événement rare, coût moyen) sous la forme de l'espérance mathématique d'une variable aléatoire.
+La méthode de Monte-Carlo, formalisée à Los Alamos dans les années 1940 par Stanislaw Ulam, John von Neumann et Nicholas Metropolis, consiste à écrire la quantité recherchée (une probabilité, un coût moyen, une intégrale) comme l'\emph{espérance} d'une variable aléatoire que l'on sait simuler, puis à l'estimer par une moyenne empirique.
 
-\subsection{De l'intégrale déterministe à l'espérance mathématique}
+\subsection{Écrire la quantité cherchée comme une espérance}
 
-Considérons le calcul d'une intégrale sur un domaine $\mathcal{D} \subset \R^d$ :
-\begin{equation}
-    I = \int_{\mathcal{D}} g(\bm{x}) \dd \bm{x}.
-\end{equation}
-Si l'on dispose d'une densité de probabilité $f : \mathcal{D} \to \R_+$ telle que $f(\bm{x}) > 0$ pour tout $\bm{x} \in \mathcal{D}$ où $g(\bm{x}) \neq 0$, et que l'on sait simuler facilement un vecteur aléatoire $\bm{X} \sim f$, alors on peut réécrire :
-\begin{equation}
-    \mu = I = \int_{\mathcal{D}} \frac{g(\bm{x})}{f(\bm{x})} f(\bm{x}) \dd \bm{x} = \E\bigl[h(\bm{X})\bigr], \qquad \text{où } h(\bm{x}) = \frac{g(\bm{x})}{f(\bm{x})}.
-\end{equation}
-En particulier, sur l'hypercube unité $\mathcal{D} = [0,1]^d$, le choix de la loi uniforme $\bm{U} \sim \mathcal{U}([0,1]^d)$ (pour laquelle $f(\bm{u}) = 1$) donne directement $\mu = \int_{[0,1]^d} h(\bm{u}) \dd \bm{u} = \E[h(\bm{U})]$. De même, la probabilité d'un événement $A = \{\bm{X} \in \mathcal{A}\}$ s'écrit comme l'espérance d'une fonction indicatrice :
+Toute probabilité est l'espérance d'une indicatrice :
 \begin{equation}
     p = \Prob(\bm{X} \in \mathcal{A}) = \E\bigl[\ind_{\mathcal{A}}(\bm{X})\bigr],
 \end{equation}
-où $\ind_{\mathcal{A}}(\bm{x}) = 1$ si $\bm{x} \in \mathcal{A}$ et $0$ sinon.
+où $\ind_{\mathcal{A}}(\bm{x}) = 1$ si $\bm{x} \in \mathcal{A}$ et $0$ sinon. Par exemple, la probabilité qu'une table de hachage présente au moins une collision est l'espérance de l'indicatrice « il y a eu une collision » dans une insertion simulée.
 
-\subsection{Estimateur de Monte-Carlo, absence de biais et erreur quadratique}
+De même, une intégrale $I = \int_{[0,1]^d} h(\bm{u}) \dd \bm{u}$ s'écrit $I = \E[h(\bm{U})]$ avec $\bm{U}$ uniforme sur $[0,1]^d$. Plus généralement, si $f$ est une densité facile à simuler et strictement positive là où $g \neq 0$, alors
+\begin{equation}
+    I = \int_{\mathcal{D}} g(\bm{x}) \dd \bm{x} = \int_{\mathcal{D}} \frac{g(\bm{x})}{f(\bm{x})} f(\bm{x}) \dd \bm{x} = \E\bigl[h(\bm{X})\bigr], \qquad h = g/f, \quad \bm{X} \sim f.
+\end{equation}
+
+\subsection{L'estimateur de Monte-Carlo et ses propriétés}
 
 \begin{definition}[Estimateur de Monte-Carlo]
-Soient $\bm{X}_1, \bm{X}_2, \dots, \bm{X}_n$ des réplications indépendantes et identiquement distribuées (i.i.d.) du vecteur aléatoire $\bm{X}$, et posons $Y_i = h(\bm{X}_i)$ avec $\mu = \E[Y_i]$ et $\sigma^2 = \Var(Y_i) < \infty$. L'\emph{estimateur de Monte-Carlo} de $\mu$ basé sur $n$ réplications est la moyenne empirique :
+Soient $Y_1, \dots, Y_n$ des réplications indépendantes et identiquement distribuées (i.i.d.) d'une variable $Y = h(\bm{X})$, avec $\mu = \E[Y]$ et $\sigma^2 = \Var(Y) < \infty$. L'\emph{estimateur de Monte-Carlo} de $\mu$ est la moyenne empirique
 \begin{equation}
-    \hat{\mu}_n = \frac{1}{n} \sum_{i=1}^n Y_i = \frac{1}{n} \sum_{i=1}^n h(\bm{X}_i).
+    \hat{\mu}_n = \frac{1}{n} \sum_{i=1}^n Y_i.
     \label{eq:mc_estimator}
 \end{equation}
 \end{definition}
 
-\begin{proposition}[Propriétés à distance finie de $\hat{\mu}_n$]
-Supposons que $\E[|Y_1|] < \infty$ et $\sigma^2 = \Var(Y_1) < \infty$. Alors :
-\begin{enumerate}
-    \item L'estimateur $\hat{\mu}_n$ est \emph{sans biais} : $\E[\hat{\mu}_n] = \mu$.
-    \item Sa variance vaut $\Var(\hat{\mu}_n) = \frac{\sigma^2}{n}$.
-    \item Son erreur quadratique moyenne (\emph{Mean Squared Error}, MSE) coïncide avec sa variance :
-    \begin{equation}
-        \mathrm{MSE}(\hat{\mu}_n) = \E\bigl[(\hat{\mu}_n - \mu)^2\bigr] = \bigl(\E[\hat{\mu}_n] - \mu\bigr)^2 + \Var(\hat{\mu}_n) = \frac{\sigma^2}{n}.
-    \end{equation}
-    \item L'écart-type de l'estimateur (ou \emph{erreur standard}) décroît en $\mathcal{O}(n^{-1/2})$ :
-    \begin{equation}
-        \mathrm{SE}(\hat{\mu}_n) = \sqrt{\Var(\hat{\mu}_n)} = \frac{\sigma}{\sqrt{n}}.
-    \end{equation}
-\end{enumerate}
+\begin{proposition}[Biais et variance de $\hat{\mu}_n$]
+\label{prop:mc_moments}
+L'estimateur $\hat{\mu}_n$ est \emph{sans biais}, $\E[\hat{\mu}_n] = \mu$, et sa variance vaut $\Var(\hat{\mu}_n) = \sigma^2/n$. Son erreur quadratique moyenne est donc $\E[(\hat{\mu}_n - \mu)^2] = \sigma^2/n$, et son \emph{erreur standard} $\mathrm{SE}(\hat{\mu}_n) = \sigma/\sqrt{n}$ décroît en $\mathcal{O}(n^{-1/2})$.
 \end{proposition}
+\voirannexe{sec:annexe-ch01}
 
-\begin{proof}
-Par linéarité de l'espérance et comme les variables $Y_i$ sont identiquement distribuées d'espérance $\mu$, on a :
-\[
-    \E[\hat{\mu}_n] = \E\left[\frac{1}{n}\sum_{i=1}^n Y_i\right] = \frac{1}{n}\sum_{i=1}^n \E[Y_i] = \frac{1}{n}(n\mu) = \mu.
-\]
-Par indépendance mutuelle des réplications $Y_1, \dots, Y_n$, les covariances croisées $\Cov(Y_i, Y_j)$ sont nulles pour $i \neq j$. Ainsi :
-\[
-    \Var(\hat{\mu}_n) = \Var\left(\frac{1}{n}\sum_{i=1}^n Y_i\right) = \frac{1}{n^2} \sum_{i=1}^n \Var(Y_i) = \frac{n\sigma^2}{n^2} = \frac{\sigma^2}{n}.
-\]
-Enfin, la décomposition biais-variance classique donne $\E[(\hat{\mu}_n - \mu)^2] = \Var(\hat{\mu}_n) + (\E[\hat{\mu}_n]-\mu)^2 = \sigma^2/n$.
-\end{proof}
+\noindent L'intuition est simple : chaque réplication apporte la même information, et l'indépendance fait que les erreurs se compensent en partie au lieu de s'additionner.
 
-\subsection{Convergence presque sûre et normalité asymptotique}
+Deux théorèmes justifient la méthode. La \textbf{loi forte des grands nombres} garantit que $\hat{\mu}_n \to \mu$ avec probabilité 1 lorsque $n \to \infty$ (dès que $\E|Y| < \infty$) : la moyenne finit par s'approcher autant qu'on veut de la vraie valeur. Le \textbf{théorème central limite} (TCL) précise l'ampleur de l'erreur à $n$ fixé :
 
-La justification théorique de la méthode de Monte-Carlo repose sur deux théorèmes fondamentaux du calcul des probabilités : la Loi Forte des Grands Nombres (LFGN), qui garantit la consistance de l'estimateur, et le Théorème Central Limite (TCL), qui quantifie la distribution de l'erreur d'estimation.
-
-\begin{theoreme}[Loi forte des grands nombres de Kolmogorov]
-Soit $(Y_i)_{i \ge 1}$ une suite de variables aléatoires i.i.d.\ intégrables ($\E[|Y_1|] < \infty$) d'espérance $\E[Y_1] = \mu$. Alors l'estimateur de Monte-Carlo converge presque sûrement vers $\mu$ lorsque $n \to \infty$ :
-\begin{equation}
-    \Prob\left( \lim_{n \to \infty} \hat{\mu}_n = \mu \right) = 1, \qquad \text{noté } \hat{\mu}_n \xrightarrow{\text{p.s.}} \mu.
-\end{equation}
-\end{theoreme}
-
-La LFGN assure qu'une trajectoire de moyennes cumulées finira par s'approcher arbitrairement près de $\mu$, mais elle ne renseigne pas sur l'ampleur de l'erreur $|\hat{\mu}_n - \mu|$ à $n$ fixé. C'est le rôle du Théorème Central Limite.
-
-\begin{theoreme}[Théorème Central Limite de Lindeberg-Lévy]
+\begin{theoreme}[Théorème central limite]
 \label{thm:tcl}
-Soit $(Y_i)_{i \ge 1}$ une suite de variables aléatoires i.i.d.\ d'espérance $\mu$ et de variance finie strictement positive $0 < \sigma^2 < \infty$. Alors la variable d'erreur centrée et réduite converge en loi vers la loi normale standard $\mathcal{N}(0,1)$ :
-\begin{equation}
-    Z_n = \frac{\hat{\mu}_n - \mu}{\sigma / \sqrt{n}} = \frac{\sqrt{n}(\hat{\mu}_n - \mu)}{\sigma} \xrightarrow[n\to\infty]{\mathcal{L}} Z \sim \mathcal{N}(0,1),
-\end{equation}
-c'est-à-dire que pour tout réel $z \in \R$,
-\begin{equation}
-    \lim_{n \to \infty} \Prob\left( \frac{\hat{\mu}_n - \mu}{\sigma / \sqrt{n}} \le z \right) = \Phi(z) = \int_{-\infty}^z \frac{1}{\sqrt{2\pi}} e^{-u^2/2} \dd u.
-\end{equation}
+Si $0 < \sigma^2 < \infty$, l'erreur normalisée $\sqrt{n}\,(\hat{\mu}_n - \mu)/\sigma$ converge en loi vers la loi normale standard $\mathcal{N}(0,1)$ : pour $n$ grand, $\hat{\mu}_n$ est approximativement de loi $\mathcal{N}(\mu, \sigma^2/n)$.
 \end{theoreme}
 
-\subsection{Estimation de la variance et intervalles de confiance}
+\subsection{Variance empirique et intervalle de confiance}
 
-En pratique, si $\mu$ est inconnu, la variance exacte $\sigma^2 = \Var(Y_1)$ l'est également. On l'estime à partir du même échantillon $(Y_1, \dots, Y_n)$ grâce à la variance empirique corrigée :
+En pratique, $\sigma^2$ est inconnue. On l'estime avec le même échantillon par la variance empirique corrigée
 \begin{equation}
-    S_n^2 = \frac{1}{n-1} \sum_{i=1}^n (Y_i - \hat{\mu}_n)^2 = \frac{1}{n-1}\left(\sum_{i=1}^n Y_i^2 - n \hat{\mu}_n^2\right).
+    S_n^2 = \frac{1}{n-1} \sum_{i=1}^n (Y_i - \hat{\mu}_n)^2,
     \label{eq:sample_variance}
 \end{equation}
-
-\begin{proposition}[Absence de biais et consistance de $S_n^2$]
-Pour tout $n \ge 2$, l'estimateur $S_n^2$ est sans biais pour $\sigma^2$, soit $\E[S_n^2] = \sigma^2$, et converge presque sûrement vers $\sigma^2$ lorsque $n \to \infty$.
-\end{proposition}
-
-\begin{proof}
-En écrivant $Y_i - \hat{\mu}_n = (Y_i - \mu) - (\hat{\mu}_n - \mu)$, on développe la somme des carrés :
-\[
-    \sum_{i=1}^n (Y_i - \hat{\mu}_n)^2 = \sum_{i=1}^n (Y_i - \mu)^2 - 2(\hat{\mu}_n - \mu)\sum_{i=1}^n (Y_i - \mu) + n(\hat{\mu}_n - \mu)^2 = \sum_{i=1}^n (Y_i - \mu)^2 - n(\hat{\mu}_n - \mu)^2.
-\]
-En prenant l'espérance et en utilisant $\E[(Y_i - \mu)^2] = \sigma^2$ ainsi que $\E[(\hat{\mu}_n - \mu)^2] = \Var(\hat{\mu}_n) = \sigma^2/n$, il vient :
-\[
-    \E\left[\sum_{i=1}^n (Y_i - \hat{\mu}_n)^2\right] = n\sigma^2 - n\frac{\sigma^2}{n} = (n-1)\sigma^2.
-\]
-En divisant par $n-1$, on obtient $\E[S_n^2] = \sigma^2$. Par ailleurs, la LFGN appliquée à $Y_i^2$ et $Y_i$ entraîne $S_n^2 \xrightarrow{\text{p.s.}} \E[Y_1^2] - (\E[Y_1])^2 = \sigma^2$.
-\end{proof}
-
-Puisque $S_n / \sigma \xrightarrow{\text{p.s.}} 1$, le lemme de Slutsky combiné au Théorème~\ref{thm:tcl} garantit que la statistique studentisée
-\begin{equation}
-    T_n = \frac{\hat{\mu}_n - \mu}{S_n / \sqrt{n}} \xrightarrow[n\to\infty]{\mathcal{L}} \mathcal{N}(0,1).
-\end{equation}
-Si les $Y_i$ sont approximativement gaussiens ou si $n$ est modéré, on utilise le quantile $t_{n-1, 1-\alpha/2}$ de la loi de Student à $n-1$ degrés de liberté (qui converge vers le quantile normal $z_{1-\alpha/2} = \Phi^{-1}(1-\alpha/2)$ dès que $n$ dépasse quelques dizaines).
+qui est sans biais ($\E[S_n^2] = \sigma^2$, c'est la raison du dénominateur $n-1$) et converge vers $\sigma^2$.
+\voirannexe{sec:annexe-ch01}
+Remplacer $\sigma$ par $S_n$ dans le TCL ne change pas la loi limite, ce qui donne l'intervalle de confiance utilisé dans tout le cours.
 
 \begin{corollaire}[Intervalle de confiance de niveau $1-\alpha$]
-Un intervalle de confiance asymptotique bilatéral de niveau $1-\alpha$ pour $\mu = \E[Y]$ est donné par :
+\label{cor:ic_mc}
+Un intervalle de confiance bilatéral de niveau approximatif $1-\alpha$ pour $\mu$ est
 \begin{equation}
-    \mathrm{IC}_{1-\alpha}(\mu) = \left[ \hat{\mu}_n - \Delta_n \,,\; \hat{\mu}_n + \Delta_n \right], \qquad \text{où } \Delta_n = t_{n-1, 1-\alpha/2} \frac{S_n}{\sqrt{n}} \approx z_{1-\alpha/2} \frac{S_n}{\sqrt{n}}.
+    \mathrm{IC}_{1-\alpha}(\mu) = \left[ \hat{\mu}_n - \Delta_n \,,\; \hat{\mu}_n + \Delta_n \right], \qquad \Delta_n = t_{n-1, 1-\alpha/2} \frac{S_n}{\sqrt{n}} \approx z_{1-\alpha/2} \frac{S_n}{\sqrt{n}},
     \label{eq:ic_mc}
 \end{equation}
-La quantité $\Delta_n$ est appelée \emph{demi-largeur} (\emph{half-width}) ou marge d'erreur absolue de l'intervalle de confiance.
+où $t_{n-1,1-\alpha/2}$ est un quantile de la loi de Student, proche du quantile normal $z_{1-\alpha/2}$ ($1{,}96$ pour $95\,\%$) dès que $n$ dépasse quelques dizaines. La quantité $\Delta_n$ est la \emph{demi-largeur} de l'intervalle.
 \end{corollaire}
 
+\paragraph{Vérification par l'expérience.} Que signifie « 95 \% » ? Si l'on répète $M = 1000$ fois une expérience de Monte-Carlo de taille $n = 2000$ et que l'on calcule chaque fois l'intervalle~\eqref{eq:ic_mc}, environ $950$ intervalles doivent contenir la vraie valeur. Le notebook de la semaine~1 fait cette expérience pour l'estimation de $\pi$ et obtient un taux de couverture de $0{,}944$. C'est la démarche que nous suivrons pour chaque résultat théorique : l'énoncer, puis le vérifier par simulation.
+
 \begin{remarque}[Loi de la racine carrée et indépendance à la dimension]
-La demi-largeur $\Delta_n = \mathcal{O}(n^{-1/2})$ possède deux conséquences majeures en pratique :
+La demi-largeur $\Delta_n = \mathcal{O}(n^{-1/2})$ a deux conséquences pratiques :
 \begin{enumerate}
-    \item \textbf{Coût d'un chiffre significatif supplémentaire :} Pour diviser l'erreur d'estimation (ou la largeur de l'IC) par un facteur $10$, il faut multiplier le nombre de réplications $n$ (et donc le temps de calcul) par un facteur $10^2 = 100$.
-    \item \textbf{Absence de fléau de la dimension :} Contrairement aux méthodes de quadrature déterministe (trapèzes, Simpson) sur une grille de $\R^d$ dont l'erreur décroît en $\mathcal{O}(n^{-k/d})$ et devient inutilisable dès que $d \ge 5$, la vitesse de convergence $\mathcal{O}(n^{-1/2})$ de Monte-Carlo ne dépend \emph{pas} de la dimension $d$ du problème !
+    \item \textbf{Coût d'un chiffre significatif :} pour diviser l'erreur par $10$, il faut multiplier le nombre de réplications, donc le temps de calcul, par $100$.
+    \item \textbf{Pas de fléau de la dimension :} les méthodes de quadrature sur une grille de $\R^d$ ont une erreur en $\mathcal{O}(n^{-k/d})$, inutilisable dès que $d \ge 5$ ; la vitesse de Monte-Carlo ne dépend \emph{pas} de $d$.
 \end{enumerate}
-Si l'on souhaite atteindre une demi-largeur cible $\varepsilon > 0$ au niveau $1-\alpha$ à partir d'un échantillon pilote fournissant une estimation $S_0$ de $\sigma$, la taille d'échantillon requise est :
+Pour atteindre une demi-largeur cible $\varepsilon$ à partir d'une simulation pilote qui fournit une estimation $S_0$ de $\sigma$, on prend
 \begin{equation}
     n^* = \left\lceil \left( \frac{z_{1-\alpha/2} \, S_0}{\varepsilon} \right)^2 \right\rceil.
 \end{equation}
 \end{remarque}
 
-\section{Introduction à Julia pour la simulation scientifique}
+\section{Un environnement de travail reproductible}
+\label{sec:reproductibilite}
+
+Une simulation est une expérience numérique. Comme toute expérience, elle doit pouvoir être refaite par quelqu'un d'autre (ou par soi-même dans six mois) et donner \emph{exactement} les mêmes nombres. Trois ingrédients y suffisent.
+
+\paragraph{1. L'environnement de paquets : \texttt{Project.toml} et \texttt{Manifest.toml}.} Le gestionnaire de paquets de Julia, \texttt{Pkg}, associe à chaque projet un fichier \texttt{Project.toml}, qui liste les dépendances directes et leurs versions compatibles (section \texttt{[compat]}), et un fichier \texttt{Manifest.toml}, qui fige la version \emph{exacte} de toutes les dépendances, directes et indirectes. On active l'environnement du projet avec \texttt{julia --project=.}, puis :
+\begin{lstlisting}[language=bash, numbers=none]
+julia --project=. -e 'using Pkg; Pkg.instantiate()'   # installe l'environnement
+julia --project=. -e 'using Pkg; Pkg.add("Distributions")'   # ajoute une dependance
+julia --project=. -e 'using Pkg; Pkg.status()'   # liste les versions utilisees
+\end{lstlisting}
+Une nouvelle version d'un paquet peut modifier un résultat numérique, par exemple si l'algorithme d'échantillonnage d'une loi change : c'est pourquoi on conserve le \texttt{Manifest.toml} d'une étude terminée.
+
+\paragraph{2. Le contrôle de version : git.} Le code, \texttt{Project.toml}, \texttt{Manifest.toml} et les scripts qui produisent chaque tableau ou figure du rapport sont versionnés dans un dépôt git. Un résultat publié se rattache alors à un commit précis (\texttt{git rev-parse HEAD}), et l'on peut le régénérer en revenant à ce commit. Les gros fichiers de sortie (traces de simulation) ne sont pas versionnés : ils doivent pouvoir être recréés à partir du code. Le projet de session est remis sous forme de dépôt git (chapitre~\ref{chap:projet_synthese}).
+
+\paragraph{3. Des générateurs aléatoires explicites et des germes fixés.} Les nombres « aléatoires » d'une simulation sont produits par un algorithme déterministe initialisé par un \emph{germe} (\emph{seed}). Le même germe redonne la même suite. Le germe est écrit dans le code, jamais tiré de l'horloge ; le générateur est passé explicitement en argument aux fonctions qui tirent des nombres, plutôt que d'utiliser un générateur global caché. Nous verrons au chapitre~\ref{chap:rng} pourquoi on utilise en plus un \emph{flux} distinct pour chaque source d'aléa.
+
+\section{Julia pour la simulation}
 
 Créé au MIT par Jeff Bezanson, Stefan Karpinski, Viral B. Shah et Alan Edelman, le langage \textbf{Julia} résout le \og problème des deux langages \fg{} : il combine la syntaxe expressive et interactive de Python ou MATLAB avec des performances d'exécution comparables à celles du C ou du Fortran grâce à la compilation juste-à-temps (\emph{JIT}) via LLVM et à l'inférence de types.
 
@@ -255,9 +215,10 @@ println("Moyenne empirique : ", mean(echantillon))
 Une erreur fréquente en simulation consiste à confondre le taux $\lambda$ et le paramètre d'échelle $\theta = 1/\lambda$. Dans \texttt{Distributions.jl}, le constructeur \texttt{Exponential($\theta$)} prend en argument la \textbf{moyenne} $\theta = \E[X] = 1/\lambda$, de densité $f(x) = \frac{1}{\theta}e^{-x/\theta}$ pour $x \ge 0$. Si un taux d'arrivée vaut $\lambda$ clients par minute, il faut donc écrire \texttt{Exponential(1.0 / lambda)}.
 \end{remarque}
 
-\section{Applications complètes de la méthode de Monte-Carlo}
+\section{Applications de la méthode de Monte-Carlo}
+\label{sec:mc_applications}
 
-Commençons par écrire une fonction générique en Julia permettant de calculer l'estimateur de Monte-Carlo, son erreur standard et son intervalle de confiance de Student à partir d'un vecteur d'observations ou d'une fonction de simulation sans allocation de tableau intermédiaire.
+Écrivons d'abord une fonction générique qui calcule l'estimateur de Monte-Carlo, son erreur standard et son intervalle de confiance. Elle calcule la moyenne et la variance \emph{en une seule passe} avec la récurrence de Welford, sans stocker les $n$ observations : la mémoire utilisée ne dépend pas de $n$, et la récurrence est numériquement stable (contrairement à la formule $\sum Y_i^2 - n\hat\mu_n^2$, qui soustrait deux grands nombres voisins). Le paramètre de type \texttt{F<:Function} permet au compilateur de spécialiser la boucle pour chaque fonction simulée.
 
 \begin{lstlisting}[caption={Fonction générique d'estimation par Monte-Carlo en Julia.}, label={lst:mc_generic}]
 using Random, Statistics, Distributions, RandomDataStreams
@@ -298,56 +259,126 @@ function estimer_mc(f_sim::F, rng::AbstractRNG, n::Int; niveau::Float64=0.95) wh
 end
 \end{lstlisting}
 
-\subsection{Exemple 1 : Estimation géométrique de $\pi$}
+
+\subsection{Exemple 1 : estimation de $\pi$}
 
 \begin{exemple}[Estimation de $\pi$ par tirage dans le carré unité]
-Considérons un quart de disque de rayon $1$ inscrit dans le carré $[0,1]^2$. L'aire du quart de disque vaut $\pi/4$. Si $(U_1, U_2) \sim \mathcal{U}([0,1]^2)$, la variable de Bernoulli $Y = 4 \, \ind_{\{U_1^2 + U_2^2 \le 1\}}$ vérifie :
-\begin{equation}
-    \E[Y] = 4 \, \Prob(U_1^2 + U_2^2 \le 1) = 4 \times \frac{\pi}{4} = \pi, \qquad \Var(Y) = 16 \frac{\pi}{4}\left(1 - \frac{\pi}{4}\right) = \pi(4 - \pi) \approx 2{,}6968.
-\end{equation}
-Pour obtenir une demi-largeur $\Delta_n \le 10^{-3}$ au niveau $95\%$ ($z_{0{,}975} \approx 1{,}96$), le nombre de tirages nécessaire est :
-\[
-    n^* \approx \left(\frac{1{,}96 \times \sqrt{2{,}6968}}{10^{-3}}\right)^2 \approx 10{,}36 \times 10^6 \text{ réplications.}
-\]
+Si $(U_1, U_2)$ est uniforme sur $[0,1]^2$, la variable $Y = 4 \, \ind_{\{U_1^2 + U_2^2 \le 1\}}$ vérifie $\E[Y] = 4 \times \pi/4 = \pi$ et $\Var(Y) = \pi(4 - \pi) \approx 2{,}6968$. Pour une demi-largeur $\Delta_n \le 10^{-3}$ au niveau $95\,\%$, il faut
+$n^* \approx (1{,}96 \times \sqrt{2{,}6968} / 10^{-3})^2 \approx 10{,}4$ millions de tirages : un chiffre exact de plus coûte 100 fois plus cher.
 \end{exemple}
 
-\subsection{Exemple 2 : Tarification d'une option européenne d'achat (Call)}
-
-En finance mathématique sous le modèle de Black-Scholes-Merton, le prix sous la mesure risque-neutre $\mathbb{Q}$ d'un actif sous-jacent à la maturité $T$ s'écrit :
-\begin{equation}
-    S_T = S_0 \exp\left( \left(r - \frac{1}{2}\sigma_v^2\right)T + \sigma_v \sqrt{T} Z \right), \qquad Z \sim \mathcal{N}(0,1),
-\end{equation}
-où $S_0$ est le prix initial, $r$ le taux d'intérêt sans risque et $\sigma_v$ la volatilité. Le prix juste à $t=0$ d'une option d'achat européenne de prix d'exercice (\emph{strike}) $K$ est l'espérance actualisée du gain à maturité :
-\begin{equation}
-    C_0 = \E_{\mathbb{Q}}\Bigl[ e^{-rT} \max(S_T - K, 0) \Bigr].
-\end{equation}
-
-\begin{lstlisting}[caption={Estimation de $\pi$ et tarification d'une option européenne par Monte-Carlo.}, label={lst:mc_pi_option}]
-# 1. Estimation de pi
+\begin{lstlisting}[caption={Estimation de $\pi$ par Monte-Carlo.}, label={lst:mc_pi}]
 sim_pi(rng::AbstractRNG) = (rand(rng)^2 + rand(rng)^2 <= 1.0) ? 4.0 : 0.0
 
 rng = next_stream!(MRG32k3aGen(42))
 res_pi = estimer_mc(sim_pi, rng, 1_000_000)
 println("Estimation de pi : ", round(res_pi.moyenne, digits=5),
         " +/- ", round(res_pi.demi_largeur, digits=5))
-
-# 2. Tarification d'un Call europeen par Monte-Carlo
-function payoff_call_actualise(rng::AbstractRNG, S0::Float64, K::Float64,
-                               r::Float64, sigma_v::Float64, T::Float64)
-    z = randn(rng)
-    ST = S0 * exp((r - 0.5 * sigma_v^2) * T + sigma_v * sqrt(T) * z)
-    return exp(-r * T) * max(ST - K, 0.0)
-end
-
-S0, K, r, sigma_v, T = 100.0, 105.0, 0.05, 0.20, 1.0
-res_call = estimer_mc(rng -> payoff_call_actualise(rng, S0, K, r, sigma_v, T), rng, 500_000)
-println("Prix du Call MC  : ", round(res_call.moyenne, digits=4),
-        " IC 95% = [", round(res_call.ic_inf, digits=4), ", ", round(res_call.ic_sup, digits=4), "]")
 \end{lstlisting}
 
-\subsection{Exemple 3 : Fiabilité et durée de vie d'un réseau en pont de Wheatstone}
+\subsection{Exemple 2 : fiabilité d'un stockage répliqué $k$-sur-$n$}
 
-Considérons un réseau de télécommunications à $5$ liens disposés en pont (Figure~\ref{fig:pont_fiabilite}), reliant une source $A$ à une destination $B$. Le lien $k \in \{1,2,3,4,5\}$ a une durée de vie aléatoire $X_k \sim \mathrm{Weibull}(\alpha_k, \theta_k)$ (ou un état binaire de fonctionnement à un instant fixé).
+Un service de stockage écrit chaque objet sur $n = 5$ disques ; l'objet reste lisible tant qu'au moins $k = 3$ copies sont intactes (quorum de lecture ou code correcteur). Les durées de vie des disques sont indépendantes, de loi de Weibull de forme $1{,}5$ et d'échelle $2000$ heures. On cherche la probabilité $R(t_0)$ que l'objet soit encore lisible à $t_0 = 1000$ heures, sans réparation.
+
+Ce cas simple a une solution exacte, ce qui permet de \textbf{tester} le simulateur avant de l'étendre à des cas sans formule (réparations, pannes corrélées). Chaque disque survit avec la probabilité $p = \Prob(X > t_0)$, et le nombre de disques survivants suit une loi binomiale $\mathrm{Bin}(n, p)$ :
+\begin{equation}
+    R(t_0) = \sum_{j=k}^{n} \binom{n}{j} p^j (1-p)^{n-j} \approx 0{,}8398.
+\end{equation}
+
+\begin{lstlisting}[caption={Fiabilité d'un stockage 3-sur-5 : simulation et valeur exacte.}, label={lst:mc_k_sur_n}]
+function survit_k_sur_n(rng::AbstractRNG, n::Int, k::Int,
+                        loi::ContinuousUnivariateDistribution, t0::Float64)
+    vivants = 0
+    for _ in 1:n
+        vivants += rand(rng, loi) > t0
+    end
+    return vivants >= k ? 1.0 : 0.0
+end
+
+n_rep, k_min, t0 = 5, 3, 1000.0
+loi_disque = Weibull(1.5, 2000.0)
+p_disque = ccdf(loi_disque, t0)          # P(un disque survit a t0)
+R_exact = sum(binomial(n_rep, j) * p_disque^j * (1 - p_disque)^(n_rep - j)
+              for j in k_min:n_rep)
+res = estimer_mc(r -> survit_k_sur_n(r, n_rep, k_min, loi_disque, t0),
+                 next_stream!(MRG32k3aGen(7)), 200_000)
+# R_exact = 0.83980 ; Monte-Carlo : 0.83906 +/- 0.00161
+\end{lstlisting}
+
+\subsection{Exemple 3 : collisions dans une table de hachage}
+
+On insère $n$ clés dans une table de $m$ cases ; une bonne fonction de hachage envoie chaque clé dans une case que l'on modélise comme uniforme et indépendante des autres. La probabilité d'au moins une collision est celle du « paradoxe des anniversaires » :
+\begin{equation}
+    \Prob(\text{collision}) = 1 - \prod_{i=0}^{n-1}\left(1 - \frac{i}{m}\right) \approx 1 - e^{-n^2/(2m)}.
+\end{equation}
+Avec $m = 2^{16} = 65\,536$ cases, il suffit de $n = 300$ clés pour une probabilité d'environ $0{,}496$ : les collisions apparaissent dès que $n$ est de l'ordre de $\sqrt{m}$, bien avant que la table soit pleine. La simulation retrouve cette valeur ($0{,}4977 \pm 0{,}0031$), puis estime une quantité qui n'a pas de formule simple : la \emph{charge maximale} d'une case lorsque $n = m = 1024$, c'est-à-dire la longueur de la plus longue chaîne de collisions, qui borne le pire temps de recherche ($5{,}53 \pm 0{,}01$ clés).
+
+\begin{lstlisting}[caption={Collisions de hachage : le tableau de travail est alloué une seule fois.}, label={lst:mc_hachage}]
+function collision!(rng::AbstractRNG, occupe::BitVector, n_cles::Int)
+    fill!(occupe, false)
+    for _ in 1:n_cles
+        h = rand(rng, 1:length(occupe))
+        occupe[h] && return 1.0      # case deja occupee : collision
+        occupe[h] = true
+    end
+    return 0.0
+end
+
+function charge_max!(rng::AbstractRNG, compte::Vector{Int}, n_cles::Int)
+    fill!(compte, 0)
+    for _ in 1:n_cles
+        compte[rand(rng, 1:length(compte))] += 1
+    end
+    return maximum(compte)
+end
+
+rng = next_stream!(MRG32k3aGen(11))
+occupe = falses(2^16)
+res_coll = estimer_mc(r -> collision!(r, occupe, 300), rng, 100_000)
+compte = zeros(Int, 1024)
+res_max = estimer_mc(r -> charge_max!(r, compte, 1024), rng, 20_000)
+\end{lstlisting}
+
+\noindent Le point d'exclamation de \texttt{collision!} suit la convention Julia : la fonction modifie un de ses arguments (ici le tableau de travail \texttt{occupe}). Réutiliser ce tableau évite d'allouer $65\,536$ booléens à chaque réplication.
+
+\subsection{Exemple 4 : coût d'un algorithme randomisé}
+
+Le quicksort qui choisit son pivot \emph{uniformément au hasard} effectue en moyenne
+\begin{equation}
+    \E[C_n] = 2(n+1)H_n - 4n, \qquad H_n = \sum_{i=1}^n \frac{1}{i},
+\end{equation}
+comparaisons sur un tableau de $n$ éléments distincts, \emph{quel que soit} l'ordre initial ; pour $n = 1000$, $\E[C_n] \approx 10\,986$. Le nombre de comparaisons $C_n$ est une variable aléatoire : Monte-Carlo permet d'estimer sa moyenne, sa dispersion, ou la probabilité de dépasser un budget de temps. Sur $5000$ tris d'un tableau déjà trié (le pire cas du pivot déterministe, qui coûte $n(n-1)/2 \approx 500\,000$ comparaisons), la simulation donne $10\,969 \pm 18$, compatible avec la formule, et un coefficient de variation de $6\,\%$ seulement : le pire cas est extrêmement improbable.
+
+\begin{lstlisting}[caption={Nombre de comparaisons du quicksort randomisé.}, label={lst:mc_quicksort}]
+function nb_comparaisons_qs!(rng::AbstractRNG, v::Vector{Float64}, lo::Int, hi::Int)
+    lo >= hi && return 0
+    p = rand(rng, lo:hi)                    # pivot aleatoire
+    v[p], v[hi] = v[hi], v[p]
+    pivot = v[hi]; i = lo
+    for j in lo:hi-1                        # hi - lo comparaisons
+        if v[j] < pivot
+            v[i], v[j] = v[j], v[i]; i += 1
+        end
+    end
+    v[i], v[hi] = v[hi], v[i]
+    return (hi - lo) + nb_comparaisons_qs!(rng, v, lo, i - 1) +
+                       nb_comparaisons_qs!(rng, v, i + 1, hi)
+end
+
+function essai_qs(rng::AbstractRNG, buf::Vector{Float64})
+    for i in eachindex(buf)
+        buf[i] = i                          # tableau deja trie
+    end
+    return nb_comparaisons_qs!(rng, buf, 1, length(buf))
+end
+
+buf = zeros(1000)
+res_qs = estimer_mc(r -> essai_qs(r, buf), next_stream!(MRG32k3aGen(5)), 5_000)
+\end{lstlisting}
+
+\subsection{Exemple 5 : fiabilité d'un réseau de communication en pont}
+
+Considérons un réseau de télécommunications à $5$ liens disposés en pont (figure~\ref{fig:pont_fiabilite}), reliant une source $A$ à une destination $B$. Le lien $k$ a une durée de vie aléatoire $X_k$ de loi de Weibull. Contrairement à l'exemple~2, la structure n'est ni en série ni en parallèle, et la loi de la durée de vie du réseau n'a pas de forme simple.
 
 \begin{figure}[htbp]
 \centering
@@ -435,6 +466,63 @@ Soit $p = \Prob(\bm{X} \in \mathcal{A})$ une probabilité inconnue que l'on esti
 \end{enumerate}
 \end{exercice}
 
+\begin{exercice}[Estimation d'une probabilité et règle de dimensionnement]
+Soit $p = \Prob(\bm{X} \in \mathcal{A})$ une probabilité inconnue que l'on estime par $\hat{p}_n = \frac{1}{n}\sum_{i=1}^n \ind_{\mathcal{A}}(\bm{X}_i)$.
+\begin{enumerate}
+    \item Justifier que $\Var(\hat{p}_n) = p(1-p)/n$ et que cette variance est au plus $1/(4n)$.
+    \item En déduire une taille d'échantillon $n$ qui garantit une demi-largeur $\Delta_n \le \varepsilon$ au niveau $1-\alpha$ sans rien savoir de $p$.
+    \item On vise maintenant une erreur \emph{relative} $\Delta_n / p \le \varepsilon_{\text{rel}}$ pour un événement rare ($p = 10^{-5}$). Montrer que le nombre de réplications requis croît comme $1/p$ et le calculer pour $\varepsilon_{\text{rel}} = 0{,}10$ et $1-\alpha = 0{,}95$. Le vérifier numériquement sur la probabilité de collision avec $n = 30$ clés et $m = 2^{16}$ cases (le notebook en donne la solution).
+\end{enumerate}
+\end{exercice}
+
+\begin{exercice}[Répartition de charge : le pouvoir de deux choix]
+On place $n = m$ tâches sur $m$ serveurs. La politique \emph{aléatoire} envoie chaque tâche sur un serveur uniforme ; la politique \emph{deux choix} tire deux serveurs au hasard et envoie la tâche au moins chargé des deux.
+\begin{enumerate}
+    \item Adapter la fonction \texttt{charge\_max!} du listing~\ref{lst:mc_hachage} aux deux politiques, sans allocation dans la boucle de réplication.
+    \item Pour $m \in \{2^{8}, 2^{10}, 2^{12}, 2^{14}\}$, estimer l'espérance de la charge maximale avec un intervalle de confiance à $95\,\%$.
+    \item La théorie prédit une croissance en $\ln m / \ln \ln m$ pour la politique aléatoire et en $\ln \ln m / \ln 2$ pour deux choix. Vos estimations sont-elles compatibles avec ces tendances ? Quel est l'intérêt pratique pour un répartiteur de charge ?
+\end{enumerate}
+\end{exercice}
+
+\begin{exercice}[Quicksort : dépassement d'un budget]
+En reprenant le listing~\ref{lst:mc_quicksort}, estimer pour $n = 1000$ la probabilité que le quicksort randomisé dépasse $1{,}2\,\E[C_n]$ comparaisons, avec un intervalle de confiance à $95\,\%$. Combien de réplications faut-il pour estimer cette probabilité avec une erreur relative de $10\,\%$ ? Comparer avec la borne de Markov $\Prob(C_n \ge 1{,}2\,\E[C_n]) \le 1/1{,}2$ : qu'apprend-on ?
+\end{exercice}
+
+\section{Matériel supplémentaire}
+\label{sec:supp-ch01}
+\supplementaire
+
+Les exemples de cette section viennent de la finance et de la gestion des stocks. Ils utilisent exactement les mêmes outils (\texttt{estimer\_mc}, flux aléatoires, intervalles de confiance) que les exemples informatiques du chapitre.
+
+\subsection{Tarification d'une option européenne d'achat}
+
+En finance mathématique sous le modèle de Black-Scholes-Merton, le prix sous la mesure risque-neutre $\mathbb{Q}$ d'un actif sous-jacent à la maturité $T$ s'écrit :
+\begin{equation}
+    S_T = S_0 \exp\left( \left(r - \frac{1}{2}\sigma_v^2\right)T + \sigma_v \sqrt{T} Z \right), \qquad Z \sim \mathcal{N}(0,1),
+\end{equation}
+où $S_0$ est le prix initial, $r$ le taux d'intérêt sans risque et $\sigma_v$ la volatilité. Le prix juste à $t=0$ d'une option d'achat européenne de prix d'exercice (\emph{strike}) $K$ est l'espérance actualisée du gain à maturité :
+\begin{equation}
+    C_0 = \E_{\mathbb{Q}}\Bigl[ e^{-rT} \max(S_T - K, 0) \Bigr].
+\end{equation}
+
+\begin{lstlisting}[caption={Tarification d'une option européenne par Monte-Carlo.}, label={lst:mc_option}]
+function payoff_call_actualise(rng::AbstractRNG, S0::Float64, K::Float64,
+                               r::Float64, sigma_v::Float64, T::Float64)
+    z = randn(rng)
+    ST = S0 * exp((r - 0.5 * sigma_v^2) * T + sigma_v * sqrt(T) * z)
+    return exp(-r * T) * max(ST - K, 0.0)
+end
+
+S0, K, r, sigma_v, T = 100.0, 105.0, 0.05, 0.20, 1.0
+rng = next_stream!(MRG32k3aGen(42))
+res_call = estimer_mc(rng -> payoff_call_actualise(rng, S0, K, r, sigma_v, T), rng, 500_000)
+println("Prix du Call MC  : ", round(res_call.moyenne, digits=4),
+        " IC 95% = [", round(res_call.ic_inf, digits=4), ", ", round(res_call.ic_sup, digits=4), "]")
+\end{lstlisting}
+Le notebook compare l'estimation à la formule exacte de Black-Scholes ($C_0 \approx 8{,}021$).
+
+\subsection*{Exercices supplémentaires}
+
 \begin{exercice}[Problème du vendeur de journaux (\emph{Newsvendor}) par Monte-Carlo]
 Un distributeur commande chaque matin $q \in \N$ exemplaires d'un produit périssable au coût unitaire $c = 8\,\$$. Il les vend au prix unitaire $v = 15\,\$$. La demande quotidienne $D$ est continue ou discrète complexe : elle suit un mélange composé où le nombre de clients $N \sim \mathrm{Poisson}(50)$ et chaque client achète $A_j \sim \mathrm{DiscreteNonParametric}([1,2,3], [0.6, 0.3, 0.1])$ unités. Les invendus en fin de journée sont recyclés à la valeur résiduelle $s = 2\,\$$ l'unité.
 \begin{enumerate}
@@ -451,3 +539,39 @@ Contrairement à l'option européenne standard dont le gain ne dépend que du co
 \]
 Sachant que la dynamique exacte aux pas discrets vérifie $S_{t_k} = S_{t_{k-1}} \exp\bigl((r - \frac{1}{2}\sigma_v^2)\Delta t + \sigma_v \sqrt{\Delta t} Z_k\bigr)$ avec $Z_1, \dots, Z_m \overset{\text{i.i.d.}}{\sim} \mathcal{N}(0,1)$, implémenter en Julia un estimateur de Monte-Carlo du prix actualisé de cette option pour $S_0 = 100$, $K = 100$, $r = 0{,}05$, $\sigma_v = 0{,}25$, $T = 1$ et $m = 52$ semaines. Comparer le prix et la variance de l'estimateur avec ceux du Call européen standard de mêmes paramètres.
 \end{exercice}
+
+\section{Annexe : démonstrations}
+\label{sec:annexe-ch01}
+\annexepreuves
+
+\begin{proof}[Démonstration de la proposition~\ref{prop:mc_moments}]
+Par linéarité de l'espérance et comme les variables $Y_i$ sont identiquement distribuées d'espérance $\mu$, on a :
+\[
+    \E[\hat{\mu}_n] = \E\left[\frac{1}{n}\sum_{i=1}^n Y_i\right] = \frac{1}{n}\sum_{i=1}^n \E[Y_i] = \frac{1}{n}(n\mu) = \mu.
+\]
+Par indépendance mutuelle des réplications $Y_1, \dots, Y_n$, les covariances croisées $\Cov(Y_i, Y_j)$ sont nulles pour $i \neq j$. Ainsi :
+\[
+    \Var(\hat{\mu}_n) = \Var\left(\frac{1}{n}\sum_{i=1}^n Y_i\right) = \frac{1}{n^2} \sum_{i=1}^n \Var(Y_i) = \frac{n\sigma^2}{n^2} = \frac{\sigma^2}{n}.
+\]
+Enfin, la décomposition biais-variance classique donne $\E[(\hat{\mu}_n - \mu)^2] = \Var(\hat{\mu}_n) + (\E[\hat{\mu}_n]-\mu)^2 = \sigma^2/n$.
+\end{proof}
+
+
+\begin{proposition}[Absence de biais de $S_n^2$]
+\label{prop:sn2}
+Pour tout $n \ge 2$, $\E[S_n^2] = \sigma^2$, et $S_n^2$ converge presque sûrement vers $\sigma^2$.
+\end{proposition}
+\begin{proof}[Démonstration de la proposition~\ref{prop:sn2}]
+En écrivant $Y_i - \hat{\mu}_n = (Y_i - \mu) - (\hat{\mu}_n - \mu)$, on développe la somme des carrés :
+\[
+    \sum_{i=1}^n (Y_i - \hat{\mu}_n)^2 = \sum_{i=1}^n (Y_i - \mu)^2 - 2(\hat{\mu}_n - \mu)\sum_{i=1}^n (Y_i - \mu) + n(\hat{\mu}_n - \mu)^2 = \sum_{i=1}^n (Y_i - \mu)^2 - n(\hat{\mu}_n - \mu)^2.
+\]
+En prenant l'espérance et en utilisant $\E[(Y_i - \mu)^2] = \sigma^2$ ainsi que $\E[(\hat{\mu}_n - \mu)^2] = \Var(\hat{\mu}_n) = \sigma^2/n$, il vient :
+\[
+    \E\left[\sum_{i=1}^n (Y_i - \hat{\mu}_n)^2\right] = n\sigma^2 - n\frac{\sigma^2}{n} = (n-1)\sigma^2.
+\]
+En divisant par $n-1$, on obtient $\E[S_n^2] = \sigma^2$. Par ailleurs, la LFGN appliquée à $Y_i^2$ et $Y_i$ entraîne $S_n^2 \xrightarrow{\text{p.s.}} \E[Y_1^2] - (\E[Y_1])^2 = \sigma^2$.
+\end{proof}
+
+
+\paragraph{Remarque sur l'intervalle de confiance.} Puisque $S_n/\sigma \to 1$ presque sûrement, le lemme de Slutsky combiné au théorème~\ref{thm:tcl} montre que $T_n = (\hat{\mu}_n - \mu)/(S_n/\sqrt{n})$ converge en loi vers $\mathcal{N}(0,1)$, d'où le corollaire~\ref{cor:ic_mc}. Si les $Y_i$ sont exactement gaussiens, $T_n$ suit exactement une loi de Student à $n-1$ degrés de liberté, ce qui justifie l'usage du quantile $t_{n-1,1-\alpha/2}$ pour $n$ modéré.
