@@ -16,6 +16,7 @@ Conventions du matériel :
 .
 ├── Project.toml                 # Environnement Julia reproductible
 ├── Makefile                     # Compilation LaTeX (syllabus, notes, slides)
+├── donnees/                     # Données des TP (journal d'accès du TP 2) et script générateur
 ├── plan_de_cours/
 │   └── syllabus.tex             # Plan de cours officiel (LaTeX)
 ├── notes/
