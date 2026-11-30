@@ -181,17 +181,17 @@
 
 % Frame 11
 \begin{frame}{Exemple numérique de la procédure de Rinott}
-    Comparaison de $k = 4$ politiques de gestion de stock ($n_0 = 15$, $1-\alpha = 0{,}95$, $\delta^* = 2{,}0$~k\$, constante de Rinott $h(4, 14, 0{,}95) = 3{,}078$) :
+    Comparaison de $k = 4$ politiques de gestion de stock ($n_0 = 15$, $1-\alpha = 0{,}95$, $\delta^* = 2{,}0$~k\$, constante de Rinott $h(4, 14, 0{,}95) \approx 3{,}285$) :
     \begin{table}
         \centering
         \begin{tabular}{@{}cccccc@{}}
             \toprule
             \textbf{Système $i$} & $\bar{Y}_i(15)$ & $S_i(15)$ & $\left(\dfrac{h S_i(15)}{\delta^*}\right)^2$ & \textbf{Total $N_i$} & \textbf{Ajout $N_i - n_0$} \\
             \midrule
-            1 & $48{,}2$ & $3{,}10$ & $22{,}77$ & $23$ & $8$ \\
-            2 & $44{,}5$ & $5{,}40$ & $69{,}07$ & $70$ & $55$ \\
-            3 & $51{,}0$ & $2{,}00$ & $9{,}47$  & $15$ & $0$ \\
-            4 & $45{,}1$ & $4{,}20$ & $41{,}78$ & $42$ & $27$ \\
+            1 & $48{,}2$ & $3{,}10$ & $25{,}93$ & $26$ & $11$ \\
+            2 & $44{,}5$ & $5{,}40$ & $78{,}67$ & $79$ & $64$ \\
+            3 & $51{,}0$ & $2{,}00$ & $10{,}79$ & $15$ & $0$ \\
+            4 & $45{,}1$ & $4{,}20$ & $47{,}59$ & $48$ & $33$ \\
             \bottomrule
         \end{tabular}
     \end{table}
@@ -219,10 +219,16 @@
 % Frame 13
 \begin{frame}[fragile]{Implémentation Julia de la procédure de Rinott}
 \begin{lstlisting}
+# simuler_sys(i, rng) : une replication du systeme i sur le flux rng
 function rinott_selection(simuler_sys::Function, k::Int, n0::Int,
-                          delta_star::Float64, h::Float64)
+                          delta_star::Float64, h::Float64; germe::Int = 2027)
+    # Un flux MRG32k3a par systeme ; un sous-flux par replication
+    flux = next_stream!(MRG32k3aGen(germe), k)
+    function repliquer(i)
+        y = simuler_sys(i, flux[i]); next_substream!(flux[i]); y
+    end
     # Etape 1 : echantillon pilote de taille n0 pour chaque systeme i
-    Y_pilote = [ [simuler_sys(i, 10_000 * i + r) for r in 1:n0] for i in 1:k ]
+    Y_pilote = [ [repliquer(i) for r in 1:n0] for i in 1:k ]
     S2 = [ var(Y_pilote[i]) for i in 1:k ]
 
     # Tailles totales d'echantillon N_i
@@ -233,7 +239,7 @@ function rinott_selection(simuler_sys::Function, k::Int, n0::Int,
     for i in 1:k
         somme = sum(Y_pilote[i])
         for r in (n0 + 1):N[i]
-            somme += simuler_sys(i, 10_000 * i + r)
+            somme += repliquer(i)
         end
         moyennes[i] = somme / N[i]
     end
@@ -292,7 +298,7 @@ end
     \vspace{0.3cm}
     \begin{itemize}
         \item L'effet d'interaction $\hat{e}_{12} = \frac{1}{2^{k-1}} \sum_{m=1}^{2^k} (x_{m1} x_{m2}) \bar{Y}_m$ mesure le défaut de parallélisme.
-        \item En exécutant $R$ réplications du plan $2^k$ avec CRN (même semence par réplication $r$ sur les $2^k$ sommets), la variance des effets estimés $\hat{e}_j$ et $\hat{e}_{jl}$ est considérablement réduite.
+        \item En exécutant $R$ réplications du plan $2^k$ avec CRN (même sous-flux par réplication $r$ sur les $2^k$ sommets), la variance des effets estimés $\hat{e}_j$ et $\hat{e}_{jl}$ est considérablement réduite.
     \end{itemize}
 \end{frame}
 
@@ -314,18 +320,19 @@ end
 
 % Frame 17
 \begin{frame}[fragile]{Parallélisation multi-fils (\texttt{Threads.@threads}) sous \texttt{ConcurrentSim.jl}}
-    \textbf{Règle d'or :} aucune structure mutable (\texttt{Simulation}, \texttt{Resource}, \texttt{Xoshiro}) ne doit être partagée entre les fils d'exécution. Indexer la semence par $(m, r)$, \emph{jamais} par \texttt{threadid()} !
+    \textbf{Règle d'or :} aucune structure mutable (\texttt{Simulation}, \texttt{Resource}, flux aléatoire) ne doit être partagée entre les fils d'exécution. Distribuer les flux \emph{avant} la boucle et les indexer par la réplication $r$, \emph{jamais} par \texttt{threadid()} !
 \begin{lstlisting}
-using Base.Threads, Random, Statistics
+using Base.Threads, Random, Statistics, RandomDataStreams
 
-function executer_plan_parallele(points, R::Int)
+function executer_plan_parallele(points, R::Int; germe::Int = 2028)
     M = length(points)
     Y = zeros(M, R)
+    flux_rep = next_stream!(MRG32k3aGen(germe), R)  # sequentiel, avant @threads
     @threads for job in 1:(M * R)
         m = mod(job - 1, M) + 1
         r = div(job - 1, M) + 1
-        # Semence deterministe par replication r -> CRN entre les M points !
-        rng_local = Xoshiro(100_000 + r)
+        # Copie du flux r rembobinee -> CRN entre les M points, sans partage
+        rng_local = reset_stream!(copy(flux_rep[r]))
         Y[m, r] = simuler_configuration(points[m], rng_local)
     end
     return vec(mean(Y, dims=2)), Y
@@ -339,7 +346,7 @@ end
         \item \textbf{Deux systèmes ($k=2$) :} privilégier l'intervalle de Student sur les différences appariées $D_r = Y_{1r} - Y_{2r}$ couplées par nombres aléatoires communs (CRN) ; utiliser Welch-Satterthwaite si les réplications sont indépendantes.
         \item \textbf{Plusieurs systèmes ($k \ge 3$) :} contrôler le risque global d'erreur par l'inégalité de Boole-Bonferroni ($\alpha/C$) lorsque $C$ est petit.
         \item \textbf{Sélection du meilleur système (R\&S) :} formuler une zone d'indifférence $\delta^* > 0$ et appliquer la procédure à deux étapes de Rinott (indépendante) ou l'élimination séquentielle de Kim-Nelson (compatible CRN).
-        \item \textbf{Plans d'expériences :} utiliser les plans orthogonaux $2^k$ et $2^{k-p}$ pour estimer les effets principaux et les interactions, en parallélisant les réplications avec \texttt{Threads.@threads} et des générateurs \texttt{Xoshiro} dédiés par tâche.
+        \item \textbf{Plans d'expériences :} utiliser les plans orthogonaux $2^k$ et $2^{k-p}$ pour estimer les effets principaux et les interactions, en parallélisant les réplications avec \texttt{Threads.@threads} et des flux \texttt{MRG32k3a} distribués par réplication (\texttt{next\_stream!(gen, R)}).
     \end{itemize}
 \end{frame}
 

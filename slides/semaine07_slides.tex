@@ -194,7 +194,7 @@
                 \begin{itemize}
                     \item \textbf{Consistant}, \textbf{invariant} par reparamétrisation et \textbf{asymptotiquement efficace} (atteint la borne de Cramér-Rao $\bm{I}(\bm{\theta})^{-1}$).
                 \end{itemize}
-            \end{block}
+            \end{exampleblock}
         \end{column}
     \end{columns}
 \end{frame}
@@ -362,7 +362,7 @@
 %------------------------------------------------------------------------------
 \begin{frame}[fragile]{Ajustement MLE et sélection de modèle avec \texttt{Distributions.jl}}
 \begin{lstlisting}
-using Distributions, Random, Printf
+using Distributions, Random, RandomDataStreams, Printf
 
 function stats_ks_ad(ech::Vector{Float64}, loi::ContinuousUnivariateDistribution)
     x = sort(ech)
@@ -374,7 +374,7 @@ function stats_ks_ad(ech::Vector{Float64}, loi::ContinuousUnivariateDistribution
     return ks, ad
 end
 
-donnees = rand(Xoshiro(2026), Weibull(1.8, 12.5), 400)
+donnees = rand(next_stream!(MRG32k3aGen(2026)), Weibull(1.8, 12.5), 400)
 for (nom, Famille, p) in [("Exp", Exponential, 1), ("Gamma", Gamma, 2),
                           ("Weibull", Weibull, 2), ("LogNormal", LogNormal, 2)]
     loi = fit_mle(Famille, donnees)
@@ -391,7 +391,7 @@ end
 \begin{frame}[fragile]{Impact du choix de la loi d'entrée dans \texttt{ConcurrentSim.jl}}
     Formule de Pollaczek-Khinchine ($M/G/1$) : $W_q = \dfrac{\rho\,\E[S]}{2(1-\rho)}(1 + \mathrm{CV}_S^2)$. Ignorer $\mathrm{CV}_S$ fausse $W_q$ !
 \begin{lstlisting}
-using ConcurrentSim, ResumableFunctions, Random, Distributions, Printf
+using ConcurrentSim, ResumableFunctions, Random, RandomDataStreams, Distributions, Printf
 
 @resumable function client_mg1(sim::Simulation, srv::Resource, rng::AbstractRNG,
                                loi_s::Distribution, att::Vector{Float64})
@@ -411,6 +411,7 @@ end
     end
 end
 # Même moyenne E[S] = 4.0 min, mais CV^2 = 1.0 (Exp) vs CV^2 = 0.25 (Gamma(4, 1))
+# Flux dédiés : gen = MRG32k3aGen(2026); rng_a, rng_s = next_stream!(gen), next_stream!(gen)
 \end{lstlisting}
 \end{frame}
 

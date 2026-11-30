@@ -34,7 +34,7 @@
 % Définition du langage Julia pour listings
 \lstdefinelanguage{Julia}{
     morekeywords=[1]{abstract,break,case,catch,const,continue,do,else,elseif,end,export,false,for,function,immutable,import,importall,if,in,macro,module,mutable,otherwise,quote,return,switch,true,try,type,typealias,using,while,struct,where,begin,let,local,global},
-    morekeywords=[2]{@resumable,@yield,@process,@threads,@assert,Simulation,Resource,PriorityResource,Container,Store,Process,AbstractRNG,Xoshiro,Distribution,Exponential,Normal,Uniform,Gamma,Poisson,DiscreteNonParametric,request,release,timeout,now,run,put,get,cancel,interrupt,state,fit_mle},
+    morekeywords=[2]{@resumable,@yield,@process,@threads,@assert,Simulation,Resource,Container,Store,QueueStore,Process,AbstractRNG,MRG32k3a,MRG32k3aGen,next_stream!,next_substream!,reset_stream!,reset_substream!,Distribution,Exponential,Normal,Uniform,Gamma,Poisson,DiscreteNonParametric,request,release,timeout,now,run,put!,take!,cancel,interrupt,state,fit_mle},
     sensitive=true,
     morecomment=[l]{\#},
     morecomment=[n]{\#=}{=\#},

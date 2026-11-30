@@ -17,7 +17,7 @@
 \begin{frame}{Objectifs et plan de la séance}
     \begin{block}{Objectifs d'apprentissage de la Semaine 4}
         \begin{itemize}
-            \item Modéliser des points de congestion à capacité finie avec \texttt{Resource} et des files à priorités avec \texttt{PriorityResource}.
+            \item Modéliser des points de congestion à capacité finie avec \texttt{Resource} et des files à priorités avec \texttt{request(res; priority = p)}.
             \item Vérifier analytiquement un simulateur à priorités grâce à la formule de conservation de Cobham.
             \item Implémenter des pannes et des préemptions de tâches en cours via \texttt{interrupt} et \texttt{InterruptException}.
             \item Modéliser des flux de matière continue (\texttt{Container}) et des stocks d'objets typés et filtrables (\texttt{Store\{T\}}).
@@ -57,13 +57,13 @@
 
 @resumable function patient(sim::Environment, medecin::Resource, code_triage::Int, soin::Float64)
     # code_triage = 1 (Critique), 2 (Urgent), 3 (Standard)
-    @yield request(medecin, priority = code_triage)
+    @yield request(medecin; priority = code_triage)
     @yield timeout(sim, soin)
     @yield release(medecin)
 end
 \end{lstlisting}
     \begin{alertblock}{Priorité non préemptive (\emph{Head-of-Line})}
-        Le mot-clé \texttt{priority} dans \texttt{request} agit sur l'ordre d'attente dans \texttt{put\_queue}, mais n'interrompt pas un patient de classe 3 déjà en cours de soin.
+        Le mot-clé \texttt{priority} dans \texttt{request} agit sur l'ordre d'attente dans \texttt{put\_queue}, mais n'interrompt pas un patient de classe 3 déjà en cours de soin. Il n'y a pas de type \og ressource prioritaire\fg{} distinct, ni de préemption intégrée : la préemption se programme avec \texttt{interrupt}.
     \end{alertblock}
 \end{frame}
 
@@ -115,7 +115,7 @@ end
         \[
             \texttt{@yield interrupt(proc, cause)}
         \]
-        \item Cela planifie immédiatement (à $\texttt{now(sim)}$ avec \texttt{priority=true}) l'injection d'une exception \texttt{ConcurrentSim.InterruptException} au point exact du \texttt{@yield} où \texttt{proc} était suspendu !
+        \item Cela planifie immédiatement (à $\texttt{now(sim)}$, priorité maximale \texttt{typemax(Int)}) l'injection d'une exception \texttt{ConcurrentSim.InterruptException} au point exact du \texttt{@yield} où \texttt{proc} était suspendu !
     \end{itemize}
 \end{frame}
 
@@ -146,21 +146,19 @@ end
 @resumable function usinage_piece(sim::Environment, atelier::Atelier, duree_nominale::Float64)
     t_restant = duree_nominale
     while t_restant > 1e-9
-        t_debut = now(sim)
+        t_debut = now(sim); interrompu = false
         try
             @yield timeout(sim, t_restant)
             t_restant = 0.0 # Usinage termine normalement sans interruption
         catch err
-            if err isa ConcurrentSim.InterruptException
-                # 1. Soustraire le travail deja realise avant la panne
-                t_restant -= (now(sim) - t_debut)
-                println("[t = ", now(sim), "] Interruption (", err.cause, "), reste = ", t_restant)
-                # 2. Attendre la fin de la reparation avant de reprendre la boucle
-                @yield atelier.fin_reparation
-            else
-                rethrow(err)
-            end
+            err isa ConcurrentSim.InterruptException || rethrow(err)
+            # 1. Soustraire le travail deja realise avant la panne
+            t_restant -= (now(sim) - t_debut)
+            println("[t = ", now(sim), "] Interruption (", err.cause, "), reste = ", t_restant)
+            interrompu = true  # @yield INTERDIT dans un bloc catch (@resumable)
         end
+        # 2. Attendre la fin de la reparation avant de reprendre la boucle
+        interrompu && @yield atelier.fin_reparation
     end
 end
 \end{lstlisting}
@@ -170,10 +168,10 @@ end
 \begin{frame}[fragile]{Processus générateur de pannes et réparation}
 \begin{lstlisting}
 @resumable function processus_pannes(sim::Environment, atelier::Atelier,
-                                     rng::AbstractRNG, mttf::Float64, mttr::Float64)
-    while true
+                                     flux_pannes, flux_rep, mttf::Float64, mttr::Float64)
+    while true   # flux distincts : instants de panne et durees de reparation
         # 1. Attendre la prochaine panne (Time To Failure)
-        @yield timeout(sim, rand(rng, Exponential(mttf)))
+        @yield timeout(sim, rand(flux_pannes, Exponential(mttf)))
 
         if !atelier.en_panne && atelier.proc_machine !== nothing
             atelier.en_panne = true
@@ -183,7 +181,7 @@ end
             @yield interrupt(atelier.proc_machine, "Defaut hydraulique")
 
             # 3. Duree de reparation (Time To Repair)
-            @yield timeout(sim, rand(rng, Exponential(mttr)))
+            @yield timeout(sim, rand(flux_rep, Exponential(mttr)))
 
             # 4. Signaler la remise en service
             atelier.en_panne = false
@@ -207,9 +205,9 @@ end
             \midrule
             \texttt{Resource} & Jetons discrets & \texttt{request} & \texttt{release} & Serveurs, médecins, machines (empruntés puis rendus par le même processus). \\
             \addlinespace
-            \texttt{Container} & Quantité continue ou discrète & \texttt{put(c, q)} & \texttt{get(c, q)} & Cuve de carburant, batterie (kWh), silo de grain, trésorerie. \\
+            \texttt{Container} & Quantité continue ou discrète & \texttt{put!(c, q)} & \texttt{get(c, q)} & Cuve de carburant, batterie (kWh), silo de grain, trésorerie. \\
             \addlinespace
-            \texttt{Store\{T\}} & Objets typés \texttt{item::T} & \texttt{put(s, x)} & \texttt{get(s, [f])} & Entrepôt de colis, convoyeur de pièces, file de messages typés. \\
+            \texttt{Store\{T\}} & Objets typés \texttt{item::T} & \texttt{put!(s, x)} & \texttt{take!(s, [f])} & Entrepôt de colis, file de messages typés (sans ordre ; \texttt{QueueStore\{T\}} pour FIFO). \\
             \bottomrule
         \end{tabularx}
     \end{table}
@@ -227,7 +225,7 @@ cuve = Container(sim, 2000.0; level = 500.0)
 
 # Processus producteur (ex. camion-citerne de reapprovisionnement) :
 # Bloque automatiquement si cuve.level + volume_livre > cuve.capacity !
-@yield put(cuve, volume_livre)
+@yield put!(cuve, volume_livre)
 \end{lstlisting}
     \begin{itemize}
         \item Permet de modéliser naturellement les phénomènes de \textbf{pénurie} (\emph{starvation}, réservoir vide) et de \textbf{blocage amont} (\emph{blocking}, réservoir plein).
@@ -236,7 +234,7 @@ cuve = Container(sim, 2000.0; level = 500.0)
 
 % Slide 13
 \begin{frame}[fragile]{Magasins d'objets typés et filtrage par prédicat : \texttt{Store\{T\}}}
-    Un \texttt{Store\{T\}} stocke de vraies instances Julia de type \texttt{T} et autorise l'extraction sélective :
+    Un \texttt{Store\{T\}} stocke de vraies instances Julia de type \texttt{T}, \textbf{sans ordre garanti}, et autorise l'extraction sélective (\texttt{QueueStore\{T\}} : FIFO, sans filtre) :
 \begin{lstlisting}
 struct Colis
     id::Int
@@ -247,10 +245,10 @@ end
 entrepot = Store{Colis}(sim; capacity = UInt(50))
 
 # Le producteur depose un colis :
-@yield put(entrepot, Colis(101, :Quebec, true))
+@yield put!(entrepot, Colis(101, :Quebec, true))
 
 # Un camion pour Quebec extrait UNIQUEMENT un colis qui lui est destine :
-colis_choisi = @yield get(entrepot, c -> c.destination == :Quebec)
+colis_choisi = @yield take!(entrepot, c -> c.destination == :Quebec)
 \end{lstlisting}
 \end{frame}
 
@@ -264,11 +262,11 @@ colis_choisi = @yield get(entrepot, c -> c.destination == :Quebec)
         arr/.style={-{Stealth[length=2.2mm]}, thick, draw=bleuUni}
     ]
         \node[mach] (m1) {Machine $M_1$\\($\mu_1$)};
-        \node[buf, right=1.8cm of m1] (st) {Tampon \texttt{Store}\\(Capacité $B$)};
+        \node[buf, right=1.8cm of m1] (st) {Tampon \texttt{QueueStore}\\(Capacité $B$)};
         \node[mach, right=1.8cm of st] (m2) {Machine $M_2$\\($\mu_2$)};
 
-        \draw[arr] (m1) -- node[above, font=\scriptsize] {\texttt{put(tampon, p)}} node[below, font=\scriptsize, briqueChaine] {Bloquée si $N=B$} (st);
-        \draw[arr] (st) -- node[above, font=\scriptsize] {\texttt{get(tampon)}} node[below, font=\scriptsize, briqueChaine] {Affamée si $N=0$} (m2);
+        \draw[arr] (m1) -- node[above, font=\scriptsize] {\texttt{put!(tampon, p)}} node[below, font=\scriptsize, briqueChaine] {Bloquée si $N=B$} (st);
+        \draw[arr] (st) -- node[above, font=\scriptsize] {\texttt{take!(tampon)}} node[below, font=\scriptsize, briqueChaine] {Affamée si $N=0$} (m2);
     \end{tikzpicture}
     \vspace{0.3cm}
     \begin{itemize}
@@ -280,7 +278,7 @@ colis_choisi = @yield get(entrepot, c -> c.destination == :Quebec)
 % Slide 15
 \begin{frame}[fragile]{Implémentation du blocage après service (\emph{Blocking After Service})}
 \begin{lstlisting}
-@resumable function machine_amont(sim::Environment, tampon::Store{Int},
+@resumable function machine_amont(sim::Environment, tampon::QueueStore{Int},
                                   rng::AbstractRNG, loi_usinage::Distribution,
                                   temps_bloque::Base.RefValue{Float64})
     id_piece = 0
@@ -291,7 +289,7 @@ colis_choisi = @yield get(entrepot, c -> c.destination == :Quebec)
 
         # 2. Tentative de depot dans le tampon aval (bloque M1 si tampon plein !)
         t_fin_usinage = now(sim)
-        @yield put(tampon, id_piece)
+        @yield put!(tampon, id_piece)
         temps_bloque[] += (now(sim) - t_fin_usinage)
     end
 end

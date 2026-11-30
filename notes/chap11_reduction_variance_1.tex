@@ -248,7 +248,8 @@ Supposons que l'on veuille estimer la probabilité $p = \Prob(W_q > x)$ que le t
 Le listing suivant met en \oe{}uvre et compare sur une file $M/G/1$ (horizon fini de $T = 200$ unités de temps) quatre méthodes : Monte-Carlo standard, variables antithétiques, variables de contrôle (sur la moyenne des temps de service et des temps inter-arrivées) et Monte-Carlo conditionnel.
 
 \begin{lstlisting}[caption={Comparaison des facteurs de réduction de variance (AV, CV et CMC) avec \texttt{ConcurrentSim.jl}.}]
-using ConcurrentSim, ResumableFunctions, Distributions, Random, Statistics, LinearAlgebra
+using ConcurrentSim, ResumableFunctions, RandomDataStreams
+using Distributions, Random, Statistics, LinearAlgebra
 
 # Simulation d'une trajectoire M/G/1 utilisant l'inversion F^{-1}(u)
 # Si antithetic == true, utilise (1 - u) pour chaque tirage uniforme.
@@ -282,11 +283,10 @@ end
     end
 end
 
+# rng_a, rng_s : deux flux separes (arrivees, services) pour garantir la
+# synchronisation exacte des u_i entre une trajectoire et son antithetique.
 function run_one_path(dist_a::Distribution, dist_s::Distribution, T::Float64,
-                      seed::Int; antithetic::Bool = false)
-    # Deux generateurs separes pour garantir la synchronisation exacte des u_i
-    rng_a = Xoshiro(seed)
-    rng_s = Xoshiro(seed + 1_000_000)
+                      rng_a::AbstractRNG, rng_s::AbstractRNG; antithetic::Bool = false)
     sim = Simulation()
     srv = Resource(sim, 1)
     waits = Float64[]
@@ -301,22 +301,33 @@ function run_one_path(dist_a::Distribution, dist_s::Distribution, T::Float64,
     return (Y = y, C_serv = c_serv, C_arr = c_arr)
 end
 
-function compare_vrt_mg1(R_pairs::Int = 500, T::Float64 = 300.0)
+function compare_vrt_mg1(R_pairs::Int = 500, T::Float64 = 300.0; germe::Int = 2027)
     dist_a = Exponential(1.0 / 0.8)    # lambda = 0.8, E[A] = 1.25
     dist_s = Gamma(2.0, 0.5)           # E[S] = 1.0, rho = 0.8
     mu_c_s = mean(dist_s)
     mu_c_a = mean(dist_a)
+    gen = MRG32k3aGen(germe)
 
-    # 1. Monte-Carlo Standard (2 * R_pairs replications independantes)
-    mc_out = [run_one_path(dist_a, dist_s, T, 10_000 + r) for r in 1:(2 * R_pairs)]
+    # 1. Monte-Carlo Standard (2 * R_pairs replications independantes) :
+    #    la replication r utilise le sous-flux r de chaque flux.
+    fa, fs = next_stream!(gen), next_stream!(gen)
+    mc_out = map(1:(2 * R_pairs)) do r
+        o = run_one_path(dist_a, dist_s, T, fa, fs)
+        next_substream!(fa); next_substream!(fs)
+        o
+    end
     Y_mc = [o.Y for o in mc_out]
     var_mc_mean = var(Y_mc) / (2 * R_pairs)
 
-    # 2. Variables Antithetiques (R_pairs paires couplees)
+    # 2. Variables Antithetiques (R_pairs paires couplees) : la trajectoire
+    #    antithetique rejoue le meme sous-flux, avec 1 - u au lieu de u.
+    fa, fs = next_stream!(gen), next_stream!(gen)
     Z_av = zeros(Float64, R_pairs)
     for r in 1:R_pairs
-        o1 = run_one_path(dist_a, dist_s, T, 50_000 + r; antithetic = false)
-        o2 = run_one_path(dist_a, dist_s, T, 50_000 + r; antithetic = true)
+        o1 = run_one_path(dist_a, dist_s, T, fa, fs; antithetic = false)
+        reset_substream!(fa); reset_substream!(fs)
+        o2 = run_one_path(dist_a, dist_s, T, fa, fs; antithetic = true)
+        next_substream!(fa); next_substream!(fs)
         Z_av[r] = 0.5 * (o1.Y + o2.Y)
     end
     var_av_mean = var(Z_av) / R_pairs

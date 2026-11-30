@@ -179,16 +179,17 @@
 % Slide 7
 \begin{frame}[fragile]{Implémentation des moniteurs en Julia}
 \begin{lstlisting}
-mutable struct DiscreteTally
-    n::Int; sum_y::Float64; sum_sq::Float64
+mutable struct DiscreteTally              # récurrence de Welford
+    n::Int; mean::Float64; m2::Float64
     DiscreteTally() = new(0, 0.0, 0.0)
 end
 
 function record!(m::DiscreteTally, y::Real)
-    m.n += 1; yf = Float64(y)
-    m.sum_y += yf; m.sum_sq += yf^2
+    m.n += 1; yf = Float64(y); delta = yf - m.mean
+    m.mean += delta / m.n; m.m2 += delta * (yf - m.mean)
 end
-mean_value(m::DiscreteTally) = m.n > 0 ? m.sum_y / m.n : NaN
+mean_value(m::DiscreteTally) = m.n > 0 ? m.mean : NaN
+var_value(m::DiscreteTally) = m.n > 1 ? m.m2 / (m.n - 1) : NaN
 
 mutable struct TimeWeightedMonitor
     start_time::Float64; last_time::Float64; last_val::Float64; area::Float64
@@ -405,7 +406,7 @@ end
 \begin{frame}[fragile]{Instrumentation complète d'une file $M/G/1$ dans \texttt{ConcurrentSim.jl}}
 \begin{lstlisting}
 @resumable function client_mg1(sim::Simulation, server::Resource,
-                               dist_serv::Distribution, rng::AbstractRNG, m::MG1Metrics)
+                               dist_serv::Distribution, rng_srv::AbstractRNG, m::MG1Metrics)
     t_arr = now(sim)
     m.arrivals += 1; m.in_queue += 1
     update!(m.queue_mon, t_arr, m.in_queue)
@@ -418,7 +419,7 @@ end
     update!(m.busy_mon, t_start, m.in_service)
     record!(m.wait_tally, t_start - t_arr)
 
-    @yield timeout(sim, rand(rng, dist_serv))
+    @yield timeout(sim, rand(rng_srv, dist_serv))
 
     t_dep = now(sim)
     m.in_service -= 1; m.departures += 1
@@ -435,23 +436,24 @@ end
 using Test
 
 @testset "Verification et Validation M/G/1" begin
-    lambda = 0.75
-    dist_s = Gamma(3.0, 1.0 / 3.0) # E[S] = 1.0, C_S^2 = 1/3
-    T = 200_000.0
-    m = run_mg1(lambda, dist_s, T, 2026)
+    lambda, dist_s = 0.75, Gamma(3.0, 1.0 / 3.0)  # E[S] = 1, C_S^2 = 1/3
+    T, R = 50_000.0, 10
+    reps = replicate_mg1(lambda, dist_s, T, R)  # sous-flux 1..R (voir notes)
     th = pk_theoretical(lambda, dist_s)
+    wq = [mean_value(m.wait_tally) for m in reps]
+    lq = [time_average(m.queue_mon, T) for m in reps]
 
-    lq_sim = time_average(m.queue_mon, T)
-    wq_sim = mean_value(m.wait_tally)
-    lambda_obs = m.departures / T
-
-    # 1. Verification de l'invariant de conservation des entites
-    @test m.arrivals == m.departures + m.in_queue + m.in_service
-    # 2. Verification de la loi de Little sur la trajectoire
-    @test isapprox(lq_sim, lambda_obs * wq_sim, rtol = 0.01)
-    # 3. Validation contre la formule de Pollaczek-Khinchine
-    @test isapprox(wq_sim, th.Wq, rtol = 0.03)
-    @test isapprox(lq_sim, th.Lq, rtol = 0.03)
+    for (m, w, l) in zip(reps, wq, lq)
+        # 1. Verification : conservation des entites (exacte)
+        @test m.arrivals == m.departures + m.in_queue + m.in_service
+        # 2. Verification : loi de Little sur chaque trajectoire
+        @test isapprox(l, (m.departures / T) * w, rtol = 0.01)
+    end
+    # 3. Validation : P-K dans l'IC a 99 % des R replications
+    for (z, cible) in ((wq, th.Wq), (lq, th.Lq))
+        lo, hi = student_ci(z; alpha = 0.01)
+        @test lo <= cible <= hi
+    end
 end
 \end{lstlisting}
 \end{frame}

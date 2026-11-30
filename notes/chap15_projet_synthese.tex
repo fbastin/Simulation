@@ -53,7 +53,7 @@ Récapitulons les points de vigilance essentiels associés à chacune de ces ét
     \item \textbf{Formulation du problème et indicateurs (KPI) :} définir sans ambiguïté le périmètre du système, les variables de décision contrôlables $x \in \mathcal{X}$, et les métriques d'évaluation. Un décideur ne se contente presque jamais d'une simple moyenne $\E[W]$ : il importe de suivre également des quantiles (ex.\ le $90^{\text{e}}$ centile du temps d'attente) et des probabilités de dépassement de seuil $\Prob(W > \tau)$.
     \item \textbf{Collecte des données et modélisation des entrées (Chapitres~5 à~7) :} identifier les sources d'aléa indépendantes, ajuster des lois paramétriques par maximum de vraisemblance (\texttt{fit\_mle} de \texttt{Distributions.jl}), valider l'ajustement par des graphiques Q-Q et des tests de Kolmogorov-Smirnov, et modéliser explicitement la non-stationnarité temporelle des arrivées par des processus de Poisson non homogènes (NHPP).
     \item \textbf{Modèle conceptuel (Chapitre~2) :} choisir le bon niveau de granularité. Un modèle inutilement détaillé rallonge le temps d'exécution et complique la validation sans améliorer la décision.
-    \item \textbf{Architecture logicielle sous \texttt{ConcurrentSim.jl} (Chapitres~3, 4 et~8) :} isoler strictement les structures immuables de paramètres, l'état dynamique du simulateur et les collecteurs statistiques (moyennes pondérées dans le temps $\int_0^T Q(t)\dd t / T$ vs moyennes discrètes par client). Attribuer un flux de nombres aléatoires \texttt{Xoshiro} dédié à chaque source d'aléa physique (arrivées, services, pannes, routage).
+    \item \textbf{Architecture logicielle sous \texttt{ConcurrentSim.jl} (Chapitres~3, 4 et~8) :} isoler strictement les structures immuables de paramètres, l'état dynamique du simulateur et les collecteurs statistiques (moyennes pondérées dans le temps $\int_0^T Q(t)\dd t / T$ vs moyennes discrètes par client). Attribuer un flux \texttt{MRG32k3a} dédié (\texttt{RandomDataStreams.jl}) à chaque source d'aléa physique (arrivées, services, pannes, routage), et un sous-flux par réplication.
     \item \textbf{Vérification et validation (Chapitre~9) :} vérifier le programme par des cas limites déterministes, par la loi de conservation de Little ($L = \lambda_{\text{eff}} W$) et par comparaison avec les formules exactes des files $M/M/c$ lorsque les lois sont exponentielles ; valider le modèle face aux données historiques du système existant.
     \item \textbf{Analyse des sorties et réduction de la variance (Chapitres~10 à~12) :} distinguer clairement les simulations à horizon fini (réplications indépendantes) des simulations en régime stationnaire (élimination du biais d'initialisation par la procédure graphique de Welch et méthode des moyennes par lots). Exploiter systématiquement les nombres aléatoires communs (CRN) lors de la comparaison de configurations et les variables de contrôle (comme la charge empirique des tirages d'entrée) pour resserrer les intervalles de confiance.
     \item \textbf{Comparaison, sélection et optimisation (Chapitres~13 et~14) :} appliquer la correction de Bonferroni ou les procédures de sélection (Rinott, Kim-Nelson) pour un petit nombre d'alternatives, les plans factoriels $2^k$ pour quantifier les effets principaux et les interactions, et les méthodes SAA ou d'approximation stochastique (Robbins-Monro avec IPA ou fonction de score) pour optimiser les paramètres continus ou discrets.
@@ -75,8 +75,8 @@ avec $\lambda_0 = 12{,}0$~patients/h, $A_1 = 6{,}0$~patients/h et $A_2 = 2{,}5$~
 À son arrivée à l'instant $t$, chaque patient est classé selon trois niveaux de gravité clinique inspirés de l'Échelle canadienne de triage et de gravité (ETG) :
 \begin{itemize}
     \item \textbf{Niveau 1 (Critique, probabilité $p_1 = 0{,}08$) :} urgence vitale immédiate. Le patient contourne l'étape d'accueil infirmier et requiert immédiatement un médecin urgentiste avec la priorité la plus haute (\texttt{priority = 1}), pour une durée de stabilisation suivant une loi Gamma de moyenne $45$~min.
-    \item \textbf{Niveau 2 (Urgent, probabilité $p_2 = 0{,}37$) :} le patient passe d'abord par un infirmier de triage (\texttt{Resource} de capacité $c_{\text{inf}} = 2$, durée uniforme sur $[5, 10]$~min), puis attend un médecin avec la priorité intermédiaire (\texttt{priority = 2}, durée log-normale ou Gamma de moyenne $25$~min). L'objectif de qualité clinique stipule que le temps d'attente médical $W_2$ ne doit pas dépasser $\tau_2 = 30$~minutes.
-    \item \textbf{Niveau 3 (Non-urgent, probabilité $p_3 = 0{,}55$) :} après le triage infirmier, le patient attend un médecin avec la priorité basse (\texttt{priority = 3}, durée moyenne de consultation de $15$~min).
+    \item \textbf{Niveau 2 (Urgent, probabilité $p_2 = 0{,}37$) :} le patient passe d'abord par un infirmier de triage (\texttt{Resource} de capacité $c_{\text{inf}} = 2$, durée uniforme sur $[5, 10]$~min), puis attend un médecin avec la priorité intermédiaire (\texttt{priority = 2}, durée log-normale ou Gamma de moyenne $20$~min). L'objectif de qualité clinique stipule que le temps d'attente médical $W_2$ ne doit pas dépasser $\tau_2 = 30$~minutes.
+    \item \textbf{Niveau 3 (Non-urgent, probabilité $p_3 = 0{,}55$) :} après le triage infirmier, le patient attend un médecin avec la priorité basse (\texttt{priority = 3}, durée moyenne de consultation de $10$~min).
 \end{itemize}
 
 \paragraph{Analyse sur horizon de 24h et préchauffage journalier.}
@@ -84,10 +84,10 @@ Comme le taux d'arrivée $\lambda(t)$ varie du simple au triple entre $4\text{h}
 
 \subsection{Implémentation sous \texttt{ConcurrentSim.jl} et optimisation des horaires}
 
-Sous un budget total fixé de $M_{\text{quart}} = 12$~médecins-quarts par jour répartis sur trois quarts de $8$~heures (Nuit $0\text{h}$--$8\text{h}$, Jour $8\text{h}$--$16\text{h}$, Soir $16\text{h}$--$24\text{h}$), la direction hésite entre une dotation uniforme $(4, 4, 4)$ et des dotations modulées telles que $(2, 6, 4)$ ou $(2, 5, 5)$. Pour modéliser dynamiquement la variation de capacité d'une \texttt{PriorityResource} lors des changements de quart sans interrompre brutalement un médecin en pleine consultation, une technique élégante sous \texttt{ConcurrentSim.jl} consiste à créer la ressource avec la capacité maximale $c_{\max}$ et à utiliser des processus « fantômes » de priorité maximale (\texttt{priority = 0}) qui réquisitionnent les $c_{\max} - c(t)$ postes inactifs durant les quarts à effectif réduit. Le listing~\ref{lst:chap15_urgences} détaille cette architecture complète.
+Sous un budget total fixé de $M_{\text{quart}} = 12$~médecins-quarts par jour répartis sur trois quarts de $8$~heures (Nuit $0\text{h}$--$8\text{h}$, Jour $8\text{h}$--$16\text{h}$, Soir $16\text{h}$--$24\text{h}$), la direction hésite entre une dotation uniforme $(4, 4, 4)$ et des dotations modulées telles que $(2, 6, 4)$ ou $(2, 5, 5)$. Pour modéliser dynamiquement la variation de capacité des médecins lors des changements de quart sans interrompre brutalement un médecin en pleine consultation, une technique élégante sous \texttt{ConcurrentSim.jl} consiste à créer une ressource \texttt{Resource} de capacité maximale $c_{\max}$, dont les requêtes portent une priorité (\texttt{request(medecins; priority=p)}, la plus petite valeur étant servie en premier), et à utiliser des processus « fantômes » de priorité maximale (\texttt{priority = 0}) qui réquisitionnent les $c_{\max} - c(t)$ postes inactifs jusqu'à la fin du quart à effectif réduit. Un fantôme qui n'obtient un poste qu'après la fin de son quart le libère aussitôt, de sorte qu'aucun blocage ne déborde sur le quart suivant. Le listing~\ref{lst:chap15_urgences} détaille cette architecture complète.
 
 \begin{lstlisting}[caption={Modèle intégré d'un service d'urgences hospitalières sous \texttt{ConcurrentSim.jl}.}, label={lst:chap15_urgences}]
-using ConcurrentSim, ResumableFunctions
+using ConcurrentSim, ResumableFunctions, RandomDataStreams
 using Random, Distributions, Statistics
 
 struct ParamsUrgences
@@ -112,7 +112,7 @@ function lambda_urgences(t::Float64)
 end
 
 @resumable function patient_urgence(sim::Simulation, infirmiers::Resource,
-                                    medecins::PriorityResource, cat::Int,
+                                    medecins::Resource, cat::Int,
                                     duree_triage::Float64, duree_med::Float64,
                                     params::ParamsUrgences, stats::StatsUrgences)
     t_arrivee = now(sim)
@@ -124,7 +124,7 @@ end
     end
 
     t_debut_attente_med = now(sim)
-    @yield request(medecins, priority=cat)
+    @yield request(medecins; priority=cat)   # plus petite valeur = plus urgent
     attente_med = now(sim) - t_debut_attente_med
 
     if t_arrivee >= params.t_prechauffage
@@ -138,41 +138,42 @@ end
     @yield release(medecins)
 end
 
-# Gestionnaire de quarts : bloque (c_max - c_actif) postes avec priorite 0
-@resumable function bloqueur_quart(sim::Simulation, medecins::PriorityResource,
-                                   duree::Float64)
-    @yield request(medecins, priority=0)
-    @yield timeout(sim, duree)
+# Fantome de quart : occupe un poste inactif (priorite 0) jusqu'a fin_quart.
+# S'il n'obtient le poste qu'apres fin_quart, il le libere immediatement.
+@resumable function bloqueur_quart(sim::Simulation, medecins::Resource,
+                                   fin_quart::Float64)
+    @yield request(medecins; priority=0)
+    if now(sim) < fin_quart
+        @yield timeout(sim, fin_quart - now(sim))
+    end
     @yield release(medecins)
 end
 
-@resumable function planificateur_quarts(sim::Simulation,
-                                         medecins::PriorityResource,
+@resumable function planificateur_quarts(sim::Simulation, medecins::Resource,
                                          params::ParamsUrgences)
     num_quart = 1
     while now(sim) < params.t_fin
         c_actif = params.quarts_med[mod1(num_quart, 3)]
-        n_inactifs = params.c_max - c_actif
-        for _ in 1:n_inactifs
-            @process bloqueur_quart(sim, medecins, 480.0)
+        fin_quart = now(sim) + 480.0
+        for _ in 1:(params.c_max - c_actif)
+            @process bloqueur_quart(sim, medecins, fin_quart)
         end
         @yield timeout(sim, 480.0)
         num_quart += 1
     end
 end
 
+# flux : (arrivees, categories, triage, consultation), un flux par source
 @resumable function generateur_nhpp_urgences(sim::Simulation,
                                              infirmiers::Resource,
-                                             medecins::PriorityResource,
+                                             medecins::Resource,
                                              params::ParamsUrgences,
-                                             stats::StatsUrgences, seed::Int)
-    rng_arr = Xoshiro(seed)
-    rng_cat = Xoshiro(seed + 10_000)
-    rng_srv = Xoshiro(seed + 20_000)
+                                             stats::StatsUrgences, flux)
+    rng_arr, rng_cat, rng_tri, rng_med = flux
     lambda_max = 20.5 / 60.0
     loi_cat = DiscreteNonParametric([1, 2, 3], [0.08, 0.37, 0.55])
-    lois_med = (Gamma(4.0, 45.0 / 4.0), Gamma(3.0, 25.0 / 3.0),
-                Gamma(2.0, 15.0 / 2.0))
+    lois_med = (Gamma(4.0, 45.0 / 4.0), Gamma(3.0, 20.0 / 3.0),
+                Gamma(2.0, 10.0 / 2.0))
 
     while now(sim) < params.t_fin
         @yield timeout(sim, rand(rng_arr, Exponential(1.0 / lambda_max)))
@@ -181,31 +182,47 @@ end
         end
         # Amincissement (Thinning de Lewis-Shedler)
         if rand(rng_arr) <= lambda_urgences(now(sim)) / lambda_max
+            # Tous les attributs du patient sont tires des son arrivee (CRN)
             cat = rand(rng_cat, loi_cat)
-            d_tri = rand(rng_srv, Uniform(5.0, 10.0))
-            d_med = rand(rng_srv, lois_med[cat])
+            d_tri = rand(rng_tri, Uniform(5.0, 10.0))
+            d_med = rand(rng_med, lois_med[cat])
             @process patient_urgence(sim, infirmiers, medecins, cat,
                                      d_tri, d_med, params, stats)
         end
     end
 end
 
-function simuler_urgences(quarts::NTuple{3, Int}; seed::Int=2026)
+function simuler_urgences(quarts::NTuple{3, Int}, flux)
     params = ParamsUrgences(2, quarts, maximum(quarts), 1440.0, 2880.0)
     sim = Simulation()
     infirmiers = Resource(sim, params.c_inf)
-    medecins = PriorityResource(sim, params.c_max)
+    medecins = Resource(sim, params.c_max)
     stats = StatsUrgences((Float64[], Float64[], Float64[]), 0)
 
     @process planificateur_quarts(sim, medecins, params)
     @process generateur_nhpp_urgences(sim, infirmiers, medecins,
-                                      params, stats, seed)
+                                      params, stats, flux)
     run(sim, params.t_fin)
 
     w2_moy = mean(stats.attentes_cat[2])
     p_dep2 = stats.nb_depassements_cat2 / max(1, length(stats.attentes_cat[2]))
     return (w1=mean(stats.attentes_cat[1]), w2=w2_moy,
             w3=mean(stats.attentes_cat[3]), prob_dep2=p_dep2)
+end
+
+# Comparaison de plusieurs horaires par CRN : la replication r de chaque
+# horaire rejoue le sous-flux r des quatre flux.
+function comparer_horaires(horaires; R::Int=50, germe::Int=2026)
+    flux = Tuple(next_stream!(MRG32k3aGen(germe), 4))
+    res = [Vector{NamedTuple}(undef, R) for _ in horaires]
+    for r in 1:R
+        for (h, quarts) in enumerate(horaires)
+            res[h][r] = simuler_urgences(quarts, flux)
+            foreach(reset_substream!, flux)
+        end
+        foreach(next_substream!, flux)
+    end
+    return res
 end
 \end{lstlisting}
 
@@ -227,7 +244,7 @@ Contrairement à une file d'attente classique où le client patiente indéfinime
 Le listing~\ref{lst:chap15_velos} implémente ce système et permet d'optimiser la politique de rééquilibrage et la répartition initiale des vélos par moyenne empirique (SAA).
 
 \begin{lstlisting}[caption={Simulation d'un réseau de vélos en libre-service avec \texttt{Container} et camion de rééquilibrage.}, label={lst:chap15_velos}]
-using ConcurrentSim, ResumableFunctions
+using ConcurrentSim, ResumableFunctions, RandomDataStreams
 using Random, Distributions, Statistics
 
 mutable struct StatsVelos
@@ -237,7 +254,8 @@ mutable struct StatsVelos
     velos_deplaces::Int
 end
 
-@resumable function trajet_usager(sim::Simulation, stations::Vector{Container},
+# Une station est un Container{Int,Int} (alias Resource) : Vector{<:Container}
+@resumable function trajet_usager(sim::Simulation, stations::Vector{<:Container},
                                   s_dep::Int, s_arr::Int, duree::Float64,
                                   stats::StatsVelos)
     stats.demandes_totales += 1
@@ -256,15 +274,15 @@ end
         cible = mod1(cible + 1, length(stations))
         @yield timeout(sim, 4.0) # Temps de redirection vers station voisine
     end
-    @yield put(stations[cible], 1)
+    @yield put!(stations[cible], 1)
 end
 
 @resumable function camion_reequilibrage(sim::Simulation,
-                                         stations::Vector{Container},
+                                         stations::Vector{<:Container},
                                          cibles::Vector{Int}, cap_camion::Int,
                                          intervalle::Float64, horizon::Float64,
                                          stats::StatsVelos)
-    charge_camion = div(cap_camion, 2)
+    charge_camion = 0   # camion vide au depart : le nombre de velos est conserve
     while now(sim) < horizon
         @yield timeout(sim, intervalle)
         for s in eachindex(stations)
@@ -283,7 +301,7 @@ end
                 dispo = stations[s].capacity - stations[s].level
                 qte = min(-ecart, charge_camion, dispo)
                 if qte > 0
-                    @yield put(stations[s], qte)
+                    @yield put!(stations[s], qte)
                     charge_camion -= qte
                     stats.velos_deplaces += qte
                 end
@@ -293,12 +311,13 @@ end
 end
 
 @resumable function source_usagers_velos(sim::Simulation,
-                                         stations::Vector{Container},
+                                         stations::Vector{<:Container},
                                          taux_dep::Vector{Float64},
                                          mat_P::Matrix{Float64},
                                          horizon::Float64,
-                                         stats::StatsVelos, seed::Int)
-    rng = Xoshiro(seed)
+                                         stats::StatsVelos, rng::AbstractRNG)
+    # Les tirages ne dependent pas de l'etat du reseau : un seul flux suffit
+    # pour que toutes les politiques voient les memes usagers (CRN).
     lambda_tot = sum(taux_dep)
     loi_dep = DiscreteNonParametric(collect(1:length(taux_dep)),
                                     taux_dep ./ lambda_tot)
@@ -316,8 +335,9 @@ end
     end
 end
 
-function simuler_reseau_velos(cibles::Vector{Int}; intervalle_reb::Float64=60.0,
-                              horizon::Float64=720.0, seed::Int=101)
+function simuler_reseau_velos(cibles::Vector{Int}, rng::AbstractRNG;
+                              intervalle_reb::Float64=60.0,
+                              horizon::Float64=720.0)
     sim = Simulation()
     capacites = [20, 25, 20, 30]
     niveaux_init = [10, 12, 10, 15]
@@ -331,7 +351,7 @@ function simuler_reseau_velos(cibles::Vector{Int}; intervalle_reb::Float64=60.0,
              0.40 0.40 0.15 0.05]
 
     @process source_usagers_velos(sim, stations, taux_dep, mat_P,
-                                  horizon, stats, seed)
+                                  horizon, stats, rng)
     @process camion_reequilibrage(sim, stations, cibles, 12,
                                   intervalle_reb, horizon, stats)
     run(sim, horizon)
@@ -339,6 +359,18 @@ function simuler_reseau_velos(cibles::Vector{Int}; intervalle_reb::Float64=60.0,
                  max(1, stats.demandes_totales)
     return (taux_insat=taux_insat, echecs_vide=stats.echecs_vide,
             echecs_plein=stats.echecs_plein, deplaces=stats.velos_deplaces)
+end
+
+# Fonction objectif SAA : moyenne sur N scenarios fixes (sous-flux 1..N),
+# rejoues a l'identique pour chaque vecteur de cibles evalue (CRN).
+function f_saa(cibles::Vector{Int}; N::Int=40, germe::Int=101)
+    rng = next_stream!(MRG32k3aGen(germe))
+    total = 0.0
+    for r in 1:N
+        total += simuler_reseau_velos(cibles, rng).taux_insat
+        next_substream!(rng)
+    end
+    return total / N
 end
 \end{lstlisting}
 
@@ -352,7 +384,7 @@ Le projet de session, réalisé en équipe de deux personnes, vise à appliquer 
 
 Chaque équipe doit remettre deux livrables complémentaires :
 \begin{enumerate}
-    \item \textbf{Un dépôt logiciel Julia reproductible} contenant un module structuré autour de \texttt{ConcurrentSim.jl}, un fichier \texttt{Project.toml}, une suite de tests unitaires de vérification (\texttt{runtests.jl}) et les scripts permettant de régénérer toutes les figures et tous les tableaux statistiques du rapport en utilisant des flux aléatoires dédiés (\texttt{Xoshiro}) et une parallélisation multi-fils (\texttt{Threads.@threads}).
+    \item \textbf{Un dépôt logiciel Julia reproductible} contenant un module structuré autour de \texttt{ConcurrentSim.jl}, un fichier \texttt{Project.toml}, une suite de tests unitaires de vérification (\texttt{runtests.jl}) et les scripts permettant de régénérer toutes les figures et tous les tableaux statistiques du rapport en utilisant des flux aléatoires dédiés (\texttt{RandomDataStreams.jl}) et une parallélisation multi-fils (\texttt{Threads.@threads}).
     \item \textbf{Un rapport scientifique en LaTeX} (12 à 15 pages) structuré selon le barème officiel présenté au tableau~\ref{tab:grille_evaluation_projet}.
 \end{enumerate}
 
@@ -365,7 +397,7 @@ Chaque équipe doit remettre deux livrables complémentaires :
 \textbf{Rubrique d'évaluation} & \textbf{Critères d'appréciation détaillés} & \textbf{Barème} \\
 \midrule
 1. Formulation et modélisation des entrées & Définition claire des KPI, justification ou ajustement statistique des lois d'entrée (dont au moins un processus NHPP ou une loi empirique ajustée). & 15 pts \\
-2. Architecture \texttt{ConcurrentSim.jl} & Qualité modulaire du code, utilisation idiomatique des processus/ressources/conteneurs, gestion stricte de l'indépendance des flux \texttt{Xoshiro}. & 20 pts \\
+2. Architecture \texttt{ConcurrentSim.jl} & Qualité modulaire du code, utilisation idiomatique des processus/ressources/conteneurs, gestion stricte des flux et sous-flux aléatoires (\texttt{RandomDataStreams.jl}). & 20 pts \\
 3. Vérification et validation & Preuves formelles de vérification (cas limites analytiques, loi de Little, traçage) et validation statistique du modèle de référence. & 15 pts \\
 4. Analyse des sorties et réduction de variance & Détermination du régime (Welch / moyennes par lots ou horizon fini), intervalles de confiance et gain chiffré d'au moins deux techniques de réduction de variance (dont CRN). & 20 pts \\
 5. Plans d'expériences et optimisation & Comparaison rigoureuse de configurations (Rinott ou Kim-Nelson), plan factoriel $2^k$ et optimisation d'un paramètre par SAA ou Robbins-Monro. & 20 pts \\
@@ -380,9 +412,9 @@ Chaque équipe doit remettre deux livrables complémentaires :
 
 \subsection*{Travail Pratique 1 : Processus, ressources et génération aléatoire (Semaines 1 à 5)}
 \begin{enumerate}[label=\textbf{Tâche 1.\arabic* :}]
-    \item \textbf{Simulation de Monte-Carlo et inversion :} implémentez un générateur par inversion pour la loi de Weibull et la loi triangulaire en utilisant un générateur \texttt{Xoshiro} explicite, et estimez la fiabilité d'un réseau série-parallèle à $8$ composants avec un intervalle de confiance à $95\%$.
+    \item \textbf{Simulation de Monte-Carlo et inversion :} implémentez un générateur par inversion pour la loi de Weibull et la loi triangulaire en utilisant un flux \texttt{MRG32k3a} explicite (\texttt{RandomDataStreams.jl}), et estimez la fiabilité d'un réseau série-parallèle à $8$ composants avec un intervalle de confiance à $95\%$.
     \item \textbf{Atelier de fabrication sous \texttt{ConcurrentSim.jl} :} modélisez un atelier comportant deux postes de travail en série où le second poste possède un tampon d'entrée fini (\texttt{Container}) bloquant le premier poste en cas de saturation (\emph{blocking after service}).
-    \item \textbf{Pannes et préemption :} ajoutez au poste d'usinage un processus de défaillance aléatoire qui interrompt la pièce en cours de traitement (\texttt{interrupt} / \texttt{PriorityResource}) et comparez le temps de séjour moyen selon que l'opération interrompue reprend là où elle s'était arrêtée (\emph{preemptive-resume}) ou recommence depuis le début (\emph{preemptive-repeat}).
+    \item \textbf{Pannes et préemption :} ajoutez au poste d'usinage un processus de défaillance aléatoire qui interrompt la pièce en cours de traitement (\texttt{interrupt} ; \texttt{ConcurrentSim.jl} n'offrant pas de ressource préemptive, la préemption se programme avec \texttt{interrupt} et \texttt{request(res; priority=p)}) et comparez le temps de séjour moyen selon que l'opération interrompue reprend là où elle s'était arrêtée (\emph{preemptive-resume}) ou recommence depuis le début (\emph{preemptive-repeat}).
 \end{enumerate}
 
 \subsection*{Travail Pratique 2 : Modélisation des entrées, validation et analyse des sorties (Semaines 6 à 10)}
@@ -407,21 +439,21 @@ Chaque équipe doit remettre deux livrables complémentaires :
 \label{ex:chap15_ex1}
 Dans l'étude de cas du service d'urgences (Section~\ref{sec:etude_cas_urgences}), supposons que l'on fixe temporairement le taux d'arrivée à une valeur constante $\lambda = 15$~patients/heure et la dotation en médecins à $c = 6$ sur toute la journée, sans abandon.
 \begin{enumerate}
-    \item Sachant que les proportions des trois catégories sont $(p_1, p_2, p_3) = (0{,}08, \; 0{,}37, \; 0{,}55)$ et que les durées moyennes de consultation médicale sont respectivement $(45, 25, 15)$~minutes, calculez le temps moyen de service médical tous patients confondus $\E[S]$ et le taux d'occupation théorique $\rho = \frac{\lambda \E[S]}{c}$ des médecins.
-    \item Expliquez comment utiliser ce taux $\rho$ et la loi de conservation de Conservation du travail de Kleinrock pour vérifier que l'ordonnanceur à priorités (\texttt{PriorityResource}) de votre code \texttt{ConcurrentSim.jl} est exempt de bogue d'allocation.
+    \item Sachant que les proportions des trois catégories sont $(p_1, p_2, p_3) = (0{,}08, \; 0{,}37, \; 0{,}55)$ et que les durées moyennes de consultation médicale sont respectivement $(45, 20, 10)$~minutes, calculez le temps moyen de service médical tous patients confondus $\E[S]$ et le taux d'occupation théorique $\rho = \frac{\lambda \E[S]}{c}$ des médecins.
+    \item Expliquez comment utiliser ce taux $\rho$ et la loi de conservation du travail de Kleinrock pour vérifier que l'ordonnanceur à priorités (\texttt{request(res; priority=p)}) de votre code \texttt{ConcurrentSim.jl} est exempt de bogue d'allocation.
 \end{enumerate}
 \end{exercice}
 
 \begin{exercice}[Synchronisation des nombres aléatoires communs avec amincissement NHPP]
 \label{ex:chap15_ex2}
-Dans le modèle du service d'urgences (Listing~\ref{lst:chap15_urgences}), expliquez pourquoi le générateur d'arrivées \texttt{generate\_nhpp\_urgences} utilise trois instances distinctes \texttt{rng\_arr}, \texttt{rng\_cat} et \texttt{rng\_srv} initialisées avec des semences décalées, et tire systématiquement les durées \texttt{d\_tri} et \texttt{d\_med} dès la création du patient à l'instant d'arrivée plutôt qu'au moment où le patient obtient effectivement la ressource infirmier ou médecin. Quel phénomène délétère observerait-on lors de la comparaison de deux grilles d'horaires $(4, 4, 4)$ et $(2, 6, 4)$ si un seul générateur global était appelé au moment de l'entrée en service ?
+Dans le modèle du service d'urgences (Listing~\ref{lst:chap15_urgences}), expliquez pourquoi le générateur d'arrivées \texttt{generateur\_nhpp\_urgences} utilise quatre flux \texttt{MRG32k3a} distincts \texttt{rng\_arr}, \texttt{rng\_cat}, \texttt{rng\_tri} et \texttt{rng\_med} (obtenus par \texttt{next\_stream!}), et tire systématiquement les durées \texttt{d\_tri} et \texttt{d\_med} dès la création du patient à l'instant d'arrivée plutôt qu'au moment où le patient obtient effectivement la ressource infirmier ou médecin. Quel phénomène délétère observerait-on lors de la comparaison de deux grilles d'horaires $(4, 4, 4)$ et $(2, 6, 4)$ si un seul générateur global était appelé au moment de l'entrée en service ?
 \end{exercice}
 
 \begin{exercice}[Conception d'un plan d'expériences et optimisation pour le réseau de vélos]
 \label{ex:chap15_ex3}
 Pour le réseau de vélos en libre-service à $S = 4$ stations de la Section~\ref{sec:etude_cas_velos}, on souhaite étudier conjointement l'influence de la capacité du camion de rééquilibrage ($K_{\text{cam}} \in \{8, 16\}$), de la fréquence des tournées ($\Delta t_{\text{reb}} \in \{30, 90\}$~minutes) et de l'ajout de $5$ bornes supplémentaires à chacune des deux stations centrales ($s = 3, 4$).
 \begin{enumerate}
-    \item Formulez le plan factoriel complet $2^3$ correspondant et expliquez comment organiser les semences aléatoires pour estimer les effets principaux et les interactions avec une variance minimale.
-    \item Supposons que le stock total initial de vélos soit fixé à $\sum_{s=1}^4 v_{s,0} = 48$. Formulez le problème d'allocation optimale des niveaux cibles $(c_1, c_2, c_3, c_4) \in \N^4$ sous contrainte de budget par la méthode SAA et décrivez le protocole permettant d'encadrer l'écart d'optimalité de la solution retenue.
+    \item Formulez le plan factoriel complet $2^3$ correspondant et expliquez comment organiser les flux et sous-flux aléatoires pour estimer les effets principaux et les interactions avec une variance minimale.
+    \item Supposons que le stock total initial de vélos soit fixé à $\sum_{s=1}^4 v_{s,0} = 47$. Formulez le problème d'allocation optimale des niveaux cibles $(c_1, c_2, c_3, c_4) \in \N^4$ sous contrainte de budget par la méthode SAA et décrivez le protocole permettant d'encadrer l'écart d'optimalité de la solution retenue.
 \end{enumerate}
 \end{exercice}

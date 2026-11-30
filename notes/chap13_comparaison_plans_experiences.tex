@@ -186,7 +186,7 @@ Sous l'hypothèse que les observations $Y_{ir}$ suivent des lois normales $\math
     \int_0^\infty \left[ \int_0^\infty \Phi\!\left( \frac{h}{\sqrt{\nu \left( \frac{1}{x} + \frac{1}{y} \right)}} \right) f_{\chi^2_\nu}(x) \dd x \right]^{k-1} f_{\chi^2_\nu}(y) \dd y = 1 - \alpha,
     \label{eq:rinott_integrale}
 \end{equation}
-où $\Phi$ est la fonction de répartition de la loi $\mathcal{N}(0, 1)$ et $f_{\chi^2_\nu}$ la densité de la loi du $\chi^2$ à $\nu = n_0 - 1$ degrés de liberté. En l'absence de tables numériques ou d'intégration numérique de~\eqref{eq:rinott_integrale}, une borne supérieure conservatrice mais très précise sur $h$, déduite de l'inégalité de Slepian et de Bonferroni, consiste à approcher la loi de la différence normalisée de deux variables de Student indépendantes :
+où $\Phi$ est la fonction de répartition de la loi $\mathcal{N}(0, 1)$ et $f_{\chi^2_\nu}$ la densité de la loi du $\chi^2$ à $\nu = n_0 - 1$ degrés de liberté. En pratique, $h$ s'obtient dans des tables publiées (par ex.\ Bechhofer, Santner et Goldsman, 1995) ou par intégration numérique de~\eqref{eq:rinott_integrale} (quelques lignes de Julia suffisent). À défaut, on peut utiliser l'approximation heuristique \emph{conservatrice} suivante, qui remplace la loi de la différence de deux variables de Student indépendantes par une loi de Student dilatée et applique une correction de Bonferroni sur les $k-1$ comparaisons avec le meilleur système. Elle surestime $h$ (par ex.\ $h_{\text{approx}} \approx 3{,}68$ contre $h = 3{,}477$ pour $k = 5$, $\nu = 14$, $1-\alpha = 0{,}95$), donc conduit à davantage de réplications que nécessaire, sans compromettre la garantie :
 \begin{equation}
     h_{\text{approx}}(k, \nu, 1-\alpha) \approx \sqrt{2} \, t_{\nu, \, 1 - \frac{\alpha}{k-1}} \sqrt{\frac{\nu}{\nu - 1}}.
     \label{eq:rinott_h_approx}
@@ -324,89 +324,91 @@ Enfin, lorsqu'on approche d'une zone optimale où la réponse présente une cour
 Une campagne combinant un plan d'expériences ou la procédure de Rinott requiert l'exécution de centaines, voire de milliers de réplications indépendantes d'un simulateur \texttt{ConcurrentSim.jl}. Ce problème est dit \emph{embarrassingly parallel}, mais exige une discipline stricte quant à la gestion des générateurs de nombres aléatoires (\texttt{AbstractRNG}) en environnement multi-fils (\texttt{Threads.@threads}) :
 \begin{enumerate}
     \item \textbf{Absence de partage d'état :} chaque exécution de simulation doit créer son propre environnement \texttt{Simulation()} et ses propres ressources (\texttt{Resource}, \texttt{Container}).
-    \item \textbf{Indépendance et reproductibilité des flux aléatoires :} deux fils d'exécution (\emph{threads}) ne doivent \emph{jamais} partager la même instance de générateur \texttt{Xoshiro} simultanément (condition de course qui corrompt l'état interne et détruit la reproductibilité). Le patron d'architecture recommandé consiste à instancier un générateur local \texttt{Xoshiro(seed)} déterministe, indexé uniquement par l'identifiant du point de design et le numéro de réplication $r$ (et \emph{jamais} par \texttt{Threads.threadid()}).
+    \item \textbf{Indépendance et reproductibilité des flux aléatoires :} deux fils d'exécution (\emph{threads}) ne doivent \emph{jamais} partager simultanément la même instance de générateur (condition de course qui corrompt l'état interne et détruit la reproductibilité). Le patron recommandé, offert par \texttt{RandomDataStreams.jl}, consiste à obtenir \emph{avant} la boucle parallèle, depuis un unique générateur de flux \texttt{gen = MRG32k3aGen(germe)}, un flux \texttt{MRG32k3a} distinct par réplication (\texttt{next\_stream!(gen, R)}), indexé par le numéro de réplication $r$ et \emph{jamais} par \texttt{Threads.threadid()}. Les flux sont garantis disjoints et les résultats ne dépendent pas du nombre de fils.
 \end{enumerate}
 
 Le listing~\ref{lst:chap13_rinott_factorial} illustre l'implémentation complète en Julia et \texttt{ConcurrentSim.jl} de la procédure de Rinott et d'un plan factoriel $2^3$ parallélisé avec \texttt{Threads.@threads} et nombres aléatoires communs.
 
 \begin{lstlisting}[caption={Sélection de Rinott et plan factoriel $2^3$ parallélisé sous \texttt{ConcurrentSim.jl}.}, label={lst:chap13_rinott_factorial}]
-using ConcurrentSim, ResumableFunctions
+using ConcurrentSim, ResumableFunctions, RandomDataStreams
 using Random, Distributions, Statistics, Base.Threads
 
-# Modele SED : atelier a deux etapes en serie (Usinage -> Inspection)
+# Modele SED : atelier a deux etapes en serie (Usinage -> Inspection).
+# Les quantites de travail (loi Exp(1)) sont tirees a l'arrivee de la piece,
+# chacune dans le flux de sa station : la duree vaut travail / mu. Ainsi, la
+# meme piece recoit les memes aleas dans toutes les configurations (CRN).
 @resumable function piece_atelier(sim::Simulation, usinage::Resource,
-                                  inspection::Resource, mu_u::Float64,
-                                  mu_i::Float64, rng::AbstractRNG,
-                                  temps_sejour::Vector{Float64})
+                                  inspection::Resource, duree_u::Float64,
+                                  duree_i::Float64, temps_sejour::Vector{Float64})
     t_arr = now(sim)
     @yield request(usinage)
-    @yield timeout(sim, rand(rng, Exponential(1.0 / mu_u)))
+    @yield timeout(sim, duree_u)
     @yield release(usinage)
 
     @yield request(inspection)
-    @yield timeout(sim, rand(rng, Exponential(1.0 / mu_i)))
+    @yield timeout(sim, duree_i)
     @yield release(inspection)
     push!(temps_sejour, now(sim) - t_arr)
 end
 
 @resumable function source_atelier(sim::Simulation, usinage::Resource,
                                    inspection::Resource, lambda::Float64,
-                                   mu_u::Float64, mu_i::Float64,
-                                   rng_arr::AbstractRNG, rng_srv::AbstractRNG,
+                                   mu_u::Float64, mu_i::Float64, flux,
                                    temps_sejour::Vector{Float64})
+    flux_arr, flux_u, flux_i = flux      # un flux par source d'alea
     while true
-        @yield timeout(sim, rand(rng_arr, Exponential(1.0 / lambda)))
-        @process piece_atelier(sim, usinage, inspection, mu_u, mu_i,
-                               rng_srv, temps_sejour)
+        @yield timeout(sim, randexp(flux_arr) / lambda)
+        duree_u = randexp(flux_u) / mu_u
+        duree_i = randexp(flux_i) / mu_i
+        @process piece_atelier(sim, usinage, inspection, duree_u, duree_i,
+                               temps_sejour)
     end
 end
 
-function simuler_atelier(c_u::Int, mu_u::Float64, c_i::Int, mu_i::Float64;
-                         lambda::Float64=4.0, horizon::Float64=500.0,
-                         seed_arr::Int=100, seed_srv::Int=200)
+# flux : triplet (arrivees, usinage, inspection) de flux MRG32k3a
+function simuler_atelier(c_u::Int, mu_u::Float64, c_i::Int, mu_i::Float64, flux;
+                         lambda::Float64=4.0, horizon::Float64=500.0)
     sim = Simulation()
     usinage = Resource(sim, c_u)
     inspection = Resource(sim, c_i)
-    rng_arr = Xoshiro(seed_arr)
-    rng_srv = Xoshiro(seed_srv)
     temps_sejour = Float64[]
     @process source_atelier(sim, usinage, inspection, lambda, mu_u, mu_i,
-                            rng_arr, rng_srv, temps_sejour)
+                            flux, temps_sejour)
     run(sim, horizon)
     return mean(temps_sejour)
 end
 
+nouveaux_triplets(gen, n) = [Tuple(next_stream!(gen, 3)) for _ in 1:n]
+
 # 1. Procedure a deux etapes de Rinott (replications independantes)
-function rinott_selection(configs, n0::Int, delta_star::Float64, h::Float64)
+function rinott_selection(configs, n0::Int, delta_star::Float64, h::Float64;
+                          germe::Int=2027)
+    gen = MRG32k3aGen(germe)
     k = length(configs)
-    # Etape 1 : echantillon pilote de taille n0
+    # Etape 1 : echantillon pilote de taille n0. Les flux sont distribues
+    # AVANT la boucle parallele : un triplet de flux disjoints par couple (i, r).
+    flux_pilote = nouveaux_triplets(gen, k * n0)
     Y_pilote = [ zeros(n0) for _ in 1:k ]
     @threads for idx in 1:(k * n0)
         i = div(idx - 1, n0) + 1
         r = mod(idx - 1, n0) + 1
         c_u, mu_u, c_i, mu_i = configs[i]
-        # Semences distinctes pour chaque couple (i, r) -> independance
-        seed_base = 10_000 * i + r
-        Y_pilote[i][r] = simuler_atelier(c_u, mu_u, c_i, mu_i;
-                                         seed_arr=seed_base,
-                                         seed_srv=seed_base + 500_000)
+        Y_pilote[i][r] = simuler_atelier(c_u, mu_u, c_i, mu_i, flux_pilote[idx])
     end
 
     S2 = [ var(Y_pilote[i]) for i in 1:k ]
     N = [ max(n0, ceil(Int, (h * sqrt(S2[i]) / delta_star)^2)) for i in 1:k ]
 
-    # Etape 2 : replications additionnelles
+    # Etape 2 : replications additionnelles, sur de nouveaux flux
     moyennes_finales = zeros(k)
     for i in 1:k
         n_add = N[i] - n0
         if n_add > 0
+            flux_add = nouveaux_triplets(gen, n_add)
             Y_add = zeros(n_add)
             c_u, mu_u, c_i, mu_i = configs[i]
             @threads for r in 1:n_add
-                seed_base = 10_000 * i + (n0 + r)
-                Y_add[r] = simuler_atelier(c_u, mu_u, c_i, mu_i;
-                                           seed_arr=seed_base,
-                                           seed_srv=seed_base + 500_000)
+                Y_add[r] = simuler_atelier(c_u, mu_u, c_i, mu_i, flux_add[r])
             end
             moyennes_finales[i] = (sum(Y_pilote[i]) + sum(Y_add)) / N[i]
         else
@@ -418,11 +420,13 @@ function rinott_selection(configs, n0::Int, delta_star::Float64, h::Float64)
 end
 
 # 2. Plan factoriel complet 2^3 avec CRN et parallelisation multi-fils
-function plan_factoriel_2_3(R::Int=30)
+function plan_factoriel_2_3(R::Int=30; germe::Int=2028)
     # Facteurs : x1 = c_u in {2, 3}, x2 = mu_u in {2.5, 3.5}, x3 = c_i in {1, 2}
-    points = [ (x1, x2, x3) for x3 in (-1, 1), x2 in (-1, 1), x1 in (-1, 1) ][:]
+    # Ordre standard de Yates : x1 varie le plus vite.
+    points = [ (x1, x2, x3) for x1 in (-1, 1), x2 in (-1, 1), x3 in (-1, 1) ][:]
     M = length(points) # 8 points de design
     Y = zeros(M, R)
+    flux_rep = nouveaux_triplets(MRG32k3aGen(germe), R)   # un triplet par replication
 
     @threads for job in 1:(M * R)
         m = mod(job - 1, M) + 1
@@ -431,9 +435,10 @@ function plan_factoriel_2_3(R::Int=30)
         c_u  = x1 == -1 ? 2 : 3
         mu_u = x2 == -1 ? 2.5 : 3.5
         c_i  = x3 == -1 ? 1 : 2
-        # Nombres aleatoires communs (CRN) : meme semence pour tout m a r fixe
-        Y[m, r] = simuler_atelier(c_u, mu_u, c_i, 5.0;
-                                  seed_arr=1000 + r, seed_srv=2000 + r)
+        # CRN : les M points de la replication r rejouent le meme triplet de
+        # flux depuis son debut. Chaque tache travaille sur sa propre copie.
+        flux = map(f -> reset_stream!(copy(f)), flux_rep[r])
+        Y[m, r] = simuler_atelier(c_u, mu_u, c_i, 5.0, flux)
     end
 
     Y_bar = vec(mean(Y, dims=2))
@@ -473,7 +478,7 @@ $S_i(15)$ & $1{,}20$ & $2{,}10$ & $1{,}50$ & $0{,}90$ & $2{,}40$ \\
 \end{center}
 \begin{enumerate}
     \item Si l'on souhaite construire des intervalles de confiance simultanés pour comparer toutes les paires de systèmes avec un niveau de confiance global d'au moins $95\%$, combien d'intervalles $C$ doit-on construire et quel niveau individuel $\alpha_c$ la correction de Bonferroni impose-t-elle ?
-    \item Pour $k = 5$, $n_0 = 15$ ($\nu = 14$) et $1 - \alpha = 0{,}95$, la constante de Rinott vaut $h = 3{,}219$. Calculez la taille totale d'échantillon $N_i$ et le nombre de réplications additionnelles $N_i - n_0$ nécessaires pour chacun des $5$ systèmes. Expliquez pourquoi le système~$5$, bien qu'ayant la meilleure moyenne pilote, requiert le plus grand effort de simulation supplémentaire.
+    \item Pour $k = 5$, $n_0 = 15$ ($\nu = 14$) et $1 - \alpha = 0{,}95$, la constante de Rinott vaut $h \approx 3{,}477$ (obtenue par intégration numérique de~\eqref{eq:rinott_integrale}). Calculez la taille totale d'échantillon $N_i$ et le nombre de réplications additionnelles $N_i - n_0$ nécessaires pour chacun des $5$ systèmes. Expliquez pourquoi le système~$5$, bien qu'ayant la meilleure moyenne pilote, requiert le plus grand effort de simulation supplémentaire.
 \end{enumerate}
 \end{exercice}
 

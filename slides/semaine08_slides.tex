@@ -72,7 +72,7 @@
     ]
         \node[couche] (c1) at (0, 3.3) {\textbf{Couche 1 : Configuration \& Paramètres immuables (\texttt{struct ConfigSysteme})}\\Capacités, lois paramétriques \texttt{Distributions.jl}, seuils métier, horizon $T$};
 
-        \node[couche] (c2) at (0, 2.0) {\textbf{Couche 2 : Contexte dynamique, Ressources \& Flux (\texttt{struct ContexteSimulation})}\\Ordonnanceur \texttt{sim::Simulation}, \texttt{Resource}/\texttt{PriorityResource}, flux dédiés \texttt{Xoshiro}};
+        \node[couche] (c2) at (0, 2.0) {\textbf{Couche 2 : Contexte dynamique, Ressources \& Flux (\texttt{struct ContexteSimulation})}\\Ordonnanceur \texttt{sim::Simulation}, \texttt{Resource} (avec priorités), flux dédiés \texttt{MRG32k3a}};
 
         \node[couche] (c3) at (0, 0.7) {\textbf{Couche 3 : Logique comportementale des processus (\texttt{@resumable function})}\\Sources d'arrivées, parcours des entités, pannes, routage et abandons};
 
@@ -89,7 +89,7 @@
 %------------------------------------------------------------------------------
 \begin{frame}[fragile]{Couches 1 et 2 : Configuration immuable et Contexte d'exécution}
 \begin{lstlisting}
-using ConcurrentSim, Random, Distributions
+using ConcurrentSim, RandomDataStreams, Distributions
 
 # COUCHE 1 : Configuration immuable et paramétrique (partageable entre threads)
 struct ConfigCentre{DA1<:ContinuousUnivariateDistribution,
@@ -104,14 +104,20 @@ struct ConfigCentre{DA1<:ContinuousUnivariateDistribution,
     loi_patience::DP
 end
 
-# COUCHE 2 : État dynamique et flux aléatoires isolés pour UNE réplication
+# COUCHE 2 : un flux MRG32k3a par source d'aléa ...
+struct FluxCentre
+    arr_vip::MRG32k3a; arr_std::MRG32k3a
+    service::MRG32k3a; patience::MRG32k3a
+end
+FluxCentre(germe::Integer) = (gen = MRG32k3aGen(germe);
+    FluxCentre(next_stream!(gen), next_stream!(gen),
+               next_stream!(gen), next_stream!(gen)))
+
+# ... et l'état dynamique d'UNE réplication
 struct ContexteCentre
     sim::Simulation
-    agents::PriorityResource
-    rng_arr_vip::Xoshiro
-    rng_arr_std::Xoshiro
-    rng_service::Xoshiro
-    rng_patience::Xoshiro
+    agents::Resource     # priorité : request(agents; priority=p)
+    flux::FluxCentre     # sous-flux propres à cette réplication
 end
 \end{lstlisting}
 \end{frame}
@@ -265,17 +271,18 @@ end
             \begin{block}{1. Environnement logiciel (\texttt{Pkg})}
                 \begin{itemize}
                     \item \textbf{\texttt{Project.toml}} : déclare les paquets directs et les contraintes \texttt{[compat]}.
-                    \item \textbf{\texttt{Manifest.toml}} : fige les versions exactes et les empreintes SHA-1 de tout l'arbre de dépendances.
-                    \item Commande : \texttt{Pkg.instantiate()} restaure l'environnement exact.
+                    \item \textbf{\texttt{Manifest.toml}} : fige les versions exactes de tout l'arbre de dépendances ; à archiver avec le code d'une étude à reproduire à l'identique.
+                    \item Commande : \texttt{Pkg.instantiate()} installe l'environnement (exact si \texttt{Manifest.toml} est fourni).
                 \end{itemize}
             \end{block}
         \end{column}
         \begin{column}{0.48\textwidth}
-            \begin{block}{2. Hiérarchie des germes aléatoires}
+            \begin{block}{2. Flux et sous-flux (\texttt{RandomDataStreams.jl})}
                 \begin{itemize}
                     \item Aucun appel au RNG global implicite.
-                    \item Génération déterministe des germes par \texttt{(germe\_maitre, id\_rep, id\_flux)}.
-                    \item Indépendance du nombre de \emph{threads} : la réplication $r$ utilise toujours exactement les mêmes flux \texttt{Xoshiro}, qu'elle tourne en séquentiel ou en parallèle !
+                    \item Un flux \texttt{MRG32k3a} par source d'aléa : \texttt{next\_stream!(MRG32k3aGen(germe))}.
+                    \item Un sous-flux par réplication : \texttt{next\_substream!} ; flux et sous-flux disjoints par construction.
+                    \item Sous-flux préparés en séquentiel avant \texttt{Threads.@threads} : la réplication $r$ reçoit les mêmes nombres quel que soit le nombre de \emph{threads}.
                 \end{itemize}
             \end{block}
         \end{column}
@@ -288,13 +295,13 @@ end
 \begin{frame}{Étude de cas : Centre d'appels avec priorité et abandon (\emph{reneging})}
     \textbf{Description du système modélisé :}
     \begin{itemize}
-        \item $c$ agents polyvalents modélisés par une ressource à priorité \texttt{PriorityResource(sim, c)}.
+        \item $c$ agents polyvalents : une \texttt{Resource(sim, c)} ordinaire, la priorité étant passée à chaque requête (\texttt{request(agents; priority=p)}, plus petite valeur servie d'abord).
         \item Deux flux d'appels entrants indépendants :
         \begin{enumerate}
             \item \textbf{Appels VIP / Urgents} (priorité haute $p = 1$, taux $\lambda_{\text{VIP}}$) ;
             \item \textbf{Appels Standard} (priorité basse $p = 2$, taux $\lambda_{\text{Std}}$).
         \end{enumerate}
-        \item \textbf{Impatience (\emph{reneging})} : chaque appelant attend au maximum une durée aléatoire $P \sim F_{\text{patience}}$ via l'événement composite \texttt{@yield req | timeout(sim, patience)}. S'il n'est pas pris en charge à temps, il annule sa requête (\texttt{cancel(agents, req)}) et est comptabilisé comme abandon.
+        \item \textbf{Impatience (\emph{reneging})} : chaque appelant attend au maximum une durée aléatoire $P \sim F_{\text{patience}}$ via l'événement composite \texttt{@yield req | timeout(sim, patience)}. Si la requête est encore en file (\texttt{state(req) == ConcurrentSim.idle}), il l'annule (\texttt{cancel(agents, req)}) et est comptabilisé comme abandon.
         \item \textbf{Objectif d'ingénierie} : mesurer le temps d'attente moyen par classe, le taux d'abandon et le taux d'utilisation des agents sur $R$ réplications parallèles.
     \end{itemize}
 \end{frame}
@@ -308,27 +315,27 @@ end
                                    cfg::ConfigCentre, ctx::ContexteCentre,
                                    mon::MoniteurCentre)
     t_arr = now(sim)
-    duree_srv = rand(ctx.rng_service, cfg.loi_service)
-    patience  = rand(ctx.rng_patience, cfg.loi_patience)
+    duree_srv = rand(ctx.flux.service, cfg.loi_service)
+    patience  = rand(ctx.flux.patience, cfg.loi_patience)
     prio = est_vip ? 1 : 2
 
     actualiser!(mon.taille_file, t_arr, mon.taille_file.val + 1.0)
     req = request(ctx.agents, priority=prio)
-    res = @yield req | timeout(sim, patience)
+    @yield req | timeout(sim, patience)
 
     t_dec = now(sim)
     actualiser!(mon.taille_file, t_dec, mon.taille_file.val - 1.0)
 
-    if haskey(res, req)
+    if state(req) == ConcurrentSim.idle      # patience épuisée, toujours en file
+        cancel(ctx.agents, req)
+        est_vip ? (mon.abandons_vip += 1) : (mon.abandons_std += 1)
+    else                                     # agent obtenu
         attente = t_dec - t_arr
         est_vip ? enregistrer!(mon.attente_vip, attente) : enregistrer!(mon.attente_std, attente)
         actualiser!(mon.agents_occupes, t_dec, mon.agents_occupes.val + 1.0)
         @yield timeout(sim, duree_srv)
         actualiser!(mon.agents_occupes, now(sim), mon.agents_occupes.val - 1.0)
         @yield release(ctx.agents)
-    else
-        cancel(ctx.agents, req)
-        est_vip ? (mon.abandons_vip += 1) : (mon.abandons_std += 1)
     end
 end
 \end{lstlisting}
@@ -339,8 +346,8 @@ end
 %------------------------------------------------------------------------------
 \begin{frame}[fragile]{Exécution d'une campagne de $R$ réplications indépendantes}
 \begin{lstlisting}
-function executer_replication(cfg::ConfigCentre, germe_maitre::Int, rep::Int)
-    ctx = ContexteCentre(cfg, germe_maitre, rep)
+function executer_replication(cfg::ConfigCentre, flux::FluxCentre)
+    ctx = ContexteCentre(cfg, flux)
     mon = MoniteurCentre()
     @process generateur_appels(ctx.sim, true,  cfg, ctx, mon)
     @process generateur_appels(ctx.sim, false, cfg, ctx, mon)
@@ -349,10 +356,14 @@ function executer_replication(cfg::ConfigCentre, germe_maitre::Int, rep::Int)
 end
 
 function campagne_simulation(cfg::ConfigCentre, R::Int; germe::Int=2026)
+    flux = FluxCentre(germe)
+    # En séquentiel : copie des sous-flux de chaque réplication
+    # (flux_replication! : copie + next_substream!, voir notes, chap. 8)
+    flux_reps = [flux_replication!(flux) for _ in 1:R]
     resultats = Vector{MoniteurCentre}(undef, R)
     Threads.@threads for rep in 1:R
-        # Chaque réplication possède son propre Simulation() et ses propres Xoshiro !
-        resultats[rep] = executer_replication(cfg, germe, rep)
+        # Chaque réplication : son Simulation() et ses propres sous-flux
+        resultats[rep] = executer_replication(cfg, flux_reps[rep])
     end
     return resultats
 end
@@ -372,7 +383,7 @@ end
             \item \texttt{Project.toml} \& \texttt{Manifest.toml} : environnement logiciel verrouillé ;
             \item \texttt{src/Configuration.jl} : structures immuables paramétriques (Couche 1) ;
             \item \texttt{src/Moniteurs.jl} : \texttt{TallyWelford}, \texttt{IntegrateurTemporel} et observateurs (Couche 4) ;
-            \item \texttt{src/Contexte.jl} : ressources et initialisation des flux \texttt{Xoshiro} (Couche 2) ;
+            \item \texttt{src/Contexte.jl} : ressources et flux \texttt{MRG32k3a} (Couche 2) ;
             \item \texttt{src/Processus.jl} : coroutines \texttt{@resumable} métier (Couche 3) ;
             \item \texttt{test/runtests.jl} : tests unitaires déterministes et validation sur cas limites ($M/M/1$, etc.) ;
             \item \texttt{scripts/experiences.jl} : lancement des campagnes de simulation et génération des graphiques.
@@ -393,7 +404,7 @@ end
         \vspace{0.12cm}
         \item \textbf{Collecte statistique en $\mathcal{O}(1)$ mémoire} via Welford et intégration temporelle au fil des événements (pas d'accumulation de millions de flottants si seuls moyenne/variance suffisent).
         \vspace{0.12cm}
-        \item \textbf{Isolation des flux aléatoires} : chaque réplication $r$ et chaque source d'aléa $s$ possède son instance dédiée de \texttt{Xoshiro}.
+        \item \textbf{Isolation des flux aléatoires} : chaque source d'aléa $s$ a son flux \texttt{MRG32k3a}, et chaque réplication $r$ son sous-flux dans chacun de ces flux.
     \end{enumerate}
 \end{frame}
 

@@ -220,7 +220,12 @@ Le paradigme central de Julia est le \textbf{dispatch multiple} (\emph{multiple 
 
 \subsection{Gestion des nombres aléatoires et \texttt{Distributions.jl}}
 
-La bibliothèque standard \texttt{Random} fournit le type abstrait \texttt{AbstractRNG} et le générateur par défaut haute performance \texttt{Xoshiro} (basé sur l'algorithme \emph{Xoshiro256++} de Blackman et Vigna). Pour garantir la reproductibilité scientifique et éviter tout état global partagé lors de simulations parallèles, il est fortement recommandé d'instancier explicitement un générateur \texttt{rng = Xoshiro(seed)} et de le passer en premier argument aux fonctions de tirage.
+La bibliothèque standard \texttt{Random} fournit le type abstrait \texttt{AbstractRNG} et un générateur par défaut rapide, \texttt{Xoshiro} (algorithme \emph{Xoshiro256++} de Blackman et Vigna). Dans ce cours, nous utilisons plutôt le paquet \texttt{RandomDataStreams.jl}, qui offre des générateurs à \textbf{flux multiples} : un objet générateur, par exemple \texttt{gen = MRG32k3aGen(seed)} (générateur MRG32k3a de L'Ecuyer), découpe la très longue période du générateur en \textbf{flux} disjoints, obtenus un à un par \texttt{rng = next\_stream!(gen)}. Chaque flux est un \texttt{AbstractRNG} ordinaire, utilisable partout où Julia attend un générateur. Deux bonnes pratiques en découlent, que nous appliquerons systématiquement :
+\begin{itemize}
+    \item instancier explicitement les générateurs (jamais d'état global caché) et les passer en premier argument aux fonctions de tirage, pour des expériences reproductibles ;
+    \item réserver un flux à chaque source d'aléa du modèle (arrivées, services, pannes\ldots), ce qui deviendra essentiel pour comparer des systèmes et paralléliser.
+\end{itemize}
+La théorie de ces générateurs et la gestion des sous-flux sont présentées au Chapitre~\ref{chap:rng}.
 
 Le paquet \texttt{Distributions.jl} étend cette architecture en définissant une hiérarchie de lois de probabilité (\texttt{UnivariateDistribution}, \texttt{ContinuousUnivariateDistribution}, \texttt{DiscreteUnivariateDistribution}) offrant une interface uniforme :
 \begin{itemize}
@@ -229,11 +234,12 @@ Le paquet \texttt{Distributions.jl} étend cette architecture en définissant un
     \item \texttt{pdf(d, x)}, \texttt{cdf(d, x)}, \texttt{quantile(d, q)} : densité/masse, fonction de répartition et fonction quantile.
 \end{itemize}
 
-\begin{lstlisting}[caption={Manipulation de générateurs aléatoires et de lois avec \texttt{Random} et \texttt{Distributions.jl}.}, label={lst:julia_dist_intro}]
-using Random, Distributions, Statistics
+\begin{lstlisting}[caption={Manipulation de flux aléatoires (\texttt{RandomDataStreams.jl}) et de lois (\texttt{Distributions.jl}).}, label={lst:julia_dist_intro}]
+using RandomDataStreams, Distributions, Statistics
 
-# Initialisation explicite d'un generateur reproductible
-rng = Xoshiro(2026)
+# Generateur de flux reproductible (germe 2026), puis un premier flux
+gen = MRG32k3aGen(2026)
+rng = next_stream!(gen)
 
 # Definition d'une loi exponentielle de moyenne theta = 2.5 (taux lambda = 0.4)
 # Attention : dans Distributions.jl, Exponential(theta) est parametree par l'echelle theta = 1/lambda !
@@ -254,7 +260,7 @@ Une erreur fréquente en simulation consiste à confondre le taux $\lambda$ et l
 Commençons par écrire une fonction générique en Julia permettant de calculer l'estimateur de Monte-Carlo, son erreur standard et son intervalle de confiance de Student à partir d'un vecteur d'observations ou d'une fonction de simulation sans allocation de tableau intermédiaire.
 
 \begin{lstlisting}[caption={Fonction générique d'estimation par Monte-Carlo en Julia.}, label={lst:mc_generic}]
-using Random, Statistics, Distributions
+using Random, Statistics, Distributions, RandomDataStreams
 
 struct ResultatMC
     moyenne::Float64
@@ -320,7 +326,7 @@ où $S_0$ est le prix initial, $r$ le taux d'intérêt sans risque et $\sigma_v$
 # 1. Estimation de pi
 sim_pi(rng::AbstractRNG) = (rand(rng)^2 + rand(rng)^2 <= 1.0) ? 4.0 : 0.0
 
-rng = Xoshiro(42)
+rng = next_stream!(MRG32k3aGen(42))
 res_pi = estimer_mc(sim_pi, rng, 1_000_000)
 println("Estimation de pi : ", round(res_pi.moyenne, digits=5),
         " +/- ", round(res_pi.demi_largeur, digits=5))
@@ -375,7 +381,7 @@ La durée de vie d'un chemin minimal $\mathcal{P}_j$ est le minimum des durées 
 \end{equation}
 
 \begin{lstlisting}[caption={Simulation de Monte-Carlo de la durée de vie et de la fiabilité d'un réseau en pont.}, label={lst:mc_bridge}]
-using Random, Distributions
+using Random, Distributions, RandomDataStreams
 
 function duree_vie_pont(rng::AbstractRNG, lois::NTuple{5, ContinuousUnivariateDistribution})
     x1 = rand(rng, lois[1])
@@ -396,7 +402,7 @@ lois_pont = (
     Weibull(1.5, 800.0),  Weibull(2.0, 1200.0), Weibull(2.0, 1200.0)
 )
 
-rng = Xoshiro(1234)
+rng = next_stream!(MRG32k3aGen(1234))
 # Estimation du MTTF (Mean Time To Failure) du reseau
 res_mttf = estimer_mc(r -> duree_vie_pont(r, lois_pont), rng, 200_000)
 # Estimation de la probabilite de survie a l'horizon t0 = 900 heures

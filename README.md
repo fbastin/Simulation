@@ -54,11 +54,13 @@ Ce dépôt contient le matériel pédagogique complet pour un cours universitair
 
 ## Installation de l'environnement Julia
 
-Depuis la racine du dépôt, lancez Julia pour instancier tous les paquets requis (`ConcurrentSim`, `ResumableFunctions`, `Distributions`, `StatsBase`, `HypothesisTests`, `DataFrames`, `Plots`, `IJulia`) :
+Depuis la racine du dépôt, lancez Julia pour instancier tous les paquets requis (`ConcurrentSim`, `ResumableFunctions`, `RandomDataStreams`, `Distributions`, `StatsBase`, `HypothesisTests`, `DataFrames`, `DataStructures`, `Plots`, `StatsPlots`, `IJulia`) :
 
 ```bash
 julia --project=. -e 'using Pkg; Pkg.instantiate()'
 ```
+
+Les générateurs aléatoires utilisent `RandomDataStreams.jl` (MRG32k3a, flux et sous-flux non chevauchants). Le fichier `Manifest.toml` n'est pas versionné ; pour figer exactement les versions d'une session, distribuez le `Manifest.toml` généré par `Pkg.instantiate()`.
 
 Pour ouvrir les notebooks Jupyter :
 

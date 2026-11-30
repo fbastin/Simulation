@@ -73,7 +73,7 @@ Une agence bancaire ou une clinique qui ouvre ses portes à $8\text{h}00$ à vid
 
 \subsection{Méthode des $R$ réplications indépendantes}
 
-Dans une simulation à horizon fini, le biais d'initialisation n'est pas un artefact à supprimer : la phase de démarrage à $8\text{h}00$ reflète la réalité opérationnelle. Pour contourner l'autocorrélation interne à une journée, on exécute $R$ réplications \textbf{indépendantes} du modèle complet, en initialisant chaque réplication $r \in \{1, \dots, R\}$ avec la même condition initiale $I_0$, mais avec un flux pseudo-aléatoire indépendant (par exemple \texttt{Xoshiro(seed\_base + r)}).
+Dans une simulation à horizon fini, le biais d'initialisation n'est pas un artefact à supprimer : la phase de démarrage à $8\text{h}00$ reflète la réalité opérationnelle. Pour contourner l'autocorrélation interne à une journée, on exécute $R$ réplications \textbf{indépendantes} du modèle complet, en initialisant chaque réplication $r \in \{1, \dots, R\}$ avec la même condition initiale $I_0$, mais avec des nombres aléatoires indépendants : avec \texttt{RandomDataStreams.jl}, la réplication $r$ lit le $r$-ième sous-flux de chaque flux \texttt{MRG32k3a} (\texttt{next\_substream!} entre deux réplications).
 
 De chaque réplication $r$, on extrait \textbf{un unique résumé scalaire} $Z_r$ (par exemple le temps d'attente moyen des clients de la $r$-ème journée, ou la longueur moyenne temporelle $\bar{Q}_r(T)$ sur la $r$-ème journée).
 
@@ -298,38 +298,54 @@ Deux autres méthodes classiques permettent d'estimer $\Var(\bar{Y}_n)$ sur une 
 
 \section{Implémentation Julia : réplications séquentielles, Welch et \emph{Batch Means}}
 
-Le code suivant rassemble les outils statistiques d'analyse des sorties en Julia et les applique à l'étude d'une file $M/M/1$ fortement chargée ($\rho = 0{,}85$).
+Le code suivant rassemble les outils statistiques d'analyse des sorties en Julia et les applique à l'étude d'une file $M/M/1$ fortement chargée ($\rho = 0{,}85$). Les arrivées et les services utilisent deux flux \texttt{MRG32k3a} de \texttt{RandomDataStreams.jl} ; chaque réplication lit un nouveau sous-flux de chacun (chapitre~\ref{chap:architecture_logicielle}).
 
 \begin{lstlisting}[caption={Outils d'analyse des sorties : procédure séquentielle, lissage de Welch et \emph{Batch Means}.}]
-using ConcurrentSim, ResumableFunctions, Distributions, Random, Statistics
+using ConcurrentSim, ResumableFunctions, Distributions, RandomDataStreams, Random, Statistics
 
 # Simulation M/M/1 retournant les temps d'attente successifs des clients
 @resumable function client_wait(sim::Simulation, srv::Resource,
-                                mu::Float64, rng::AbstractRNG, waits::Vector{Float64})
+                                mu::Float64, rng_srv::AbstractRNG, waits::Vector{Float64})
     t_arr = now(sim)
     @yield request(srv)
     push!(waits, now(sim) - t_arr)
-    @yield timeout(sim, rand(rng, Exponential(1.0 / mu)))
+    @yield timeout(sim, rand(rng_srv, Exponential(1.0 / mu)))
     @yield release(srv)
 end
 
 @resumable function source_mm1(sim::Simulation, srv::Resource,
                                lambda::Float64, mu::Float64,
-                               n_cust::Int, rng::AbstractRNG, waits::Vector{Float64})
+                               n_cust::Int, rng_arr::AbstractRNG, rng_srv::AbstractRNG,
+                               waits::Vector{Float64})
     for _ in 1:n_cust
-        @yield timeout(sim, rand(rng, Exponential(1.0 / lambda)))
-        @process client_wait(sim, srv, mu, rng, waits)
+        @yield timeout(sim, rand(rng_arr, Exponential(1.0 / lambda)))
+        @process client_wait(sim, srv, mu, rng_srv, waits)
     end
 end
 
-function simulate_mm1_waits(lambda::Float64, mu::Float64, n_cust::Int, seed::Int)
-    rng = Xoshiro(seed)
+function simulate_mm1_waits(lambda::Float64, mu::Float64, n_cust::Int,
+                            rng_arr::AbstractRNG, rng_srv::AbstractRNG)
     sim = Simulation()
     srv = Resource(sim, 1)
     waits = Float64[]
     sizehint!(waits, n_cust)
-    @process source_mm1(sim, srv, lambda, mu, n_cust, rng, waits)
+    @process source_mm1(sim, srv, lambda, mu, n_cust, rng_arr, rng_srv, waits)
     run(sim)
+    return waits
+end
+
+# Un flux par source d'aléa ; chaque réplication lit le sous-flux suivant
+struct MM1Streams
+    arr::MRG32k3a
+    srv::MRG32k3a
+end
+MM1Streams(seed::Integer) = (gen = MRG32k3aGen(seed);
+                             MM1Streams(next_stream!(gen), next_stream!(gen)))
+
+function next_replication!(f::MM1Streams, lambda::Float64, mu::Float64, n_cust::Int)
+    waits = simulate_mm1_waits(lambda, mu, n_cust, f.arr, f.srv)
+    next_substream!(f.arr)
+    next_substream!(f.srv)
     return waits
 end
 
@@ -391,6 +407,27 @@ function sequential_replications(run_one_rep::Function, gamma::Float64;
     end
     error("Nombre maximal de replications atteint sans convergence.")
 end
+
+# 4. Application a une file M/M/1 avec rho = 0,85 : W_q = 0,85 / 0,15 = 5,667
+lambda, mu = 0.85, 1.0
+streams = MM1Streams(2026)
+
+# Welch : R = 50 replications pilotes de 5 000 clients partant d'une file vide
+Y = reduce(vcat, (next_replication!(streams, lambda, mu, 5_000)' for _ in 1:50))
+y_bar, smoothed = welch_moving_average(Y, 200)
+println("Welch (w = 200) aux clients 100, 500, 1000, 2000 : ",
+        round.(smoothed[[100, 500, 1000, 2000]], digits = 2))
+
+# Batch Means sur une longue replication, apres troncature de l = 2 000 clients
+bm = batch_means_ci(next_replication!(streams, lambda, mu, 302_000), 2_000, 30)
+println("Batch means : W_q = ", round(bm.mean, digits = 3), " +/- ",
+        round(bm.half_width, digits = 3), " (corr. lag-1 des lots : ",
+        round(bm.lag1_corr, digits = 2), ")")
+
+# Horizon fini : attente moyenne des 200 premiers clients d'une journee,
+# a 5 % d'erreur relative
+seq = sequential_replications(r -> mean(next_replication!(streams, lambda, mu, 200)), 0.05)
+println("Sequentiel : R* = ", seq.R, ", moyenne = ", round(seq.mean, digits = 3))
 \end{lstlisting}
 
 \section{Exercices}

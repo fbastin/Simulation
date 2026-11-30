@@ -195,7 +195,8 @@
         \item \textbf{\emph{Multiple Dispatch} :} spécialisation automatique des méthodes sur la combinaison exacte des types de tous les arguments.
         \item \textbf{Écosystème mature :}
         \begin{itemize}
-            \item \texttt{Random} : générateur haute performance \texttt{Xoshiro} (passage explicite de \texttt{rng::AbstractRNG}).
+            \item \texttt{Random} : interface \texttt{AbstractRNG} (générateur par défaut \texttt{Xoshiro}).
+            \item \texttt{RandomDataStreams.jl} : générateurs à flux multiples (MRG32k3a), utilisés dans tout le cours.
             \item \texttt{Distributions.jl} : plus de 100 lois de probabilité avec une interface unifiée.
             \item \texttt{ConcurrentSim.jl} \& \texttt{ResumableFunctions.jl} : simulation à événements discrets par coroutines sans pile.
         \end{itemize}
@@ -203,12 +204,13 @@
 \end{frame}
 
 % Slide 12
-\begin{frame}[fragile]{Générateurs aléatoires et \texttt{Distributions.jl}}
+\begin{frame}[fragile]{Flux aléatoires et \texttt{Distributions.jl}}
 \begin{lstlisting}
-using Random, Distributions, Statistics
+using RandomDataStreams, Distributions, Statistics
 
-# 1. Toujours instancier un RNG explicite pour la reproductibilite
-rng = Xoshiro(2026)
+# 1. Generateur de flux reproductible ; un flux = un AbstractRNG
+gen = MRG32k3aGen(2026)
+rng = next_stream!(gen)     # un flux par source d'alea (arrivees, services...)
 
 # 2. Construction de lois (Attention : Exponential(theta) prend la moyenne theta = 1/lambda)
 d_inter = Exponential(2.5)          # Moyenne = 2.5, Taux lambda = 0.4
@@ -267,7 +269,7 @@ end
 sim_pi(rng::AbstractRNG) =
     (rand(rng)^2 + rand(rng)^2 <= 1.0) ? 4.0 : 0.0
 
-rng = Xoshiro(42)
+rng = next_stream!(MRG32k3aGen(42))
 res = estimer_mc(sim_pi, rng, 1_000_000)
 
 println("pi_hat = ", round(res.moyenne, digits=5))
@@ -292,7 +294,7 @@ function payoff_call(rng::AbstractRNG, S0::Float64, K::Float64,
     return exp(-r * T) * max(ST - K, 0.0)
 end
 
-rng = Xoshiro(2026)
+rng = next_stream!(MRG32k3aGen(2026))
 res_call = estimer_mc(r -> payoff_call(r, 100.0, 105.0, 0.05, 0.20, 1.0), rng, 500_000)
 \end{lstlisting}
 \end{frame}

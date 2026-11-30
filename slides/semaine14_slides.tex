@@ -66,14 +66,14 @@
 
 % Frame 5
 \begin{frame}{Approche par moyenne empirique (\emph{Sample Average Approximation})}
-    On tire une fois pour toutes $N$ scénarios indépendants $\bm{\omega}_1, \dots, \bm{\omega}_N$ (c.-à-d.\ $N$ semences fixées initialisant des générateurs \texttt{Xoshiro}) et l'on résout le problème déterministe :
+    On tire une fois pour toutes $N$ scénarios indépendants $\bm{\omega}_1, \dots, \bm{\omega}_N$ (c.-à-d.\ $N$ sous-flux fixés d'un flux \texttt{MRG32k3a}, rejoués pour chaque $x$) et l'on résout le problème déterministe :
     \begin{block}{Problème SAA (avec nombres aléatoires communs --- CRN)}
         \[
             \min_{x \in \mathcal{X}} \; \hat{f}_N(x) := \frac{1}{N} \sum_{r=1}^N F(x, \bm{\omega}_r).
         \]
     \end{block}
     \begin{itemize}
-        \item \textbf{Rôle clé des CRN :} puisque les mêmes semences $\bm{\omega}_1, \dots, \bm{\omega}_N$ sont réutilisées pour tout $x \in \mathcal{X}$, la surface $\hat{f}_N(x)$ est une fonction déterministe lisse (ou régulière par morceaux) que l'on peut confier à un solveur standard.
+        \item \textbf{Rôle clé des CRN :} puisque les mêmes scénarios (sous-flux) $\bm{\omega}_1, \dots, \bm{\omega}_N$ sont réutilisées pour tout $x \in \mathcal{X}$, la surface $\hat{f}_N(x)$ est une fonction déterministe lisse (ou régulière par morceaux) que l'on peut confier à un solveur standard.
         \item Par la loi forte des grands nombres uniforme sur un compact $\mathcal{X}$, $\hat{v}_N = \min_{x \in \mathcal{X}} \hat{f}_N(x) \to v^* = \min_{x \in \mathcal{X}} f(x)$ presque sûrement lorsque $N \to \infty$.
     \end{itemize}
 \end{frame}
@@ -268,8 +268,9 @@
 % Frame 17
 \begin{frame}[fragile]{Implémentation Julia : IPA et Robbins-Monro}
 \begin{lstlisting}
-function pas_ipa_lindley(theta::Float64, lambda::Float64, n::Int, seed::Int)
-    rng_a = Xoshiro(seed); rng_s = Xoshiro(seed + 50_000)
+# rng_a, rng_s : flux MRG32k3a dedies (RandomDataStreams.jl)
+function pas_ipa_lindley(theta::Float64, lambda::Float64, n::Int,
+                         rng_a::AbstractRNG, rng_s::AbstractRNG)
     W = 0.0; dW = 0.0; somme_W = 0.0; somme_dW = 0.0
     for i in 1:n
         s_prev = theta * rand(rng_s, Exponential(1.0))

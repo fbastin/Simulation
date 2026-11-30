@@ -76,7 +76,7 @@
 
 % Slide 5
 \begin{frame}{Le piège de la désynchronisation dans \texttt{ConcurrentSim.jl}}
-    \begin{alertblock}{Pourquoi un seul \texttt{rng = Xoshiro(seed)} partagé échoue en SED !}
+    \begin{alertblock}{Pourquoi un seul flux \texttt{rng} partagé échoue en SED !}
         Dès que l'ordre des événements diffère entre les deux configurations (ex.\ $c=1$ vs $c=2$ serveurs), l'ordre des appels à \texttt{rand(rng)} change : un uniforme $U_k$ qui servait à tirer un \textbf{temps inter-arrivée} dans le système 1 sert à tirer une \textbf{durée de service} dans le système 2 !
     \end{alertblock}
 
@@ -107,7 +107,7 @@
 \begin{frame}{Comment garantir une synchronisation CRN parfaite}
     \begin{block}{Les 3 règles d'architecture CRN dans \texttt{ConcurrentSim.jl}}
         \begin{enumerate}
-            \item \textbf{Un générateur distinct par source d'aléa :} Créer \texttt{rng\_arr}, \texttt{rng\_srv}, \texttt{rng\_patience} avec des graines déterministes décalées.
+            \item \textbf{Un générateur distinct par source d'aléa :} Créer \texttt{rng\_arr}, \texttt{rng\_srv}, \texttt{rng\_patience} comme flux \texttt{MRG32k3a} disjoints : \texttt{next\_stream!(gen)}, avec \texttt{gen = MRG32k3aGen(germe)}.
             \item \textbf{Pré-génération des attributs dès l'arrivée du client :} Tirer les quantiles uniformes $(U_{S,i}, U_{P,i})$ du client $i$ \emph{au moment de sa création} dans le processus générateur et les stocker dans une structure \texttt{SyncedCustomer}.
             \item \textbf{Transformation par inversion $F^{-1}(U)$ au moment de l'action :} Lorsqu'il accède au serveur, le client $i$ évalue \texttt{quantile(dist\_s, cust.u\_service)}.
         \end{enumerate}
@@ -262,8 +262,8 @@ end
 % Slide 14
 \begin{frame}[fragile]{Implémentation Julia : Débordement $M/M/1$ par Importance Sampling}
 \begin{lstlisting}
-function mm1_overflow_is(lambda::Float64, mu::Float64, B::Int, R::Int = 20_000, seed::Int = 42)
-    rng = Xoshiro(seed)
+function mm1_overflow_is(lambda::Float64, mu::Float64, B::Int, R::Int = 20_000, germe::Int = 42)
+    rng = next_stream!(MRG32k3aGen(germe))   # RandomDataStreams.jl
     p_up = lambda / (lambda + mu)         # Loi originale
     q_up = mu / (lambda + mu)             # Loi d'importance (echange lambda <-> mu)
     lr_up = p_up / q_up
@@ -311,7 +311,7 @@ end
 \begin{frame}{Résumé de la Semaine 12}
     \begin{itemize}
         \item \textbf{Nombres aléatoires communs (CRN) :} Toujours utiliser CRN pour comparer des configurations ($\Var(Y_1 - Y_2) = \sigma_1^2 + \sigma_2^2 - 2\Cov(Y_1, Y_2)$).
-        \item \textbf{Synchronisation dans \texttt{ConcurrentSim.jl} :} Séparer les flux \texttt{Xoshiro} par source d'aléa et pré-attribuer les quantiles uniformes à chaque client dès son arrivée.
+        \item \textbf{Synchronisation dans \texttt{ConcurrentSim.jl} :} Un flux \texttt{MRG32k3a} par source d'aléa (\texttt{next\_stream!}), un sous-flux par réplication, rejoué par chaque configuration (\texttt{reset\_substream!}), et pré-attribuer les quantiles uniformes à chaque client dès son arrivée.
         \item \textbf{Stratification :} L'allocation proportionnelle ($n_k = n p_k$) supprime la variance inter-strates ; l'allocation de Neyman ($n_k \propto p_k \sigma_k$) minimise la variance globale.
         \item \textbf{Importance Sampling (IS) :} Indispensable pour les événements rares ; le basculement exponentiel déplace le centre de gravité de la distribution vers la zone rare tout en garantissant l'absence de biais grâce au rapport de vraisemblance $L = f/g$.
     \end{itemize}

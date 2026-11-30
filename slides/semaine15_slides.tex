@@ -27,8 +27,8 @@
             \begin{block}{Partie I : Modélisation \& Logiciel (Sem.\ 1--8)}
                 \begin{itemize}
                     \item Monte-Carlo et paradigme par processus.
-                    \item \texttt{ConcurrentSim.jl} : \texttt{@resumable}, \texttt{Resource}, \texttt{PriorityResource}, \texttt{Container}, \texttt{Store}, interruptions.
-                    \item Générateurs (\texttt{Xoshiro}), inversion, rejet, processus NHPP (\emph{thinning}).
+                    \item \texttt{ConcurrentSim.jl} : \texttt{@resumable}, \texttt{Resource} (avec priorités), \texttt{Container}, \texttt{Store}, interruptions.
+                    \item Générateurs et flux \texttt{MRG32k3a} (\texttt{RandomDataStreams.jl}), inversion, rejet, processus NHPP (\emph{thinning}).
                     \item Ajustement des entrées (\texttt{fit\_mle}, KS) et architecture multi-flux.
                 \end{itemize}
             \end{block}
@@ -105,8 +105,8 @@
             \item Trois niveaux de gravité clinique à l'arrivée :
             \begin{itemize}
                 \item \textbf{Catégorie 1 (Critique, $8\%$)} : accès direct à un médecin avec \texttt{priority = 1} ($\E[S_1] = 45$~min).
-                \item \textbf{Catégorie 2 (Urgent, $37\%$)} : triage infirmier (\texttt{Resource}, $5$--$10$~min) puis médecin avec \texttt{priority = 2} ($\E[S_2] = 25$~min). Cible clinique : $\Prob(W_2 > 30\text{ min}) \le 10\%$.
-                \item \textbf{Catégorie 3 (Non-urgent, $55\%$)} : triage infirmier puis médecin avec \texttt{priority = 3} ($\E[S_3] = 15$~min).
+                \item \textbf{Catégorie 2 (Urgent, $37\%$)} : triage infirmier (\texttt{Resource}, $5$--$10$~min) puis médecin avec \texttt{priority = 2} ($\E[S_2] = 20$~min). Cible clinique : $\Prob(W_2 > 30\text{ min}) \le 10\%$.
+                \item \textbf{Catégorie 3 (Non-urgent, $55\%$)} : triage infirmier puis médecin avec \texttt{priority = 3} ($\E[S_3] = 10$~min).
             \end{itemize}
         \end{itemize}
     \end{block}
@@ -120,8 +120,8 @@
         \item \textbf{Solution :} simuler $48\text{h}$ ($[0, 2880]$~min) et ne collecter les statistiques que sur les patients arrivant lors de la seconde journée $t \in [1440, 2880]$.
         \item \textbf{Modélisation élégante des quarts sous \texttt{ConcurrentSim.jl} :}
         \begin{itemize}
-            \item On instancie \texttt{medecins = PriorityResource(sim, c\_max)}.
-            \item Au début de chaque quart de $8\text{h}$ ($480$~min) où l'effectif actif est $c_{\text{actif}} \le c_{\max}$, on lance $c_{\max} - c_{\text{actif}}$ processus « bloqueurs » de priorité maximale (\texttt{priority = 0}) qui occupent les postes inactifs dès qu'un médecin termine sa consultation en cours (fin de quart sans interrompre un soin !).
+            \item On instancie \texttt{medecins = Resource(sim, c\_max)} ; chaque requête porte une priorité : \texttt{request(medecins; priority=p)} (plus petit = servi d'abord).
+            \item Au début de chaque quart de $8\text{h}$ ($480$~min) où l'effectif actif est $c_{\text{actif}} \le c_{\max}$, on lance $c_{\max} - c_{\text{actif}}$ processus « bloqueurs » de priorité maximale (\texttt{priority = 0}) qui occupent les postes inactifs dès qu'un médecin termine sa consultation en cours (sans interrompre un soin !) et les libèrent à la fin du quart.
         \end{itemize}
     \end{itemize}
 \end{frame}
@@ -130,7 +130,7 @@
 \begin{frame}[fragile]{Implémentation \texttt{ConcurrentSim.jl} : processus patient et quarts}
 \begin{lstlisting}
 @resumable function patient_urgence(sim::Simulation, infirmiers::Resource,
-                                    medecins::PriorityResource, cat::Int,
+                                    medecins::Resource, cat::Int,
                                     d_tri::Float64, d_med::Float64, stats)
     t_arr = now(sim)
     if cat >= 2
@@ -139,7 +139,7 @@
         @yield release(infirmiers)
     end
     t_deb_med = now(sim)
-    @yield request(medecins, priority=cat)
+    @yield request(medecins; priority=cat)
     attente_med = now(sim) - t_deb_med
     if t_arr >= 1440.0 # Collecte apres les 24h de prechauffage
         push!(stats.attentes[cat], attente_med)
@@ -152,19 +152,19 @@ end
 
 % Frame 9
 \begin{frame}[fragile]{Synchronisation CRN avec amincissement NHPP}
-    Pour que deux horaires $(4,4,4)$ et $(2,6,4)$ affrontent \textbf{exactement les mêmes patients aux mêmes instants}, les durées de triage et de consultation sont tirées dès l'arrivée du patient sur des flux \texttt{Xoshiro} dédiés :
+    Pour que deux horaires $(4,4,4)$ et $(2,6,4)$ affrontent \textbf{exactement les mêmes patients aux mêmes instants}, les durées de triage et de consultation sont tirées dès l'arrivée du patient, chacune sur son flux \texttt{MRG32k3a} dédié (un sous-flux par réplication) :
 \begin{lstlisting}
 @resumable function source_nhpp(sim::Simulation, infirmiers::Resource,
-                                medecins::PriorityResource, stats, seed::Int)
-    rng_arr = Xoshiro(seed); rng_cat = Xoshiro(seed + 10_000)
-    rng_srv = Xoshiro(seed + 20_000)
+                                medecins::Resource, stats, flux)
+    rng_arr, rng_cat, rng_tri, rng_med = flux  # flux = next_stream!(gen, 4)
     lambda_max = 20.5 / 60.0
+    lois_med = (Gamma(4.0, 45.0/4.0), Gamma(3.0, 20.0/3.0), Gamma(2.0, 10.0/2.0))
     while now(sim) < 2880.0
         @yield timeout(sim, rand(rng_arr, Exponential(1.0 / lambda_max)))
-        if now(sim) < 2880.0 && rand(rng_arr) <= lambda_t(now(sim)) / lambda_max
+        if now(sim) < 2880.0 && rand(rng_arr) <= lambda_urgences(now(sim)) / lambda_max
             cat   = rand(rng_cat, DiscreteNonParametric([1,2,3], [0.08,0.37,0.55]))
-            d_tri = rand(rng_srv, Uniform(5.0, 10.0))
-            d_med = rand(rng_srv, Gamma(3.0, 25.0 / 3.0))
+            d_tri = rand(rng_tri, Uniform(5.0, 10.0))
+            d_med = rand(rng_med, lois_med[cat])
             @process patient_urgence(sim, infirmiers, medecins, cat, d_tri, d_med, stats)
         end
     end
@@ -174,23 +174,24 @@ end
 
 % Frame 10
 \begin{frame}{Résultats comparatifs sur les horaires des médecins ($R = 50$, CRN)}
-    Comparaison de $k = 4$ horaires respectant le budget de $12$ médecins-quarts par $24\text{h}$ :
+    Comparaison de $k = 5$ horaires respectant le budget de $12$ médecins-quarts par $24\text{h}$ (\texttt{comparer\_horaires}, Listing~15.1 des notes, germe $2026$ ; IC à $95\%$) :
     \begin{table}
         \centering
         \begin{tabular}{@{}lcccc@{}}
             \toprule
             \textbf{Horaire $(c_{\text{nuit}}, c_{\text{jour}}, c_{\text{soir}})$} & $\bar{W}_1$ (min) & $\bar{W}_2$ (min) & $\bar{W}_3$ (min) & $\widehat{\Prob}(W_2 > 30\text{ min})$ \\
             \midrule
-            1. Uniforme $(4, 4, 4)$ (Réf.) & $3{,}8$ & $24{,}6$ & $68{,}4$ & $28{,}5\% \pm 2{,}1\%$ \\
-            2. Jour renforcé $(2, 6, 4)$   & $3{,}1$ & $14{,}2$ & $41{,}0$ & $11{,}4\% \pm 1{,}5\%$ \\
-            3. Jour/Soir $(2, 5, 5)$       & $2{,}9$ & $11{,}8$ & $34{,}5$ & $\mathbf{7{,}8\% \pm 1{,}2\%}$ \\
-            4. Extrême $(1, 7, 4)$         & $6{,}4$ & $19{,}5$ & $52{,}1$ & $16{,}9\% \pm 1{,}9\%$ \\
+            1. Uniforme $(4, 4, 4)$ (Réf.) & $3{,}5$ & $11{,}0$ & $136{,}7$ & $10{,}7\% \pm 4{,}2\%$ \\
+            2. Jour renforcé $(2, 6, 4)$   & $3{,}1$ & $7{,}2$  & $38{,}4$  & $6{,}9\% \pm 1{,}7\%$ \\
+            3. Jour/Soir $(2, 5, 5)$       & $3{,}7$ & $8{,}3$  & $78{,}4$  & $8{,}0\% \pm 2{,}0\%$ \\
+            4. Modulé $(3, 5, 4)$          & $2{,}6$ & $5{,}5$  & $51{,}4$  & $\mathbf{3{,}7\% \pm 1{,}8\%}$ \\
+            5. Extrême $(1, 7, 4)$         & $6{,}4$ & $23{,}2$ & $84{,}8$  & $20{,}2\% \pm 2{,}1\%$ \\
             \bottomrule
         \end{tabular}
     \end{table}
     \begin{itemize}
-        \item L'horaire $(2, 5, 5)$ absorbe à la fois le pic d'après-midi et son inertie en début de soirée, abaissant $\Prob(W_2 > 30\text{ min})$ sous la cible clinique de $10\%$ sans coût salarial supplémentaire.
-        \item L'intervalle apparié avec CRN sur $\mu_{(2,5,5)} - \mu_{(4,4,4)}$ réduit la variance d'un facteur $4{,}2$.
+        \item L'horaire $(3, 5, 4)$ renforce le pic de jour sans dégarnir la nuit : il abaisse $\Prob(W_2 > 30\text{ min})$ nettement sous la cible clinique de $10\%$ sans coût salarial supplémentaire ; dégarnir la nuit $(1, 7, 4)$ est contre-productif.
+        \item Différence appariée (CRN) $(3,5,4) - (4,4,4)$ : $-7{,}0\% \pm 3{,}6\%$. Les CRN réduisent ici la variance d'un facteur $\approx 1{,}5$ seulement (corrélation $0{,}59$, mesurée sur $R = 200$) : le gain dépend fortement du modèle.
     \end{itemize}
 \end{frame}
 
@@ -211,7 +212,7 @@ end
 % Frame 12
 \begin{frame}[fragile]{Implémentation \texttt{ConcurrentSim.jl} : usagers et camion}
 \begin{lstlisting}
-@resumable function trajet_velo(sim::Simulation, stations::Vector{Container},
+@resumable function trajet_velo(sim::Simulation, stations::Vector{<:Container},
                                 s_dep::Int, s_arr::Int, duree::Float64, stats)
     stats.demandes += 1
     if stations[s_dep].level == 0
@@ -227,7 +228,7 @@ end
         cible = mod1(cible + 1, length(stations))
         @yield timeout(sim, 4.0) # Detour vers station voisine
     end
-    @yield put(stations[cible], 1)
+    @yield put!(stations[cible], 1)
 end
 \end{lstlisting}
 \end{frame}
@@ -235,12 +236,13 @@ end
 % Frame 13
 \begin{frame}{Optimisation SAA des seuils de rééquilibrage}
     \begin{itemize}
-        \item Flux asymétriques le matin : les stations résidentielles ($s = 1, 2$) se vident rapidement vers les stations du centre-ville ($s = 3, 4$) qui saturent.
+        \item Flux asymétriques : les stations résidentielles ($s = 1, 2$), aux taux de départ les plus élevés, se vident vers les stations du centre-ville ($s = 3, 4$) qui saturent.
         \item On cherche le vecteur des cibles de rééquilibrage $\bm{\tau} \in \mathcal{X} = \prod_{s=1}^4 \{0, \dots, C_s\}$ minimisant le taux global d'insatisfaction :
         \[
             \min_{\bm{\tau} \in \mathcal{X}} \; f(\bm{\tau}) = \E\left[ \frac{\text{Échecs vide}(\bm{\tau}, \bm{\omega}) + \text{Échecs plein}(\bm{\tau}, \bm{\omega})}{\text{Demandes totales}(\bm{\omega})} \right].
         \]
-        \item \textbf{Résolution par SAA ($N = 40$ scénarios CRN) :} fixer des cibles hautes en zone résidentielle ($\tau_1 = 16, \tau_2 = 20$) et basses au centre-ville ($\tau_3 = 5, \tau_4 = 7$) abaisse le taux d'insatisfaction de $18{,}4\%$ à $3{,}9\%$ (écart d'optimalité Mak-Morton-Wood $\le 0{,}6\%$).
+        \item \textbf{Résolution par SAA ($N = 40$ scénarios CRN, \texttt{f\_saa} du Listing~15.2, recherche sur une grille de $81$ vecteurs) :} abaisser les cibles au centre-ville ($\tau_3 = 4, \tau_4 = 6$, contre $10$ et $15$ pour les cibles initiales $(10, 12, 10, 15)$) fait passer le taux d'insatisfaction de $21{,}0\%$ à $16{,}0\%$ ; sur $200$ nouveaux scénarios (validation hors échantillon) : $21{,}6\%$ contre $16{,}8\%$.
+        \item L'optimum atteint le bord de la grille : il faut élargir la recherche, puis encadrer l'écart d'optimalité (Mak-Morton-Wood).
     \end{itemize}
 \end{frame}
 
@@ -250,7 +252,7 @@ end
 \begin{frame}{Cahier des charges du projet de session}
     \begin{block}{Livrables attendus (équipes de 2 personnes)}
         \begin{enumerate}
-            \item \textbf{Dépôt Julia reproductible :} module \texttt{ConcurrentSim.jl} propre, séparation paramètres/état/statistiques, flux \texttt{Xoshiro} dédiés, parallélisation \texttt{Threads.@threads} et tests unitaires.
+            \item \textbf{Dépôt Julia reproductible :} module \texttt{ConcurrentSim.jl} propre, séparation paramètres/état/statistiques, flux \texttt{RandomDataStreams.jl} dédiés, parallélisation \texttt{Threads.@threads} et tests unitaires.
             \item \textbf{Rapport scientifique LaTeX (12--15 pages) :} de la modélisation des entrées à l'optimisation.
         \end{enumerate}
     \end{block}
@@ -262,7 +264,7 @@ end
             \textbf{Rubrique de la grille d'évaluation} & \textbf{Pondération} \\
             \midrule
             1. Formulation du problème, KPI et modélisation des entrées (NHPP / \texttt{fit\_mle}) & 15 pts \\
-            2. Architecture logicielle \texttt{ConcurrentSim.jl} et gestion des flux \texttt{Xoshiro} & 20 pts \\
+            2. Architecture logicielle \texttt{ConcurrentSim.jl} et gestion des flux aléatoires & 20 pts \\
             3. Vérification (loi de Little, cas limites) et validation statistique & 15 pts \\
             4. Analyse des sorties (Welch / lots) et réduction de variance (CRN + 1 méthode) & 20 pts \\
             5. Plans d'expériences $2^k$, sélection (Rinott/$\mathcal{KN}$) et optimisation (SAA/SA) & 20 pts \\
@@ -277,7 +279,7 @@ end
     \begin{itemize}
         \item \textbf{TP 1 (Semaines 1--5) : Fondements SED et génération aléatoire}
         \begin{itemize}
-            \item Générateurs par inversion, atelier en série avec blocage (\texttt{Container}), pannes machine et préemption (\texttt{PriorityResource}, \texttt{interrupt}).
+            \item Générateurs par inversion, atelier en série avec blocage (\texttt{Container}), pannes machine et préemption (\texttt{interrupt}, \texttt{request(res; priority=p)}).
         \end{itemize}
         \item \textbf{TP 2 (Semaines 6--10) : Entrées, vérification et analyse des sorties}
         \begin{itemize}

@@ -360,7 +360,7 @@
 %------------------------------------------------------------------------------
 \begin{frame}[fragile]{Implémentation d'une source NHPP dans \texttt{ConcurrentSim.jl}}
 \begin{lstlisting}
-using ConcurrentSim, ResumableFunctions, Random, Distributions
+using ConcurrentSim, ResumableFunctions, Random, RandomDataStreams, Distributions
 
 taux_horaire(t::Float64) = 10.0 + 8.0 * sin(2 * pi * (t - 8.0) / 24.0)
 const LAMBDA_MAX = 18.0
@@ -387,6 +387,8 @@ end
         end
     end
 end
+# Un flux par source : gen = MRG32k3aGen(2026)
+# @process source_nhpp(sim, medecins, next_stream!(gen), next_stream!(gen), attentes)
 \end{lstlisting}
 \end{frame}
 
@@ -395,7 +397,7 @@ end
 %------------------------------------------------------------------------------
 \begin{frame}[fragile]{Génération de vecteurs corrélés (Cholesky et NORTA) en Julia}
 \begin{lstlisting}
-using LinearAlgebra, Random, Distributions, Statistics
+using LinearAlgebra, Random, RandomDataStreams, Distributions, Statistics
 
 # Simulation NORTA : Durée d'appel Gamma(2, 3) corrélée au suivi LogNormal(1, 0.5)
 function generer_couple_norta(rng::AbstractRNG, n::Int, rho_gauss::Float64,
@@ -417,7 +419,7 @@ function generer_couple_norta(rng::AbstractRNG, n::Int, rho_gauss::Float64,
     return x1, x2
 end
 
-x1, x2 = generer_couple_norta(Xoshiro(42), 50_000, 0.75, Gamma(2.0, 3.0), LogNormal(1.0, 0.5))
+x1, x2 = generer_couple_norta(next_stream!(MRG32k3aGen(42)), 50_000, 0.75, Gamma(2.0, 3.0), LogNormal(1.0, 0.5))
 println("Corrélation de Pearson induite : ", round(cor(x1, x2), digits=3))
 \end{lstlisting}
 \end{frame}

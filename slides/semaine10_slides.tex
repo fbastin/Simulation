@@ -105,7 +105,7 @@
 % Slide 6
 \begin{frame}{Simulations à horizon fini : $R$ réplications indépendantes}
     \begin{block}{Principe fondamental}
-        On exécute $R$ réplications du modèle avec des graines distinctes (\texttt{Xoshiro(seed + r)}).\\
+        On exécute $R$ réplications indépendantes du modèle : la réplication $r$ lit le $r$-ième sous-flux de chaque flux \texttt{MRG32k3a} (\texttt{next\_substream!}).\\
         De chaque réplication $r \in \{1, \dots, R\}$, on extrait \textbf{un unique scalaire résumé} $Z_r$ (ex.\ moyenne temporelle $\bar{Q}_r(T)$ ou attente moyenne $\bar{W}_{q,r}$ de la journée $r$).
     \end{block}
 

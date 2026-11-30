@@ -162,7 +162,7 @@
     \begin{columns}[c]
         \begin{column}{0.58\textwidth}
             \begin{block}{Théorème (Marsaglia, 1968)}
-                Pour tout LCG, les vecteurs de $k$ sorties successives :
+                Pour tout LCG multiplicatif ($c = 0$), les vecteurs de $k$ sorties successives :
                 \[
                 \bm{u}_i = (u_i, u_{i+1}, \dots, u_{i+k-1})^\top \in (0,1)^k
                 \]
@@ -374,7 +374,7 @@
 %------------------------------------------------------------------------------
 \begin{frame}[fragile]{Implémentation des tests d'uniformité et d'autocorrélation en Julia}
 \begin{lstlisting}
-using Random, Distributions, Printf
+using Random, Distributions, Printf, RandomDataStreams
 
 function test_chi2_uniformite(u::Vector{Float64}, k::Int=100)
     n = length(u)
@@ -394,17 +394,52 @@ function test_autocorrelation(u::Vector{Float64}, ell::Int=1)
     return z, 2.0 * ccdf(Normal(0.0, 1.0), abs(z))
 end
 
-rng = Xoshiro(2026)
+rng = next_stream!(MRG32k3aGen(2026))      # MRG32k3a (RandomDataStreams.jl)
 ech = [rand(rng) for _ in 1:100_000]
 chi2_val, p_chi2 = test_chi2_uniformite(ech, 100)
 z_val, p_auto    = test_autocorrelation(ech, 1)
-@printf("Xoshiro : Chi2 = %.2f (p = %.3f), Z_auto = %.2f (p = %.3f)\n",
+@printf("MRG32k3a : Chi2 = %.2f (p = %.3f), Z_auto = %.2f (p = %.3f)\n",
         chi2_val, p_chi2, z_val, p_auto)
 \end{lstlisting}
 \end{frame}
 
+%------------------------------------------------------------------------------
+% Diapositive 13 bis : un test 3D démasque RANDU
+%------------------------------------------------------------------------------
+\begin{frame}[fragile]{Un test sériel en dimension 3 démasque \texttt{RANDU}}
+\begin{lstlisting}
+# Khi-deux sur d^3 cellules avec des triplets disjoints (u1,u2,u3), (u4,u5,u6), ...
+function test_seriel_3d(u::Vector{Float64}, d::Int=20)
+    t = div(length(u), 3)
+    obs = zeros(Int, d, d, d)
+    for j in 0:t-1
+        i1, i2, i3 = (min(d, floor(Int, u[3j + q] * d) + 1) for q in 1:3)
+        obs[i1, i2, i3] += 1
+    end
+    att = t / d^3
+    stat = sum((o - att)^2 / att for o in obs)
+    return stat, ccdf(Chisq(d^3 - 1), stat)
+end
+\end{lstlisting}
+    \vspace{-0.1cm}
+    \begin{center}
+    \footnotesize
+    \begin{tabular}{lccc}
+        \toprule
+        $n = 3 \cdot 10^6$ & $\chi^2$ 1D ($p$) & autocorr.\ ($p$) & sériel 3D, $20^3$ cellules ($p$) \\
+        \midrule
+        \texttt{MRG32k3a} & $0{,}19$ & $0{,}98$ & $0{,}23$ \\
+        \texttt{RANDU} & $0{,}64$ & $0{,}86$ & \textcolor{briqueChaine}{$\approx 0$} ($\chi^2 = 730\,067$) \\
+        \bottomrule
+    \end{tabular}
+    \end{center}
+    \begin{alertblock}{Leçon}
+        \texttt{RANDU} passe les tests 1D, mais ses 15 plans (espacés de $0{,}092 >$ diagonale d'une cellule $\approx 0{,}087$) laissent des cellules vides : un test ne voit que les défauts qu'il regarde.
+    \end{alertblock}
+\end{frame}
+
 %==============================================================================
-\section{Gestion des flux et sous-flux dans \texttt{ConcurrentSim.jl}}
+\section{Flux et sous-flux avec \texttt{RandomDataStreams.jl}}
 %==============================================================================
 
 %------------------------------------------------------------------------------
@@ -423,8 +458,31 @@ z_val, p_auto    = test_autocorrelation(ech, 1)
     \end{alertblock}
 
     \begin{block}{2. Synchronisation pour la réduction de variance (CRN, Semaine 12)}
-        Comparer deux configurations avec les \emph{mêmes} aléas exige d'attribuer \textbf{un flux (\emph{stream}) \texttt{Xoshiro} indépendant par source logique d'aléa} (un pour les arrivées, un pour le service, un pour la patience).
+        Comparer deux configurations avec les \emph{mêmes} aléas exige d'attribuer \textbf{un flux (\emph{stream}) disjoint par source logique d'aléa} (un pour les arrivées, un pour le service, un pour la patience).
     \end{block}
+\end{frame}
+
+%------------------------------------------------------------------------------
+% Diapositive 14 bis : germes multiples vs flux de RandomDataStreams.jl
+%------------------------------------------------------------------------------
+\begin{frame}{Germes multiples ou vrais flux ? Le paquet \texttt{RandomDataStreams.jl}}
+    \begin{alertblock}{À éviter : \texttt{Xoshiro(germe + 10\_000*r + k)}}
+        Rien ne garantit que deux suites issues de germes voisins ne se chevauchent pas ou ne sont pas corrélées (risque infime, mais non nul), et \texttt{Random} n'offre aucune interface publique de flux ni de saut.
+    \end{alertblock}
+    \begin{block}{Solution : découper la période d'\emph{un seul} générateur par saut rapide}
+        \texttt{RandomDataStreams.jl} implémente l'architecture de L'Écuyer et al.\ (2002) : \texttt{MRG32k3a} (générateur du cours), \texttt{MRG63k3a}, \texttt{Xoshiro256++}, \texttt{PCG64}, \texttt{Philox}, \texttt{Threefry}. Les flux sont \textbf{disjoints par construction}.
+    \end{block}
+    \footnotesize
+    \begin{tabular}{ll}
+        \toprule
+        \texttt{gen = MRG32k3aGen(2026)} & fabrique de flux (germe de l'étude) \\
+        \texttt{rng = next\_stream!(gen)} & flux suivant, disjoint (espacement $2^{127}$) \\
+        \texttt{next\_stream!(gen, n)} & $n$ flux d'un coup (en série, avant \texttt{@threads}) \\
+        \texttt{next\_substream!(rng)} & sous-flux suivant (espacement $2^{76}$) \\
+        \texttt{reset\_stream!(rng)} & retour au début du flux (rejouer les mêmes aléas) \\
+        \texttt{get\_state(rng)} & sauvegarder l'état courant \\
+        \bottomrule
+    \end{tabular}
 \end{frame}
 
 %------------------------------------------------------------------------------
@@ -434,33 +492,29 @@ z_val, p_auto    = test_autocorrelation(ech, 1)
     \centering
     \begin{tikzpicture}[
         >=Stealth,
-        boite/.style={rectangle, rounded corners=3pt, draw=bleuUni, thick, fill=grisFond, minimum width=3.2cm, minimum height=0.8cm, align=center, font=\footnotesize}
+        boite/.style={rectangle, rounded corners=3pt, draw=bleuUni, thick, fill=grisFond, minimum width=2.5cm, minimum height=0.8cm, align=center, font=\footnotesize}
     ]
-        \node[boite, fill=bleuUni, text=white, font=\footnotesize\bfseries] (maitre) at (0, 2.4) {Germe maître de l'étude (\texttt{seed = 2026})};
+        \node[boite, fill=bleuUni, text=white, font=\footnotesize\bfseries, minimum width=5cm] (gen) at (0, 2.4) {\texttt{gen = MRG32k3aGen(2026)}};
 
-        \node[boite] (rep1) at (-4.2, 1.0) {Réplication $r = 1$\\(Sous-flux $1$)};
-        \node[boite] (rep2) at (0, 1.0) {Réplication $r = 2$\\(Sous-flux $2$)};
-        \node[boite] (repR) at (4.2, 1.0) {Réplication $r = R$\\(Sous-flux $R$)};
+        \node[boite, draw=violetMotCle] (f1) at (-4.5, 1.0) {Flux \texttt{arrivees}};
+        \node[boite, draw=violetMotCle] (f2) at (-1.5, 1.0) {Flux \texttt{service}};
+        \node[boite, draw=violetMotCle] (f3) at (1.5, 1.0) {Flux \texttt{patience}};
+        \node[boite, draw=violetMotCle] (f4) at (4.5, 1.0) {Flux \texttt{pannes}};
+        \foreach \f in {f1,f2,f3,f4} {\draw[->, thick, bleuUni] (gen.south) -- (\f.north);}
 
-        \draw[->, thick, bleuUni] (maitre.south) -- (rep1.north);
-        \draw[->, thick, bleuUni] (maitre.south) -- (rep2.north);
-        \draw[->, thick, bleuUni] (maitre.south) -- (repR.north);
-
-        \node[boite, draw=violetMotCle, minimum width=2.5cm] (f1) at (-5.2, -0.6) {\texttt{rng\_arrivees}\\$\mathcal{U}(0,1)$};
-        \node[boite, draw=violetMotCle, minimum width=2.5cm] (f2) at (-2.4, -0.6) {\texttt{rng\_service}\\$\mathcal{U}(0,1)$};
-        \node[boite, draw=violetMotCle, minimum width=2.5cm] (f3) at (0.4, -0.6) {\texttt{rng\_patience}\\$\mathcal{U}(0,1)$};
-        \node[boite, draw=violetMotCle, minimum width=2.5cm] (f4) at (3.2, -0.6) {\texttt{rng\_pannes}\\$\mathcal{U}(0,1)$};
-
-        \draw[->, thick, violetMotCle] (rep1.south) -- (f1.north);
-        \draw[->, thick, violetMotCle] (rep1.south) -- (f2.north);
-        \draw[->, thick, violetMotCle] (rep1.south) -- (f3.north);
-        \draw[->, thick, violetMotCle] (rep1.south) -- (f4.north);
+        \node[boite, minimum width=1.6cm] (s1) at (-6.0, -0.5) {Sous-flux 1\\réplic.\ 1};
+        \node[boite, minimum width=1.6cm] (s2) at (-4.2, -0.5) {Sous-flux 2\\réplic.\ 2};
+        \node[font=\footnotesize] (sd) at (-2.85, -0.5) {$\cdots$};
+        \node[boite, minimum width=1.6cm] (sR) at (-1.5, -0.5) {Sous-flux $R$\\réplic.\ $R$};
+        \foreach \t in {s1,s2,sR} {\draw[->, thick, violetMotCle] (f1.south) -- (\t.north);}
+        \node[font=\scriptsize, align=left, text width=5.2cm] at (3.3, -0.5) {Chaque flux est découpé de la même façon : la réplication $r$ utilise le sous-flux $r$ de \emph{chaque} source.};
     \end{tikzpicture}
 
     \vspace{0.2cm}
     \begin{itemize}
-        \item En Julia, un objet \texttt{Xoshiro} ne pèse que \textbf{32 octets} : on instancie une structure \texttt{FluxSimulation} dédiée au début de chaque réplication $r$.
-        \item Bonne pratique : tirer les attributs propres à un client (durée de service, patience) \textbf{dès son arrivée} sur leurs flux respectifs pour garantir une synchronisation parfaite entre scénarios.
+        \item \textbf{Réplications} : \texttt{next\_substream!} sur chaque flux après la réplication $r$.
+        \item \textbf{CRN} : \texttt{reset\_stream!} sur chaque flux avant chaque configuration ; la réplication $r$ rejoue alors exactement les mêmes aléas.
+        \item Tirer les attributs propres à un client (durée de service, patience) \textbf{dès son arrivée} sur leurs flux respectifs.
     \end{itemize}
 \end{frame}
 
@@ -469,35 +523,68 @@ z_val, p_auto    = test_autocorrelation(ech, 1)
 %------------------------------------------------------------------------------
 \begin{frame}[fragile]{Patron d'architecture des flux dans \texttt{ConcurrentSim.jl}}
 \begin{lstlisting}
-using ConcurrentSim, ResumableFunctions, Random, Distributions
+using ConcurrentSim, ResumableFunctions, RandomDataStreams, Distributions
 
-struct FluxSimulation
-    rng_arrivees::Xoshiro
-    rng_service::Xoshiro
-    rng_patience::Xoshiro
+struct FluxSimulation                 # un flux MRG32k3a par source d'aléa
+    arrivees::MRG32k3a
+    service::MRG32k3a
+    patience::MRG32k3a
 end
-
-FluxSimulation(germe::Int, rep::Int) = FluxSimulation(
-    Xoshiro(germe + 10_000 * rep + 1),
-    Xoshiro(germe + 10_000 * rep + 2),
-    Xoshiro(germe + 10_000 * rep + 3)
-)
+FluxSimulation(gen::MRG32k3aGen) =
+    FluxSimulation(next_stream!(gen), next_stream!(gen), next_stream!(gen))
+sources(f) = (f.arrivees, f.service, f.patience)
+replication_suivante!(f) = foreach(next_substream!, sources(f))
+retour_au_debut!(f)      = foreach(reset_stream!, sources(f))
 
 @resumable function client(sim::Simulation, guichet::Resource, flux::FluxSimulation,
                            loi_srv::Distribution, loi_pat::Distribution, servis::Ref{Int})
-    duree_srv = rand(flux.rng_service, loi_srv)   # Tiré dès l'arrivée sur son flux dédié
-    patience  = rand(flux.rng_patience, loi_pat)
+    duree_srv = rand(flux.service, loi_srv)   # tirés dès l'arrivée, sur leurs flux dédiés
+    patience  = rand(flux.patience, loi_pat)
     req = request(guichet)
-    res = @yield req | timeout(sim, patience)
-    if haskey(res, req)
+    @yield req | timeout(sim, patience)
+    if state(req) == ConcurrentSim.idle       # patience épuisée : abandon
+        cancel(guichet, req)
+    else                                      # guichet obtenu
         @yield timeout(sim, duree_srv)
         @yield release(guichet)
         servis[] += 1
-    else
-        cancel(guichet, req)
     end
 end
 \end{lstlisting}
+\end{frame}
+
+%------------------------------------------------------------------------------
+% Diapositive 16 bis : CRN et réplications
+%------------------------------------------------------------------------------
+\begin{frame}[fragile]{Rejouer les mêmes aléas pour comparer deux configurations}
+\begin{lstlisting}
+flux = FluxSimulation(MRG32k3aGen(2026))
+for c in (2, 3)
+    retour_au_debut!(flux)                # mêmes sous-flux pour chaque configuration
+    for r in 1:R
+        res = simuler_systeme(c, flux)    # réplication r : sous-flux r de chaque source
+        replication_suivante!(flux)
+    end
+end
+\end{lstlisting}
+    \begin{center}
+    \footnotesize
+    \begin{tabular}{lccccc}
+        \toprule
+        Réplication & 1 & 2 & 3 & 4 & 5 \\
+        \midrule
+        Arrivées ($c = 2$ et $c = 3$) & 2003 & 2014 & 1976 & 2040 & 2017 \\
+        Abandons, $c = 2$ & 240 & 244 & 225 & 219 & 249 \\
+        Abandons, $c = 3$ & 62 & 64 & 53 & 58 & 59 \\
+        \bottomrule
+    \end{tabular}
+    \end{center}
+    \begin{exampleblock}{Pièges à connaître}
+        \begin{itemize}
+            \item Le résultat de \texttt{@yield req | timeout(...)} contient \emph{tous} les événements : tester \texttt{state(req)}, jamais \texttt{haskey}.
+            \item \texttt{MRG32k3aGen} n'est pas sûr en multi-fil : préparer les flux \emph{en série} (\texttt{next\_stream!(gen, R)} ou copies par réplication), puis \texttt{@threads}.
+        \end{itemize}
+    \end{exampleblock}
 \end{frame}
 
 %------------------------------------------------------------------------------
@@ -511,7 +598,7 @@ end
         \vspace{0.15cm}
         \item \textbf{Générateurs modernes recommandés} : \texttt{MRG32k3a} (L'Écuyer, $\rho \approx 2^{191}$) et \texttt{Xoshiro256++} (Blackman \& Vigna, défaut de Julia, $\rho = 2^{256}-1$), qui réussissent l'intégralité de la batterie \texttt{BigCrush} de \texttt{TestU01}.
         \vspace{0.15cm}
-        \item \textbf{Isolation des flux dans \texttt{ConcurrentSim.jl}} : ne jamais partager un unique RNG global entre processus concurrents ; associer un objet \texttt{Xoshiro} dédié à chaque source d'aléa du modèle.
+        \item \textbf{Isolation des flux dans \texttt{ConcurrentSim.jl}} : ne jamais partager un unique RNG global entre processus concurrents ; avec \texttt{RandomDataStreams.jl}, un flux \texttt{MRG32k3a} par source d'aléa, un sous-flux par réplication, \texttt{reset\_stream!} pour les CRN.
     \end{enumerate}
 \end{frame}
 

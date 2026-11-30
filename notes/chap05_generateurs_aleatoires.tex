@@ -3,7 +3,7 @@
 
 Au cœur de toute simulation stochastique ou à événements discrets se trouve un paradoxe fondamental : comment reproduire sur un ordinateur, machine intrinsèquement déterministe, le comportement imprévisible de phénomènes aléatoires ? Qu'il s'agisse de générer des temps inter-arrivées de clients dans une file d'attente, des durées de réparation de machines industrielles ou des trajectoires de prix financiers, tous les algorithmes d'échantillonnage reposent sur une brique élémentaire unique : une source de nombres indépendants et identiquement distribués (i.i.d.) suivant la loi uniforme continue sur l'intervalle unité, notée $\mathcal{U}(0,1)$.
 
-Ce chapitre étudie les fondements mathématiques, algorithmiques et statistiques des générateurs de nombres pseudo-aléatoires (\emph{Pseudo-Random Number Generators}, PRNG ou simplement RNG). Nous verrons pourquoi le choix d'un mauvais générateur peut invalider silencieusement les conclusions d'une étude de simulation, comment les générateurs modernes surmontent les limitations des générateurs historiques, et comment organiser rigoureusement des flux aléatoires indépendants au sein d'un simulateur écrit avec \texttt{ConcurrentSim.jl}.
+Ce chapitre étudie les fondements mathématiques, algorithmiques et statistiques des générateurs de nombres pseudo-aléatoires (\emph{Pseudo-Random Number Generators}, PRNG ou simplement RNG). Nous verrons pourquoi le choix d'un mauvais générateur peut invalider silencieusement les conclusions d'une étude de simulation, comment les générateurs modernes surmontent les limitations des générateurs historiques, et comment organiser rigoureusement des flux aléatoires disjoints, avec le paquet \texttt{RandomDataStreams.jl}, au sein d'un simulateur écrit avec \texttt{ConcurrentSim.jl}.
 
 %==============================================================================
 \section{Rôle fondamental de la loi $\mathcal{U}(0,1)$ et générateurs déterministes}
@@ -182,7 +182,7 @@ En 1968, George Marsaglia a mis en évidence un résultat géométrique fondamen
 Considérons un LCG multiplicatif ($c=0$) de module $m$ et de multiplicateur $a$. L'ensemble de tous les vecteurs de $k$ sorties successives possibles sur un cycle complet, prolongé périodiquement à $\R^k$, forme l'intersection de l'hypercube $[0,1)^k$ avec le réseau euclidien (\emph{lattice}) :
 \begin{equation}
 \label{eq:lattice_lcg}
-L_k = \left\{ \bm{v} = \frac{z_1}{m} \bm{e}_1 + \sum_{j=2}^k z_j \bm{b}_j : z_1, \dots, z_k \in \Z \right\},
+L_k = \left\{ \bm{v} = z_1 \bm{b}_1 + \sum_{j=2}^k z_j \bm{e}_j : z_1, \dots, z_k \in \Z \right\},
 \end{equation}
 engendré par la base $\bm{b}_1 = \frac{1}{m}(1, a, a^2, \dots, a^{k-1})^\top$ et $\bm{b}_j = \bm{e}_j = (0,\dots,1,\dots,0)^\top$ pour $j = 2, \dots, k$. En conséquence, tous les points $\bm{u}_i \in [0,1)^k$ sont contenus dans une famille d'hyperplans parallèles équidistants dont le nombre ne dépasse jamais $(k!\, m)^{1/k}$.
 \end{theoreme}
@@ -287,13 +287,13 @@ où l'état à l'instant $i$ est le vecteur $\bm{s}_i = (x_{i-k+1}, \dots, x_i)^
 
 L'espace d'états non nuls compte $m^k - 1$ éléments. Si $m$ est un nombre premier, la période atteint la borne maximale $\rho = m^k - 1$ si et seulement si le polynôme caractéristique $P(z) = z^k - \sum_{j=1}^k a_j z^{k-j}$ est un \emph{polynôme primitif} sur le corps fini $\mathbb{F}_m$. De plus, sur un cycle complet, tous les $k$-uplets non nuls apparaissent exactement une fois, ce qui garantit une équidistribution parfaite en dimension $k$.
 
-Pour obtenir à la fois une implémentation rapide (peu de coefficients $a_j$ non nuls) et d'excellentes propriétés au test spectral, L'Écuyer (1996, 1999) a proposé de \textbf{combiner plusieurs MRG} de modules premiers distincts. Le générateur de référence en simulation stochastique est **MRG32k3a** (L'Écuyer, 1999), qui combine deux MRG d'ordre $k = 3$ :
+Pour obtenir à la fois une implémentation rapide (peu de coefficients $a_j$ non nuls) et d'excellentes propriétés au test spectral, L'Écuyer (1996, 1999) a proposé de \textbf{combiner plusieurs MRG} de modules premiers distincts. Le générateur de référence en simulation stochastique est \textbf{MRG32k3a} (L'Écuyer, 1999), qui combine deux MRG d'ordre $k = 3$ :
 \begin{align*}
 x_{1,i} &= (1\,403\,580\, x_{1,i-2} - 810\,728\, x_{1,i-3}) \bmod m_1, && m_1 = 2^{32} - 209 = 4\,294\,967\,087, \\
 x_{2,i} &= (527\,612\, x_{2,i-1} - 1\,370\,589\, x_{2,i-3}) \bmod m_2, && m_2 = 2^{32} - 22\,853 = 4\,294\,944\,443, \\
 z_i &= (x_{1,i} - x_{2,i}) \bmod m_1, && u_i = \begin{cases} z_i / (m_1 + 1) & \text{si } z_i > 0, \\ m_1 / (m_1 + 1) & \text{si } z_i = 0. \end{cases}
 \end{align*}
-La période de MRG32k3a est $(m_1^3 - 1)(m_2^3 - 1)/2 \approx 2^{191} \approx 3{,}1 \times 10^{57}$, et sa structure en réseau est théoriquement garantie par le test spectral jusqu'en dimension $45$. De plus, comme la transition d'état s'écrit $\bm{s}_{j,i} = \bm{A}_j \bm{s}_{j,i-1} \bmod m_j$ avec $\bm{A}_j \in \Z^{3\times 3}$, on peut sauter directement de $\nu$ pas en avant en précalculant la matrice $\bm{A}_j^\nu \bmod m_j$ par exponentiation rapide en $\mathcal{O}(\log \nu)$ opérations.
+La période de MRG32k3a est $(m_1^3 - 1)(m_2^3 - 1)/2 \approx 2^{191} \approx 3{,}1 \times 10^{57}$, et sa structure en réseau est théoriquement garantie par le test spectral jusqu'en dimension $45$. De plus, comme la transition d'état s'écrit $\bm{s}_{j,i} = \bm{A}_j \bm{s}_{j,i-1} \bmod m_j$ avec $\bm{A}_j \in \Z^{3\times 3}$, on peut sauter directement de $\nu$ pas en avant en précalculant la matrice $\bm{A}_j^\nu \bmod m_j$ par exponentiation rapide en $\mathcal{O}(\log \nu)$ opérations. C'est ce saut qui permet de découper la période en \textbf{flux} (\emph{streams}) disjoints, eux-mêmes découpés en \textbf{sous-flux} (\emph{substreams}), selon l'architecture de L'Écuyer, Simard, Chen et Kelton (2002) : les flux de MRG32k3a sont espacés de $2^{127}$ pas et les sous-flux de $2^{76}$ pas. Le paquet Julia \texttt{RandomDataStreams.jl}, utilisé dans tout le cours, implémente exactement cette architecture (section~\ref{sec:flux_rds}).
 
 \subsection{Générateurs basés sur $\mathbb{F}_2$ : Mersenne Twister et Xoshiro256++}
 
@@ -329,9 +329,9 @@ Le tableau~\ref{tab:comparaison_rng} synthétise les caractéristiques des princ
 \midrule
 \texttt{RANDU} & MLCG ($m=2^{31}$) & 32 bits & $2^{29}$ & Catastrophique (15 plans en 3D), à proscrire absolument. \\
 Park-Miller & MLCG ($m=2^{31}-1$) & 32 bits & $2^{31}-2$ & Obsolète : période trop courte, échoue dès \texttt{SmallCrush}. \\
-\texttt{MRG32k3a} & MRG combiné & 192 bits & $\approx 2^{191}$ & Référence académique, passe tous les tests (\texttt{BigCrush}), flux/sous-flux natifs. \\
+\texttt{MRG32k3a} & MRG combiné & 192 bits & $\approx 2^{191}$ & Référence académique, passe tous les tests (\texttt{BigCrush}), flux/sous-flux natifs ; générateur du cours via \texttt{RandomDataStreams.jl}. \\
 \texttt{MT19937} & $\mathbb{F}_2$-linéaire & 19\,968 bits & $2^{19937}-1$ & État massif (2,5 Ko), échoue aux tests de linéaires sur $\mathbb{F}_2$ dans \texttt{BigCrush}. \\
-\texttt{Xoshiro256++} & $\mathbb{F}_2$ + brouilleur & 256 bits & $2^{256}-1$ & Défaut de Julia (\texttt{Xoshiro}) : ultra-rapide, compact, passe 100\,\% de \texttt{BigCrush}. \\
+\texttt{Xoshiro256++} & $\mathbb{F}_2$ + brouilleur & 256 bits & $2^{256}-1$ & Défaut de Julia (\texttt{Xoshiro}, sans interface de flux) : ultra-rapide, compact, passe 100\,\% de \texttt{BigCrush}. \\
 \bottomrule
 \end{tabularx}
 \end{table}
@@ -401,15 +401,15 @@ Sous $H_0$, comme $\E[U_a U_b] = \E[U_a]\E[U_b] = 1/4$ pour $a \ne b$, on a $\E_
 
 Plutôt que de se limiter aux tests classiques ci-dessus (qui ne détectent que des défauts grossiers), L'Écuyer et Simard (2007) ont rassemblé dans la bibliothèque logicielle \textbf{TestU01} les tests les plus puissants connus (tests d'espacement d'anniversaires de Marsaglia, tests de collision clairsemée, tests de rang de matrices binaires, complexité linéaire de Berlekamp-Massey, marches aléatoires sur graphes). TestU01 propose trois batteries standardisées de difficulté croissante :
 \begin{itemize}
-    \item \texttt{SmallCrush} : 10 tests rapides (~15 secondes CPU) éliminant immédiatement tous les LCG classiques et générateurs jouets ;
-    \item \texttt{Crush} : 96 tests exigeants (~1 heure CPU) ;
-    \item \texttt{BigCrush} : 106 tests très poussés (~4 à 8 heures CPU, consommant près de $2^{38}$ nombres aléatoires). C'est le juge de paix moderne : \texttt{MRG32k3a} et \texttt{Xoshiro256++} le passent haut la main.
+    \item \texttt{SmallCrush} : 10 tests rapides ($\approx 15$ secondes CPU) éliminant immédiatement tous les LCG classiques et générateurs jouets ;
+    \item \texttt{Crush} : 96 tests exigeants ($\approx 1$ heure CPU) ;
+    \item \texttt{BigCrush} : 106 tests très poussés ($\approx 4$ à $8$ heures CPU, consommant près de $2^{38}$ nombres aléatoires). C'est le juge de paix moderne : \texttt{MRG32k3a} et \texttt{Xoshiro256++} le passent haut la main.
 \end{itemize}
 
-Le listing~\ref{lst:tests_rng_julia} montre comment implémenter en Julia les tests du $\chi^2$, de Kolmogorov-Smirnov et d'autocorrélation pour comparer le générateur \texttt{Xoshiro} de Julia à un LCG défectueux.
+Le listing~\ref{lst:tests_rng_julia} implémente en Julia les tests du $\chi^2$ d'uniformité, d'autocorrélation et un test sériel en dimension 3, puis les applique à \texttt{MRG32k3a} (fourni par \texttt{RandomDataStreams.jl}) et à \texttt{RANDU}. L'expérience est instructive : \texttt{RANDU} passe sans difficulté les deux tests unidimensionnels (ses sorties sont bien uniformes une à une et presque non corrélées au délai 1), mais il est rejeté massivement par le test en dimension 3, qui découpe le cube $[0,1)^3$ en $20^3 = 8\,000$ cellules. Comme les 15 plans de RANDU sont espacés de $0{,}092$, distance supérieure à la diagonale d'une cellule ($0{,}05\sqrt{3} \approx 0{,}087$), de nombreuses cellules ne reçoivent aucun point. Morale : un test ne détecte que les défauts qu'il regarde, d'où l'intérêt des batteries comme \texttt{TestU01}.
 
-\begin{lstlisting}[caption={Implémentation des tests d'uniformité et d'autocorrélation en Julia.}, label={lst:tests_rng_julia}]
-using Random, Distributions, Printf
+\begin{lstlisting}[caption={Tests d'uniformité, d'autocorrélation et test sériel 3D : MRG32k3a contre RANDU.}, label={lst:tests_rng_julia}]
+using Random, Distributions, Printf, RandomDataStreams
 
 # Générateur LCG jouet (avec mauvaise structure)
 mutable struct MauvaisLCG
@@ -453,109 +453,200 @@ function test_autocorrelation(u::Vector{Float64}, ell::Int=1)
     return z_stat, pval
 end
 
-# Comparaison expérimentale sur n = 100_000 tirages
-n = 100_000
-rng_julia = Xoshiro(2026)
-ech_xoshiro = [rand(rng_julia) for _ in 1:n]
+# 3. Test sériel en dimension 3 : khi-deux sur d^3 cellules,
+#    avec des triplets disjoints (u_1,u_2,u_3), (u_4,u_5,u_6), ...
+function test_seriel_3d(u::Vector{Float64}, d::Int=20)
+    t = div(length(u), 3)
+    effectifs = zeros(Int, d, d, d)
+    for j in 0:t-1
+        i1, i2, i3 = (min(d, floor(Int, u[3j + q] * d) + 1) for q in 1:3)
+        effectifs[i1, i2, i3] += 1
+    end
+    attendu = t / d^3
+    stat_chi2 = sum((o - attendu)^2 / attendu for o in effectifs)
+    return stat_chi2, ccdf(Chisq(d^3 - 1), stat_chi2)
+end
 
-lcg_jouet = MauvaisLCG(12345, 65539, 0, 2^31) # RANDU !
-ech_randu = [tirage!(lcg_jouet) for _ in 1:n]
+# Comparaison expérimentale : MRG32k3a (RandomDataStreams) contre RANDU
+n = 3_000_000
+rng_mrg = next_stream!(MRG32k3aGen(2026))
+ech_mrg = [rand(rng_mrg) for _ in 1:n]
 
-chi2_x, p_chi2_x = test_chi2_uniformite(ech_xoshiro, 100)
-z_x, p_auto_x = test_autocorrelation(ech_xoshiro, 1)
-@printf("Xoshiro256++ : Chi2 = %.2f (p = %.4f), Z_auto = %.2f (p = %.4f)\n",
-        chi2_x, p_chi2_x, z_x, p_auto_x)
+randu = MauvaisLCG(12345, 65539, 0, 2^31)   # RANDU : m = 2^31, a = 2^16 + 3
+ech_randu = [tirage!(randu) for _ in 1:n]
+
+for (nom, u) in (("MRG32k3a", ech_mrg), ("RANDU   ", ech_randu))
+    c1, p1 = test_chi2_uniformite(u, 100)
+    z,  p2 = test_autocorrelation(u, 1)
+    c3, p3 = test_seriel_3d(u, 20)
+    @printf("%s : Chi2 1D p = %.3f | autocorr. p = %.3f | sériel 3D : Chi2 = %.0f (p = %.2g)\n",
+            nom, p1, p2, c3, p3)
+end
+# MRG32k3a : Chi2 1D p = 0.191 | autocorr. p = 0.983 | sériel 3D : Chi2 = 8092 (p = 0.23)
+# RANDU    : Chi2 1D p = 0.641 | autocorr. p = 0.855 | sériel 3D : Chi2 = 730067 (p = 0)
 \end{lstlisting}
 
 %==============================================================================
-\section{Gestion des flux et sous-flux dans \texttt{ConcurrentSim.jl}}
+\section{Flux et sous-flux avec \texttt{RandomDataStreams.jl} dans \texttt{ConcurrentSim.jl}}
+\label{sec:flux_rds}
 %==============================================================================
 
 Dans une simulation à événements discrets complexe, de multiples processus concurrents consomment des nombres aléatoires : arrivées de différents types de clients, durées de traitement sur plusieurs serveurs, pannes aléatoires, décisions de routage.
 
 \subsection{Le piège du générateur global unique}
 
-Un réflexe fréquent chez le programmeur débutant consiste à appeler \texttt{rand()} ou \texttt{rand(Exponential(theta))} sans spécifier de générateur explicite, ce qui utilise le générateur global de la tâche courante (\texttt{Random.default\_rng()}). Cette pratique est une **erreur méthodologique grave** en simulation à événements discrets pour trois raisons :
+Un réflexe fréquent chez le programmeur débutant consiste à appeler \texttt{rand()} ou \texttt{rand(Exponential(theta))} sans spécifier de générateur explicite, ce qui utilise le générateur global de la tâche courante (\texttt{Random.default\_rng()}). Cette pratique est une \textbf{erreur méthodologique grave} en simulation à événements discrets pour trois raisons :
 \begin{enumerate}[label=\textbf{\arabic*.}]
     \item \textbf{Couplage stochastique caché entre processus} : dans \texttt{ConcurrentSim.jl}, l'ordre dans lequel les processus s'exécutent dépend de la chronologie des événements. Si l'on ajoute un serveur supplémentaire (par exemple on passe de $s = 2$ à $s = 3$ guichets), un client commence son service plus tôt, tire sa durée de service dans le générateur global \emph{avant} l'arrivée du client suivant, et décale ainsi toute la séquence pseudo-aléatoire ! Le processus des arrivées s'en trouve modifié alors même que le taux d'arrivée n'a pas changé.
-    \item \textbf{Impossibilité d'appliquer les nombres aléatoires communs (CRN)} : pour comparer équitablement deux configurations système (chapitre~12), il est indispensable que le $j$-ième client arrive exactement au même instant et demande exactement la même quantité de travail dans les deux configurations. Cela exige que chaque source logique d'aléa possède son propre flux dédié (\emph{stream}).
-    \item \textbf{Réplications indépendantes (\emph{substreams})} : lorsque l'on exécute $R$ réplications indépendantes d'un modèle (éventuellement en parallèle avec \texttt{Threads.@threads}), chaque réplication $r \in \{1, \dots, R\}$ doit disposer pour chaque source $s$ d'un sous-flux $\text{RNG}_{r,s}$ garanti sans chevauchement avec les autres.
+    \item \textbf{Impossibilité d'appliquer les nombres aléatoires communs (CRN)} : pour comparer équitablement deux configurations système (chapitre~\ref{chap:reduction_variance_2_crn}), il est indispensable que le $j$-ième client arrive exactement au même instant et demande exactement la même quantité de travail dans les deux configurations. Cela exige que chaque source logique d'aléa possède son propre flux dédié (\emph{stream}).
+    \item \textbf{Réplications indépendantes} : lorsque l'on exécute $R$ réplications indépendantes d'un modèle (éventuellement en parallèle avec \texttt{Threads.@threads}), chaque réplication doit utiliser, pour chaque source d'aléa, une portion de la période dont on sait qu'elle ne chevauche aucune autre.
 \end{enumerate}
 
-\subsection{Architecture de flux dédiés avec \texttt{Xoshiro} et \texttt{ConcurrentSim.jl}}
+\subsection{Pourquoi ne pas simplement multiplier les germes ?}
 
-En Julia, le type concret \texttt{Xoshiro} est extrêmement léger (32 octets) et peut être instancié à la volée pour chaque source d'aléa et chaque réplication, par exemple en dérivant des germes déterministes distincts à partir d'un germe maître $(G_{\text{maitre}}, r, \text{id\_source})$ ou par saut d'état. Le listing~\ref{lst:flux_concurrentsim} présente le patron d'architecture standard que nous adopterons dans tout le reste du cours avec \texttt{ConcurrentSim.jl}.
+Une solution tentante consiste à créer un générateur \texttt{Xoshiro} par source et par réplication à partir de germes dérivés, par exemple \texttt{Xoshiro(germe + 10\_000*r + k)}. Le générateur par défaut de Julia (\texttt{Xoshiro256++}) est excellent, mais cette construction ne donne \emph{aucune garantie} : rien n'assure que les suites issues de deux germes voisins ne se chevauchent pas ou ne sont pas corrélées. La probabilité d'un chevauchement est minuscule vu la période de $2^{256}-1$, mais elle n'est pas nulle, et la qualité de l'initialisation dépend entièrement de la fonction de dispersion des germes. De plus, la bibliothèque standard \texttt{Random} n'offre aucune interface publique de flux ni de saut.
 
-\begin{lstlisting}[caption={Gestion rigoureuse de flux aléatoires indépendants dans \texttt{ConcurrentSim.jl}.}, label={lst:flux_concurrentsim}]
-using ConcurrentSim, ResumableFunctions, Random, Distributions, Printf
+La bonne solution est de \textbf{découper la période d'un seul générateur} grâce au saut rapide : les flux sont alors disjoints \emph{par construction}. C'est ce que fournit le paquet \texttt{RandomDataStreams.jl}, qui implémente l'architecture de L'Écuyer et al.\ (2002) pour \texttt{MRG32k3a} (le générateur de référence de ce cours), mais aussi pour \texttt{MRG63k3a}, la famille \texttt{Xoshiro}/\texttt{Xoroshiro} (dont \texttt{Xoshiro256++}, via les polynômes de saut de Vigna), \texttt{PCG64} et les générateurs à compteur \texttt{Philox} et \texttt{Threefry}. Tous ces générateurs sont des \texttt{AbstractRNG} : ils s'utilisent directement avec \texttt{rand}, \texttt{randn} et \texttt{rand(rng, d)} pour toute loi \texttt{d} de \texttt{Distributions.jl}.
 
-# Structure regroupant un flux Xoshiro distinct par source logique d'aléa
+\begin{table}[htbp]
+\centering
+\caption{Interface de flux de \texttt{RandomDataStreams.jl}.}
+\label{tab:api_rds}
+\begin{tabularx}{\textwidth}{l X}
+\toprule
+\textbf{Appel} & \textbf{Effet} \\
+\midrule
+\texttt{gen = MRG32k3aGen(2026)} & Fabrique de flux, initialisée par le germe de l'étude (germe par défaut : 12345). \\
+\texttt{rng = next\_stream!(gen)} & Flux suivant, disjoint de tous les flux précédents (espacement $2^{127}$). \\
+\texttt{next\_stream!(gen, n)} & Les $n$ flux suivants, sous forme de vecteur (à appeler en série, avant une boucle parallèle). \\
+\texttt{next\_substream!(rng)} & Avance \texttt{rng} au début du sous-flux suivant (espacement $2^{76}$). \\
+\texttt{reset\_substream!(rng)} & Revient au début du sous-flux courant. \\
+\texttt{reset\_stream!(rng)} & Revient au début du flux (premier sous-flux). \\
+\texttt{get\_state(rng)} & Copie de l'état courant, pour sauvegarder et reprendre une expérience. \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\subsection{Le patron d'architecture du cours}
+
+Nous adopterons dans tout le reste du cours la convention suivante :
+\begin{itemize}
+    \item \textbf{un flux par source logique d'aléa} (arrivées, service, patience, pannes, \dots), pris dans un même générateur \texttt{MRG32k3aGen(germe)} ;
+    \item \textbf{un sous-flux par réplication} : après chaque réplication, on appelle \texttt{next\_substream!} sur chaque flux ;
+    \item \textbf{les mêmes sous-flux pour chaque configuration comparée} : avant de simuler une nouvelle configuration, on appelle \texttt{reset\_stream!} sur chaque flux, de sorte que la réplication $r$ de chaque configuration consomme exactement les mêmes nombres (CRN).
+\end{itemize}
+Le listing~\ref{lst:flux_concurrentsim} applique ce patron à un guichet avec abandons.
+
+\begin{lstlisting}[caption={Flux et sous-flux \texttt{RandomDataStreams.jl} dans un modèle \texttt{ConcurrentSim.jl}.}, label={lst:flux_concurrentsim}]
+using ConcurrentSim, ResumableFunctions, RandomDataStreams, Distributions, Printf
+
+# Un flux MRG32k3a distinct par source logique d'aléa
 struct FluxSimulation
-    rng_arrivees::Xoshiro
-    rng_service::Xoshiro
-    rng_patiente::Xoshiro
+    arrivees::MRG32k3a
+    service::MRG32k3a
+    patience::MRG32k3a
 end
 
-# Constructeur déterministe pour la réplication `rep` à partir d'un germe maître
-function FluxSimulation(germe_maitre::Int, rep::Int)
-    return FluxSimulation(
-        Xoshiro(germe_maitre + 10_000 * rep + 1),
-        Xoshiro(germe_maitre + 10_000 * rep + 2),
-        Xoshiro(germe_maitre + 10_000 * rep + 3)
-    )
-end
+# Les trois flux sont pris dans le même générateur : ils sont disjoints par construction
+FluxSimulation(gen::MRG32k3aGen) =
+    FluxSimulation(next_stream!(gen), next_stream!(gen), next_stream!(gen))
 
-@resumable function parcours_client(sim::Simulation, id::Int, guichet::Resource,
+sources(f::FluxSimulation) = (f.arrivees, f.service, f.patience)
+replication_suivante!(f::FluxSimulation) = foreach(next_substream!, sources(f))
+retour_au_debut!(f::FluxSimulation)      = foreach(reset_stream!, sources(f))
+
+@resumable function parcours_client(sim::Simulation, guichet::Resource,
                                     flux::FluxSimulation, loi_service::Distribution,
-                                    loi_patience::Distribution, nb_servis::Ref{Int})
-    # Tirage de la durée de service et de la patience dès l'arrivée sur leurs flux dédiés
-    duree_srv = rand(flux.rng_service, loi_service)
-    patience  = rand(flux.rng_patiente, loi_patience)
+                                    loi_patience::Distribution, compteurs::Dict{Symbol,Int})
+    # Tirage de la durée de service et de la patience dès l'arrivée, sur leurs flux dédiés
+    duree_srv = rand(flux.service, loi_service)
+    patience  = rand(flux.patience, loi_patience)
 
     req = request(guichet)
-    res = @yield req | timeout(sim, patience)
-    if haskey(res, req)
+    @yield req | timeout(sim, patience)
+    if state(req) == ConcurrentSim.idle      # patience épuisée : la requête est encore en file
+        cancel(guichet, req)                 # abandon (reneging)
+        compteurs[:abandons] += 1
+    else                                     # guichet obtenu (même à égalité de temps)
         @yield timeout(sim, duree_srv)
         @yield release(guichet)
-        nb_servis[] += 1
-    else
-        cancel(guichet, req) # Abandon de la file d'attente (reneging)
+        compteurs[:servis] += 1
     end
 end
 
 @resumable function source_arrivees(sim::Simulation, guichet::Resource,
                                     flux::FluxSimulation, taux_lambda::Float64,
                                     loi_srv::Distribution, loi_pat::Distribution,
-                                    nb_servis::Ref{Int})
+                                    compteurs::Dict{Symbol,Int})
     loi_inter = Exponential(1.0 / taux_lambda)
-    id = 0
     while true
         # Le flux d'arrivées est totalement isolé de l'occupation du guichet !
-        dt = rand(flux.rng_arrivees, loi_inter)
-        @yield timeout(sim, dt)
-        id += 1
-        @process parcours_client(sim, id, guichet, flux, loi_srv, loi_pat, nb_servis)
+        @yield timeout(sim, rand(flux.arrivees, loi_inter))
+        compteurs[:arrivees] += 1
+        @process parcours_client(sim, guichet, flux, loi_srv, loi_pat, compteurs)
     end
 end
 
-function simuler_systeme(nb_guichets::Int, germe::Int, rep::Int; horizon::Float64=500.0)
+# Une réplication sur le sous-flux courant de chaque source
+function simuler_systeme(nb_guichets::Int, flux::FluxSimulation; horizon::Float64=500.0)
     sim = Simulation()
     guichet = Resource(sim, nb_guichets)
-    flux = FluxSimulation(germe, rep)
-    nb_servis = Ref(0)
-    @process source_arrivees(sim, guichet, flux, 4.0, Gamma(2.0, 0.2), Exponential(1.5), nb_servis)
+    compteurs = Dict(:arrivees => 0, :servis => 0, :abandons => 0)
+    @process source_arrivees(sim, guichet, flux, 4.0, Gamma(2.0, 0.2), Exponential(1.5), compteurs)
     run(sim, horizon)
-    return nb_servis[]
+    return compteurs
 end
 
-# Comparaison reproductible entre 2 et 3 guichets avec synchronisation exacte des flux
+# Comparaison de 2 et 3 guichets avec les mêmes nombres aléatoires (CRN)
+flux = FluxSimulation(MRG32k3aGen(2026))
+R = 5
 for c in (2, 3)
-    servis = simuler_systeme(c, 42, 1)
-    @printf("Configuration c = %d guichets (rep 1) : %d clients servis\n", c, servis)
+    retour_au_debut!(flux)                  # chaque configuration rejoue les mêmes sous-flux
+    resultats = map(1:R) do r
+        res = simuler_systeme(c, flux)
+        replication_suivante!(flux)         # réplication r+1 : sous-flux suivants
+        res
+    end
+    @printf("c = %d : arrivées = %s | abandons = %s\n", c,
+            [x[:arrivees] for x in resultats], [x[:abandons] for x in resultats])
 end
+# c = 2 : arrivées = [2003, 2014, 1976, 2040, 2017] | abandons = [240, 244, 225, 219, 249]
+# c = 3 : arrivées = [2003, 2014, 1976, 2040, 2017] | abandons = [62, 64, 53, 58, 59]
 \end{lstlisting}
 
-On remarque dans le listing~\ref{lst:flux_concurrentsim} une bonne pratique essentielle : les attributs stochastiques propres au client (\texttt{duree\_srv} et \texttt{patience}) sont tirés **dès la création du processus client** (dans l'ordre strict des arrivées) sur leurs flux dédiés respectifs. Ainsi, même si un client abandonne la file d'attente dans la configuration $c = 2$ et est servi dans la configuration $c = 3$, le client suivant recevra exactement la même durée de service et la même patience dans les deux expériences !
+La sortie montre l'effet recherché : pour chaque réplication, le nombre d'arrivées est \emph{identique} dans les deux configurations, alors que le nombre d'abandons diminue fortement avec un troisième guichet. Deux bonnes pratiques rendent cette synchronisation possible :
+\begin{itemize}
+    \item les attributs stochastiques propres au client (\texttt{duree\_srv} et \texttt{patience}) sont tirés \textbf{dès la création du processus client}, dans l'ordre strict des arrivées. Ainsi, même si un client abandonne avec $c = 2$ et est servi avec $c = 3$, le client suivant reçoit la même durée de service et la même patience dans les deux expériences ;
+    \item le test d'abandon porte sur l'état de la requête (\texttt{state(req) == ConcurrentSim.idle}) : le résultat de \texttt{@yield req | timeout(...)} contient \emph{tous} les événements de la disjonction, déclenchés ou non, et ne permet donc pas de savoir lequel s'est produit.
+\end{itemize}
+
+\subsection{Réplications en parallèle}
+
+Un objet \texttt{MRG32k3aGen} n'est pas sûr en contexte multi-fil : il modifie son germe interne à chaque appel de \texttt{next\_stream!}. On prépare donc \emph{en série} un jeu de flux par réplication, puis on parallélise sur les réplications. Comme chaque réplication possède ses propres flux, les résultats ne dépendent pas du nombre de fils d'exécution.
+
+\begin{lstlisting}[caption={Réplications parallèles reproductibles avec un jeu de flux par réplication.}, label={lst:flux_threads}]
+using Base.Threads
+
+# Un jeu de flux par réplication : sous-flux r de chacune des trois sources
+function flux_par_replication(gen::MRG32k3aGen, R::Int)
+    base = FluxSimulation(gen)
+    jeux = Vector{FluxSimulation}(undef, R)
+    for r in 1:R
+        jeux[r] = FluxSimulation(map(copy, sources(base))...)
+        replication_suivante!(base)
+    end
+    return jeux
+end
+
+jeux = flux_par_replication(MRG32k3aGen(2026), R)
+abandons = zeros(Int, R)
+@threads for r in 1:R
+    abandons[r] = simuler_systeme(2, jeux[r])[:abandons]   # aucune donnée partagée entre tâches
+end
+println(abandons)   # [240, 244, 225, 219, 249], quel que soit le nombre de fils
+\end{lstlisting}
+
+Pour des réplications indépendantes d'un modèle à une seule source d'aléa, il suffit même de \texttt{rngs = next\_stream!(gen, R)} puis d'utiliser \texttt{rngs[r]} dans la réplication \texttt{r}.
 
 %==============================================================================
 \section{Exercices}
@@ -594,7 +685,7 @@ Considérons le générateur jouet $x_i = 18 x_{i-1} \bmod 101$ avec $x_0 = 1$.
 \begin{exercice}[Couplage accidentel des flux dans \texttt{ConcurrentSim.jl}]
 On considère un atelier composé de deux postes en série : le Poste~1 (1 machine, durée de traitement $\mathcal{U}(0{,}5,\, 1{,}5)$) suivi du Poste~2 ($c_2$ machines en parallèle, durée de traitement $\mathrm{Exp}(1{,}0)$). Les pièces arrivent selon un processus de Poisson de taux $\lambda = 0{,}8$.
 \begin{enumerate}[label=\alph*)]
-    \item Écrivez une première version naïve sous \texttt{ConcurrentSim.jl} qui utilise un unique objet \texttt{rng = Xoshiro(123)} partagé par les arrivées, le Poste~1 et le Poste~2 (en tirant les durées de traitement uniquement au moment où une machine devient disponible). Montrez qu'en faisant varier $c_2 \in \{1, 2\}$, les instants d'arrivée des pièces changent dès la deuxième pièce !
-    \item Corrigez l'architecture en utilisant une structure à trois flux dédiés (\texttt{rng\_arr}, \texttt{rng\_p1}, \texttt{rng\_p2}) et vérifiez que les instants d'arrivée et les durées au Poste~1 restent rigoureusement identiques au bit près lorsque $c_2$ varie.
+    \item Écrivez une première version naïve sous \texttt{ConcurrentSim.jl} qui utilise un unique générateur \texttt{rng = next\_stream!(MRG32k3aGen(123))} partagé par les arrivées, le Poste~1 et le Poste~2 (en tirant les durées de traitement uniquement au moment où une machine devient disponible). Montrez qu'en faisant varier $c_2 \in \{1, 2\}$, les instants d'arrivée des pièces changent dès la deuxième pièce !
+    \item Corrigez l'architecture en utilisant trois flux dédiés (\texttt{rng\_arr}, \texttt{rng\_p1}, \texttt{rng\_p2}) obtenus par \texttt{next\_stream!} sur un même \texttt{MRG32k3aGen} et vérifiez que les instants d'arrivée et les durées au Poste~1 restent rigoureusement identiques au bit près lorsque $c_2$ varie.
 \end{enumerate}
 \end{exercice}

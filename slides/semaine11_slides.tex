@@ -105,7 +105,7 @@
     \begin{alertblock}{Précautions d'implémentation dans \texttt{ConcurrentSim.jl}}
         \begin{enumerate}
             \item Toujours générer les lois par inversion (\texttt{quantile(dist, u)}) et non par rejet.
-            \item Utiliser des générateurs dédiés (\texttt{rng\_a}, \texttt{rng\_s}) pour que le $i$-ème client de la réplication antithétique reçoive exactement $1 - U_{A,i}$ et $1 - U_{S,i}$.
+            \item Utiliser des flux dédiés (\texttt{rng\_a}, \texttt{rng\_s}, obtenus par \texttt{next\_stream!}) et rejouer le même sous-flux pour que le $i$-ème client de la réplication antithétique reçoive exactement $1 - U_{A,i}$ et $1 - U_{S,i}$.
         \end{enumerate}
     \end{alertblock}
 \end{frame}
@@ -237,11 +237,14 @@ end
 % Slide 13
 \begin{frame}[fragile]{Implémentation Julia : Évaluation de AV et CV par OLS}
 \begin{lstlisting}
-# 1. Variables Antithetiques (R_pairs paires couplees avec la meme graine)
+# 1. Variables Antithetiques : la paire r rejoue le sous-flux r
+fa, fs = next_stream!(gen), next_stream!(gen)   # gen = MRG32k3aGen(germe)
 Z_av = zeros(Float64, R_pairs)
 for r in 1:R_pairs
-    o1 = run_one_path(dist_a, dist_s, T, 50_000 + r; antithetic = false)
-    o2 = run_one_path(dist_a, dist_s, T, 50_000 + r; antithetic = true)
+    o1 = run_one_path(dist_a, dist_s, T, fa, fs; antithetic = false)
+    reset_substream!(fa); reset_substream!(fs)
+    o2 = run_one_path(dist_a, dist_s, T, fa, fs; antithetic = true)
+    next_substream!(fa); next_substream!(fs)
     Z_av[r] = 0.5 * (o1.Y + o2.Y)
 end
 var_av_mean = var(Z_av) / R_pairs

@@ -49,7 +49,7 @@ où $S_D^2(R) = \frac{1}{R-1}\sum_{r=1}^R (D_r - \bar{D}_R)^2$.
 
 \subsection{Le défi de la synchronisation dans \texttt{ConcurrentSim.jl}}
 
-Une erreur classique consiste à croire qu'il suffit d'initialiser un unique générateur \texttt{rng = Xoshiro(seed)} au début de chaque réplication pour bénéficier des nombres aléatoires communs. \textbf{Dans un simulateur à événements discrets orienté processus, un flux aléatoire unique partagé se désynchronise presque instantanément dès que les deux configurations diffèrent !}
+Une erreur classique consiste à croire qu'il suffit de réinitialiser un unique flux aléatoire (par exemple \texttt{rng = next\_stream!(MRG32k3aGen(germe))}) au début de chaque réplication pour bénéficier des nombres aléatoires communs. \textbf{Dans un simulateur à événements discrets orienté processus, un flux aléatoire unique partagé se désynchronise presque instantanément dès que les deux configurations diffèrent !}
 
 Expliquons pourquoi sur un exemple concret : supposons que l'on compare une file avec $c = 1$ serveur rapide ($\mu_1 = 1{,}2$) à une file avec $c = 2$ serveurs plus lents ($\mu_2 = 0{,}65$), en utilisant un seul générateur \texttt{rng} appelé au fil de l'eau (lors de chaque arrivée pour tirer le prochain temps inter-arrivée, et lors de chaque entrée en service pour tirer la durée de service).
 \begin{enumerate}[label=\arabic*.]
@@ -109,7 +109,7 @@ La figure~\ref{fig:crn_sync} illustre ce phénomène de désynchronisation et la
 \label{algo:crn_sync_rules}
 Pour garantir une synchronisation parfaite entre deux configurations de système :
 \begin{enumerate}[label=\arabic*.]
-    \item \textbf{Séparation des flux (\emph{One stream per source of randomness}) :} Instancier un générateur \texttt{Xoshiro} distinct pour chaque source d'aléa du modèle (\texttt{rng\_arr} pour les inter-arrivées, \texttt{rng\_serv} pour les besoins de service, \texttt{rng\_patience} pour les abandons, etc.).
+    \item \textbf{Séparation des flux (\emph{One stream per source of randomness}) :} Attribuer un flux \texttt{MRG32k3a} distinct (obtenu par \texttt{next\_stream!(gen)} de \texttt{RandomDataStreams.jl}) à chaque source d'aléa du modèle (\texttt{rng\_arr} pour les inter-arrivées, \texttt{rng\_serv} pour les besoins de service, \texttt{rng\_patience} pour les abandons, etc.).
     \item \textbf{Pré-génération des attributs à la création de l'entité :} Dès qu'un client $i$ est créé par le générateur d'arrivées, tirer \emph{immédiatement} tous ses attributs stochastiques intrinsèques (par exemple sa quantité de travail requise $W_{\text{travail}, i} \sim \mathrm{Exponential}(1)$ ou son quantile uniforme $U_{S,i} \in [0, 1]$) et les passer en arguments à la coroutine \texttt{@resumable function client(...)}. Ainsi, même si deux clients sont servis dans un ordre différent entre le système~1 et le système~2, l'attribution des nombres aléatoires aux clients reste strictement invariante !
     \item \textbf{Utiliser l'inversion $F^{-1}(U)$ :} Stocker $U_{S,i} = \texttt{rand(rng\_serv)}$ permet de transformer ce même aléa en durée de service $S_{1,i} = F_{S_1}^{-1}(U_{S,i})$ dans le système~1 et $S_{2,i} = F_{S_2}^{-1}(U_{S,i})$ dans le système~2.
 \end{enumerate}
@@ -260,7 +260,7 @@ On démontre que cet échange $(\tilde{\lambda}, \tilde{\mu}) = (\mu, \lambda)$ 
 Nous illustrons ci-dessous deux réalisations concrètes en Julia : d'abord la comparaison de deux configurations d'un centre de service ($c=2$ contre $c=3$ serveurs) par nombres aléatoires communs parfaitement synchronisés dans \texttt{ConcurrentSim.jl} ; ensuite l'estimation par échantillonnage préférentiel d'une probabilité d'événement rare ($p \approx 10^{-5}$).
 
 \begin{lstlisting}[caption={Synchronisation CRN dans \texttt{ConcurrentSim.jl} et échantillonnage préférentiel (IS).}]
-using ConcurrentSim, ResumableFunctions, Distributions, Random, Statistics
+using ConcurrentSim, ResumableFunctions, RandomDataStreams, Distributions, Random, Statistics
 
 # Structure pre-attribuant les aleas a chaque client des sa creation
 struct SyncedCustomer
@@ -276,16 +276,18 @@ end
     req = request(srv)
     # Attente bornee par la patience du client
     patience = quantile(Exponential(max_wait), cust.u_patience)
-    res = @yield req | timeout(sim, patience)
-    if haskey(res, req)
+    @yield req | timeout(sim, patience)
+    if state(req) == ConcurrentSim.idle
+        # La requete est toujours en file : la patience est epuisee
+        cancel(srv, req) # Abandon du client impatient
+        push!(waits, patience)
+    else
+        # Serveur obtenu (eventuellement au meme instant que l'echeance)
         w = now(sim) - t_arr
         push!(waits, w)
         s_dur = quantile(dist_s, cust.u_service)
         @yield timeout(sim, s_dur)
         @yield release(srv)
-    else
-        cancel(srv, req) # Abandon du client impatient
-        push!(waits, patience)
     end
 end
 
@@ -305,10 +307,9 @@ end
     end
 end
 
-function run_config(c_servers::Int, mean_s::Float64, T::Float64, seed::Int)
-    rng_a = Xoshiro(seed)
-    rng_s = Xoshiro(seed + 100_000)
-    rng_p = Xoshiro(seed + 200_000)
+# flux = (arrivees, services, patiences) : un flux MRG32k3a par source d'alea
+function run_config(c_servers::Int, mean_s::Float64, T::Float64, flux)
+    rng_a, rng_s, rng_p = flux
     sim = Simulation()
     srv = Resource(sim, c_servers)
     waits = Float64[]
@@ -318,14 +319,29 @@ function run_config(c_servers::Int, mean_s::Float64, T::Float64, seed::Int)
     return mean(waits)
 end
 
-function compare_configs_crn(R::Int = 300, T::Float64 = 400.0)
+function compare_configs_crn(R::Int = 300, T::Float64 = 400.0; germe::Int = 2027)
     # Comparaison : Config 1 (2 serveurs rapides, E[S]=0.9) vs Config 2 (3 serveurs, E[S]=1.3)
-    # A. Replications independantes (graines distinctes)
-    d_ind = [run_config(2, 0.9, T, 1000 + r) - run_config(3, 1.3, T, 9000 + r) for r in 1:R]
+    gen = MRG32k3aGen(germe)
 
-    # B. Nombres Aleatoires Communs (meme graine r pour les deux configurations)
-    y1_crn = [run_config(2, 0.9, T, 5000 + r) for r in 1:R]
-    y2_crn = [run_config(3, 1.3, T, 5000 + r) for r in 1:R]
+    # A. Replications independantes : chaque configuration a ses propres flux
+    flux1 = Tuple(next_stream!(gen, 3))
+    flux2 = Tuple(next_stream!(gen, 3))
+    d_ind = zeros(R)
+    for r in 1:R
+        d_ind[r] = run_config(2, 0.9, T, flux1) - run_config(3, 1.3, T, flux2)
+        foreach(next_substream!, flux1); foreach(next_substream!, flux2)
+    end
+
+    # B. Nombres aleatoires communs : la replication r utilise le sous-flux r ;
+    #    la configuration 2 rejoue exactement les memes sous-flux que la 1.
+    flux = Tuple(next_stream!(gen, 3))
+    y1_crn = zeros(R); y2_crn = zeros(R)
+    for r in 1:R
+        y1_crn[r] = run_config(2, 0.9, T, flux)
+        foreach(reset_substream!, flux)          # retour au debut du sous-flux r
+        y2_crn[r] = run_config(3, 1.3, T, flux)
+        foreach(next_substream!, flux)           # sous-flux r + 1
+    end
     d_crn = y1_crn .- y2_crn
 
     return (
@@ -339,8 +355,8 @@ end
 
 # C. Echantillonnage preferentiel (Importance Sampling) pour debordement M/M/1
 # Probabilite que la file atteigne B clients avant de se vider (partant de 1 client)
-function mm1_overflow_is(lambda::Float64, mu::Float64, B::Int, R::Int = 20_000, seed::Int = 42)
-    rng = Xoshiro(seed)
+function mm1_overflow_is(lambda::Float64, mu::Float64, B::Int, R::Int = 20_000, germe::Int = 42)
+    rng = next_stream!(MRG32k3aGen(germe))
     p_up = lambda / (lambda + mu)       # Probabilite originale d'une arrivee
     q_up = mu / (lambda + mu)           # Probabilite biaisee (echange lambda <-> mu)
     lr_up = p_up / q_up                 # Rapport de vraisemblance pour +1
@@ -397,8 +413,8 @@ Stratification & Partition $\Omega = \bigsqcup \Omega_k$ & Probabilités des str
 \begin{exercice}[Démonstration de la perte d'efficacité CRN par désynchronisation]
 On souhaite comparer le temps d'attente moyen sur $T = 200$ entre une file $M/M/1$ ($\lambda = 0{,}8$, $\mu_1 = 1{,}0$) et une file $M/M/2$ ($\lambda = 0{,}8$, $\mu_2 = 0{,}55$ par serveur).
 \begin{enumerate}[label=\arabic*.]
-    \item Écrivez une première version « naïve » dans \texttt{ConcurrentSim.jl} où un seul générateur \texttt{rng = Xoshiro(seed)} est partagé entre le processus d'arrivée et les processus clients (les durées de service étant tirées après l'obtention du serveur). Sur $R = 300$ paires de réplications utilisant la même graine initiale, calculez la corrélation empirique $\widehat{\Corr}(Y_1, Y_2)$ et le VRF par rapport à des réplications indépendantes.
-    \item Réécrivez la simulation en appliquant l'Algorithme~\ref{algo:crn_sync_rules} (deux générateurs distincts \texttt{rng\_arr} et \texttt{rng\_srv}, et tirage du quantile uniforme de service dès l'arrivée du client). Recalculez $\widehat{\Corr}(Y_1, Y_2)$ et le VRF, et commentez l'écart spectaculaire entre les deux implémentations.
+    \item Écrivez une première version « naïve » dans \texttt{ConcurrentSim.jl} où un seul flux \texttt{rng} est partagé entre le processus d'arrivée et les processus clients (les durées de service étant tirées après l'obtention du serveur). Sur $R = 300$ paires de réplications utilisant le même flux initial, calculez la corrélation empirique $\widehat{\Corr}(Y_1, Y_2)$ et le VRF par rapport à des réplications indépendantes.
+    \item Réécrivez la simulation en appliquant l'Algorithme~\ref{algo:crn_sync_rules} (deux flux \texttt{MRG32k3a} distincts \texttt{rng\_arr} et \texttt{rng\_srv}, et tirage du quantile uniforme de service dès l'arrivée du client). Recalculez $\widehat{\Corr}(Y_1, Y_2)$ et le VRF, et commentez l'écart spectaculaire entre les deux implémentations.
 \end{enumerate}
 \end{exercice}
 

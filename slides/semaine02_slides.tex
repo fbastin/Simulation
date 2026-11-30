@@ -148,7 +148,7 @@
 % Slide 8
 \begin{frame}[fragile]{Structures de données de la file $M/M/1$ orientée événements}
 \begin{lstlisting}
-using Random, Distributions, DataStructures
+using RandomDataStreams, Distributions, DataStructures
 
 @enum TypeEvenement ARRIVEE DEPART
 
@@ -164,6 +164,10 @@ Base.isless(e1::Evenement, e2::Evenement) =
 
 # Echeancier base sur un tas binaire minimal
 fel = BinaryMinHeap{Evenement}()
+
+# Un flux aleatoire par source d'alea (reproductible)
+gen = MRG32k3aGen(42)
+flux_arr, flux_srv = next_stream!(gen), next_stream!(gen)
 \end{lstlisting}
 \end{frame}
 
@@ -177,11 +181,11 @@ while !isempty(fel)
     t = ev.date
 
     if ev.type == ARRIVEE
-        id += 1; push!(fel, Evenement(t + rand(rng, loi_arr), id, ARRIVEE))
+        id += 1; push!(fel, Evenement(t + rand(flux_arr, loi_arr), id, ARRIVEE))
         n_syst += 1
         if n_syst == 1 # Serveur libre : demarrage immediat du service
             nb_servis += 1
-            id += 1; push!(fel, Evenement(t + rand(rng, loi_serv), id, DEPART))
+            id += 1; push!(fel, Evenement(t + rand(flux_srv, loi_serv), id, DEPART))
         else
             push!(attente_dates, t)
         end
@@ -190,7 +194,7 @@ while !isempty(fel)
         if n_syst >= 1 # Le client suivant en file commence son service
             somme_wq += (t - popfirst!(attente_dates))
             nb_servis += 1
-            id += 1; push!(fel, Evenement(t + rand(rng, loi_serv), id, DEPART))
+            id += 1; push!(fel, Evenement(t + rand(flux_srv, loi_serv), id, DEPART))
         end
     end
 end

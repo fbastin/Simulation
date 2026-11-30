@@ -37,7 +37,7 @@
         \item \textbf{Échéancier interne (FEL) :} file de priorité indexée par une clé composite \texttt{EventKey(time, priority, id)} :
         \begin{enumerate}
             \item \texttt{time::Float64} : date d'occurrence prévue de l'événement ;
-            \item \texttt{priority::Bool} : permet aux événements urgents (\texttt{priority=true}) de passer en tête à date égale ;
+            \item \texttt{priority::Int} (défaut $0$) : à date égale, \textbf{la plus grande valeur passe en premier} (les interruptions utilisent \texttt{typemax(Int)}) ;
             \item \texttt{id::UInt} : identifiant monotone garantissant l'ordre FIFO exact en cas d'égalité de date et de priorité.
         \end{enumerate}
     \end{itemize}
@@ -101,9 +101,9 @@ run(sim, 120.0)              # Execute la simulation jusqu'a T = 120.0
 
 % Slide 7
 \begin{frame}[fragile]{La file $M/M/1$ en approche orientée processus}
-    Comparons avec les 65 lignes du moteur événementiel de la Semaine 2 :
+    Comparons avec la centaine de lignes du moteur événementiel de la Semaine 2 :
 \begin{lstlisting}
-using ConcurrentSim, ResumableFunctions, Random, Distributions
+using ConcurrentSim, ResumableFunctions, RandomDataStreams, Distributions
 
 @resumable function client_mm1(sim::Environment, srv::Resource, d_srv::Float64, wq::Vector{Float64})
     t_arr = now(sim)
@@ -114,10 +114,10 @@ using ConcurrentSim, ResumableFunctions, Random, Distributions
 end
 
 @resumable function source_mm1(sim::Environment, srv::Resource, lam::Float64, mu::Float64,
-                               wq::Vector{Float64}, rng::AbstractRNG)
-    while true
-        @yield timeout(sim, rand(rng, Exponential(1.0 / lam)))
-        @process client_mm1(sim, srv, rand(rng, Exponential(1.0 / mu)), wq)
+                               wq::Vector{Float64}, flux_arr, flux_srv)
+    while true   # un flux pour les arrivees, un autre pour les services
+        @yield timeout(sim, rand(flux_arr, Exponential(1.0 / lam)))
+        @process client_mm1(sim, srv, rand(flux_srv, Exponential(1.0 / mu)), wq)
     end
 end
 \end{lstlisting}
@@ -182,7 +182,7 @@ end
     \end{columns}
     \vspace{0.3cm}
     \begin{itemize}
-        \item La valeur retournée par \texttt{res = @yield (e1 | e2)} est un dictionnaire des événements réalisés : \texttt{haskey(res, e1)} indique si \texttt{e1} est terminé !
+        \item \textbf{Piège :} \texttt{res = @yield (e1 | e2)} renvoie un dictionnaire contenant \emph{tous} les composants, réalisés ou non : \texttt{haskey(res, e1)} est toujours vrai ! On teste l'état : \texttt{state(e1) == ConcurrentSim.idle} $\Rightarrow$ \texttt{e1} pas encore déclenché.
     \end{itemize}
 \end{frame}
 
@@ -253,21 +253,24 @@ end
 @resumable function client_impatient(sim::Environment, guichet::Resource,
                                      patience::Float64, d_service::Float64)
     req = request(guichet)
-    res = @yield req | timeout(sim, patience)
+    @yield req | timeout(sim, patience)
 
-    if haskey(res, req)
-        # Succes : le client a obtenu le guichet avant la fin de sa patience
-        @yield timeout(sim, d_service)
-        @yield release(guichet)
-    else
+    if state(req) == ConcurrentSim.idle
         # Abandon (Reneging) : la requete req est toujours dans guichet.put_queue !
         # Il est OBLIGATOIRE de l'annuler avec cancel :
         cancel(guichet, req)
+    else
+        # Guichet obtenu (eventuellement au meme instant que la fin de patience)
+        @yield timeout(sim, d_service)
+        @yield release(guichet)
     end
 end
 \end{lstlisting}
-    \begin{alertblock}{Piège classique : oublier \texttt{cancel(guichet, req)}}
-        Sans \texttt{cancel}, la requête reste dans la file d'attente : lorsqu'un serveur se libère plus tard, il sera attribué à ce client déjà parti et restera bloqué pour toujours !
+    \begin{alertblock}{Deux pièges classiques}
+        \begin{itemize}
+            \item Oublier \texttt{cancel(guichet, req)} : la requête reste en file et un serveur sera plus tard attribué à ce client déjà parti, puis bloqué pour toujours.
+            \item Tester \texttt{processed} au lieu de \texttt{idle} : si le guichet est accordé \emph{au même instant} que la fin de patience, la requête peut n'être que \texttt{triggered} ; le client détient le guichet mais serait compté comme abandon.
+        \end{itemize}
     \end{alertblock}
 \end{frame}
 
@@ -294,11 +297,13 @@ mutable struct StatsCentre
     StatsCentre() = new(0, 0, 0, 0, 0.0)
 end
 
-# Permet de lancer N replications Monte-Carlo independantes en une ligne :
+# simuler_une_journee(rng) : modele du centre d'appels (cf. notes, chap. 3)
+# qui remplit et renvoie un StatsCentre.
+# N replications Monte-Carlo independantes en une ligne :
 res_taux_abandon = estimer_mc(rng -> begin
     stats = simuler_une_journee(rng)
     return (stats.balks + stats.reneges) / stats.arrives
-end, Xoshiro(2026), 500)
+end, next_stream!(MRG32k3aGen(2026)), 500)
 \end{lstlisting}
 \end{frame}
 

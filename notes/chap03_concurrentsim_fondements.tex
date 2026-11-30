@@ -13,7 +13,7 @@ Toute simulation dans \texttt{ConcurrentSim.jl} est orchestrée par une instance
     \item \textbf{L'échéancier interne (FEL)}, implémenté comme une file de priorité associant chaque événement planifié à une clé d'ordonnancement \texttt{EventKey(time, priority, id)} où :
     \begin{enumerate}
         \item \texttt{time::Float64} est la date d'occurrence prévue de l'événement ;
-        \item \texttt{priority::Bool} permet de placer certains événements urgents (comme des interruptions ou libérations prioritaires) en tête à date égale ;
+        \item \texttt{priority::Int} (valeur par défaut $0$) départage les événements de même date : \textbf{la valeur la plus grande passe en premier}. Les interruptions, par exemple, sont planifiées avec la priorité maximale \texttt{typemax(Int)} ;
         \item \texttt{id::UInt} est un compteur strictement croissant garantissant l'ordre FIFO déterministe lorsque deux événements partagent la même date et la même priorité ;
     \end{enumerate}
     \item \textbf{Le processus actif courant} (\texttt{active\_process(sim)}), lorsqu'une coroutine est en cours d'exécution.
@@ -63,7 +63,7 @@ Lorsqu'un processus $P$ exécute l'instruction \texttt{val = @yield ev} :
 
 Un processus dans \texttt{ConcurrentSim.jl} est défini par une fonction annotée par \texttt{@resumable} prenant \texttt{sim::Environment} (ou \texttt{sim::Simulation}) comme premier argument :
 \begin{itemize}
-    \item \texttt{timeout(sim, delay; priority=false, value=nothing)} crée et planifie immédiatement dans la FEL un événement de type \texttt{Timeout} à la date $\texttt{now(sim)} + \texttt{delay}$.
+    \item \texttt{timeout(sim, delay; priority=0, value=nothing)} crée et planifie immédiatement dans la FEL un événement de type \texttt{Timeout} à la date $\texttt{now(sim)} + \texttt{delay}$.
     \item \texttt{p = @process ma\_fonction(sim, args...)} instancie la coroutine, l'encapsule dans un objet \texttt{Process} (qui est lui-même un sous-type de \texttt{AbstractEvent} !), et planifie son démarrage immédiat à l'instant courant $\texttt{now(sim)}$.
     \item \texttt{run(sim, until)} exécute la boucle d'événements de la simulation jusqu'à ce que la FEL soit vide ou que l'horloge atteigne la date d'arrêt \texttt{until} (qui peut être un réel $T_{\max}$ ou un événement quelconque).
 \end{itemize}
@@ -104,7 +104,7 @@ Lorsque la fonction \texttt{sous\_tache} se termine par \texttt{return val}, l'�
 
 \subsection{Événements partagés : \texttt{Event(sim)}, \texttt{succeed} et \texttt{fail}}
 
-Un objet \texttt{ev = Event(sim)} est un signal de synchronisation pur créé à l'état \texttt{idle}. Plusieurs processus peuvent se suspendre dessus simultanément via \texttt{@yield ev} (diffusion ou \emph{broadcast}, comme l'ouverture d'une barrière ou un signal de départ groupé). Dès qu'un processus tiers appelle \texttt{succeed(ev; priority=false, value=v)}, l'événement \texttt{ev} est planifié à l'instant courant $\texttt{now(sim)}$ et réveille l'ensemble des processus en attente en leur transmettant la valeur \texttt{v}.
+Un objet \texttt{ev = Event(sim)} est un signal de synchronisation pur créé à l'état \texttt{idle}. Plusieurs processus peuvent se suspendre dessus simultanément via \texttt{@yield ev} (diffusion ou \emph{broadcast}, comme l'ouverture d'une barrière ou un signal de départ groupé). Dès qu'un processus tiers appelle \texttt{succeed(ev; priority=0, value=v)}, l'événement \texttt{ev} est planifié à l'instant courant $\texttt{now(sim)}$ et réveille l'ensemble des processus en attente en leur transmettant la valeur \texttt{v}.
 
 \begin{lstlisting}[caption={Synchronisation par barrière d'événement partagé (\texttt{Event}, \texttt{succeed}) et attente de sous-processus.}, label={lst:cs_shared_event}]
 using ConcurrentSim, ResumableFunctions
@@ -139,7 +139,7 @@ L'une des fonctionnalités les plus puissantes de \texttt{ConcurrentSim.jl} est 
     \item \textbf{Disjonction \texttt{e1 | e2} (type \texttt{AnyOf}) :} L'événement composé \texttt{e1 | e2} passe à l'état \texttt{processed} à l'instant $\min(t_{e_1}, t_{e_2})$, c'est-à-dire dès que \textbf{le premier} des événements se réalise.
 \end{enumerate}
 
-Lorsqu'un processus reprend après \texttt{res = @yield (e1 | e2)}, la valeur retournée \texttt{res} est un dictionnaire immuable associant à chaque événement effectivement réalisé à cet instant un tuple contenant sa valeur (\texttt{haskey(res, e1)} permet donc de tester immédiatement si c'est l'événement \texttt{e1} qui a gagné la course, ou bien on peut vérifier \texttt{state(e1) == ConcurrentSim.processed}).
+Lorsqu'un processus reprend après \texttt{res = @yield (e1 | e2)}, la valeur retournée \texttt{res} est un dictionnaire qui contient \textbf{tous} les événements composants, qu'ils se soient réalisés ou non, chacun associé à son état et à sa valeur. \textbf{Piège classique :} \texttt{haskey(res, e1)} vaut donc toujours \texttt{true} et ne dit rien sur le gagnant de la course. Pour savoir ce qui s'est produit, on interroge l'état de l'événement lui-même : \texttt{state(e1) == ConcurrentSim.idle} signifie que \texttt{e1} n'a pas encore été déclenché.
 
 \begin{figure}[htbp]
 \centering
@@ -194,13 +194,17 @@ Avec \texttt{ConcurrentSim.jl}, la modélisation d'un client impatient face à u
     \end{equation}
     \item Lorsque le processus se réveille :
     \begin{itemize}
-        \item \textbf{Cas 1 (\texttt{haskey(resultat, req)}) :} La requête \texttt{req} a été satisfaite à temps ! Le client occupe désormais une unité de la ressource \texttt{res}, effectue son service via \texttt{@yield timeout(sim, d\_service)}, puis libère impérativement la ressource via \texttt{@yield release(res)}.
-        \item \textbf{Cas 2 (\texttt{!haskey(resultat, req)}) :} C'est le délai de patience qui a expiré en premier ! \textbf{Attention :} la requête \texttt{req} se trouve toujours inscrite dans la file d'attente interne de \texttt{res}. Il est alors \emph{indispensable} d'appeler \texttt{cancel(res, req)} pour retirer proprement la requête de la file de \texttt{res} ; sans cet appel à \texttt{cancel}, la ressource finirait par être allouée plus tard à un client fantôme déjà parti, bloquant définitivement un serveur !
+        \item \textbf{Cas 1 (\texttt{state(req) == ConcurrentSim.idle}) :} C'est le délai de patience qui a expiré en premier et la requête n'a pas été satisfaite. \textbf{Attention :} la requête \texttt{req} se trouve toujours inscrite dans la file d'attente interne de \texttt{res}. Il est alors \emph{indispensable} d'appeler \texttt{cancel(res, req)} pour retirer proprement la requête de la file de \texttt{res} ; sans cet appel à \texttt{cancel}, la ressource finirait par être allouée plus tard à un client fantôme déjà parti, bloquant définitivement un serveur !
+        \item \textbf{Cas 2 (sinon) :} La ressource a été accordée. Le client occupe désormais une unité de \texttt{res}, effectue son service via \texttt{@yield timeout(sim, d\_service)}, puis libère impérativement la ressource via \texttt{@yield release(res)}.
     \end{itemize}
 \end{enumerate}
 
+\begin{remarque}[Pourquoi tester \texttt{idle} plutôt que \texttt{processed} ?]
+Si la ressource est accordée \emph{au même instant} que l'expiration de la patience, la requête a déjà été retirée de la file et le serveur réservé, mais, selon l'ordre de traitement des événements simultanés, l'événement peut n'être encore que planifié (état \texttt{triggered}) au moment où le client se réveille. Un test \texttt{state(req) == ConcurrentSim.processed} classerait ce client parmi les abandons alors qu'il détient un serveur, qui ne serait jamais libéré. Le seul test sûr est donc : la requête est-elle encore en attente (\texttt{idle}) ?
+\end{remarque}
+
 \begin{lstlisting}[caption={Centre d'appels avec refus à l'entrée (\emph{balking}) et abandon par impatience (\emph{reneging}) dans \texttt{ConcurrentSim.jl}.}, label={lst:cs_balking_reneging}]
-using ConcurrentSim, ResumableFunctions, Random, Distributions
+using ConcurrentSim, ResumableFunctions, RandomDataStreams, Distributions
 
 mutable struct StatsCentreAppels
     nb_arrives::Int
@@ -212,7 +216,7 @@ mutable struct StatsCentreAppels
 end
 
 @resumable function client_appel(sim::Environment, id::Int, agents::Resource,
-                                 stats::StatsCentreAppels, rng::AbstractRNG,
+                                 stats::StatsCentreAppels, flux::NamedTuple,
                                  seuil_balking::Int, loi_patience::Distribution,
                                  loi_service::Distribution)
     t_arr = now(sim)
@@ -226,42 +230,44 @@ end
 
     # 2. Entree en file avec patience limitee (Reneging)
     req = request(agents)
-    patience = rand(rng, loi_patience)
+    patience = rand(flux.pat, loi_patience)
     ev_patience = timeout(sim, patience)
 
-    res = @yield req | ev_patience
+    @yield req | ev_patience
 
-    if haskey(res, req)
-        # Le client a obtenu un agent avant l'expiration de sa patience
+    if state(req) == ConcurrentSim.idle
+        # Patience epuisee : la requete est encore en file, il faut l'annuler !
+        cancel(agents, req)
+        stats.nb_reneging += 1
+    else
+        # Le client a obtenu un agent (eventuellement au meme instant que l'expiration)
         attente = now(sim) - t_arr
         stats.nb_servis += 1
         stats.somme_attente_servis += attente
 
-        duree_appel = rand(rng, loi_service)
+        duree_appel = rand(flux.srv, loi_service)
         @yield timeout(sim, duree_appel)
         @yield release(agents)
-    else
-        # Le client a perdu patience : annuler imperativement la requete en file !
-        cancel(agents, req)
-        stats.nb_reneging += 1
     end
 end
 
 @resumable function source_appels(sim::Environment, agents::Resource,
-                                  stats::StatsCentreAppels, rng::AbstractRNG,
+                                  stats::StatsCentreAppels, flux::NamedTuple,
                                   loi_inter::Distribution, seuil_balking::Int,
                                   loi_patience::Distribution, loi_service::Distribution)
     id = 0
     while true
-        @yield timeout(sim, rand(rng, loi_inter))
+        @yield timeout(sim, rand(flux.arr, loi_inter))
         id += 1
-        @process client_appel(sim, id, agents, stats, rng,
+        @process client_appel(sim, id, agents, stats, flux,
                               seuil_balking, loi_patience, loi_service)
     end
 end
 
 function simuler_centre_appels(; horizon::Float64=10_000.0, seed::Int=2026)
-    rng = Xoshiro(seed)
+    gen  = MRG32k3aGen(seed)
+    # Un flux independant par source d'alea : arrivees, patiences, services
+    flux = (arr = next_stream!(gen), pat = next_stream!(gen), srv = next_stream!(gen))
     sim = Simulation()
     agents = Resource(sim, 3) # 3 teleconseillers en parallele
     stats  = StatsCentreAppels()
@@ -271,7 +277,7 @@ function simuler_centre_appels(; horizon::Float64=10_000.0, seed::Int=2026)
     loi_patience = Exponential(2.0)       # patience moyenne = 2.0 min
     seuil_balk   = 6                      # balking si >= 6 clients deja en attente
 
-    @process source_appels(sim, agents, stats, rng, loi_inter,
+    @process source_appels(sim, agents, stats, flux, loi_inter,
                            seuil_balk, loi_patience, loi_service)
     run(sim, horizon)
     return stats
@@ -280,10 +286,10 @@ end
 
 \subsection{Retour sur la file $M/M/1$ : comparaison avec l'approche par événements}
 
-Avant d'introduire les comportements d'abandon, illustrons la concision du paradigme orienté processus sur la file $M/M/1$ classique étudiée à la Section~2.2 du Chapitre~\ref{chap:sed_evenements_processus}. Au lieu de gérer manuellement deux types d'événements et une file explicite de dates d'arrivée, chaque client est représenté par une coroutine séquentielle de quelques lignes qui demande une unité de \texttt{Resource(sim, 1)}.
+Revenons un instant au cas sans abandon pour illustrer la concision du paradigme orienté processus sur la file $M/M/1$ classique étudiée à la Section~\ref{sec:event_scheduling}. Au lieu de gérer manuellement deux types d'événements et une file explicite de dates d'arrivée, chaque client est représenté par une coroutine séquentielle de quelques lignes qui demande une unité de \texttt{Resource(sim, 1)}.
 
 \begin{lstlisting}[caption={File d'attente $M/M/1$ complète en approche orientée processus avec \texttt{ConcurrentSim.jl}.}, label={lst:cs_mm1_simple}]
-using ConcurrentSim, ResumableFunctions, Random, Distributions, Statistics
+using ConcurrentSim, ResumableFunctions, RandomDataStreams, Distributions, Statistics
 
 @resumable function client_mm1(sim::Environment, serveur::Resource,
                                duree_service::Float64, attentes::Vector{Float64})
@@ -296,21 +302,22 @@ end
 
 @resumable function source_mm1(sim::Environment, serveur::Resource,
                                lambda::Float64, mu::Float64,
-                               attentes::Vector{Float64}, rng::AbstractRNG)
+                               attentes::Vector{Float64}, flux_arr, flux_srv)
     loi_arr  = Exponential(1.0 / lambda)
     loi_serv = Exponential(1.0 / mu)
     while true
-        @yield timeout(sim, rand(rng, loi_arr))
-        @process client_mm1(sim, serveur, rand(rng, loi_serv), attentes)
+        @yield timeout(sim, rand(flux_arr, loi_arr))
+        @process client_mm1(sim, serveur, rand(flux_srv, loi_serv), attentes)
     end
 end
 
 function simuler_mm1_processus(lambda::Float64, mu::Float64, T_max::Float64; seed::Int=42)
-    rng = Xoshiro(seed)
+    gen = MRG32k3aGen(seed)
+    flux_arr, flux_srv = next_stream!(gen), next_stream!(gen)  # un flux par source d'alea
     sim = Simulation()
     serveur  = Resource(sim, 1)
     attentes = Float64[]
-    @process source_mm1(sim, serveur, lambda, mu, attentes, rng)
+    @process source_mm1(sim, serveur, lambda, mu, attentes, flux_arr, flux_srv)
     run(sim, T_max)
     return (Wq = mean(attentes), servis = length(attentes))
 end

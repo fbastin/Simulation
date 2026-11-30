@@ -47,7 +47,7 @@ L'idée directrice de l'approche par moyenne empirique (\emph{Sample Average App
 
 \subsection{Formulation SAA et rôle des nombres aléatoires communs}
 
-Fixons un échantillon de $N$ scénarios indépendants $\bm{\omega}_1, \dots, \bm{\omega}_N \in \Omega$, concrètement matérialisés en Julia par un vecteur de $N$ semences fixées $\texttt{seeds} = [s_1, \dots, s_N]$ initialisant des générateurs \texttt{Xoshiro}. Pour tout $x \in \mathcal{X}$, on approche l'espérance $f(x)$ par la moyenne empirique :
+Fixons un échantillon de $N$ scénarios indépendants $\bm{\omega}_1, \dots, \bm{\omega}_N \in \Omega$, concrètement matérialisés en Julia par $N$ sous-flux fixés d'un flux \texttt{MRG32k3a} (\texttt{RandomDataStreams.jl}) : le scénario $\bm{\omega}_r$ correspond au sous-flux $r$, que l'on rejoue (\texttt{reset\_stream!} puis $r-1$ appels à \texttt{next\_substream!}) pour chaque décision $x$ évaluée. Pour tout $x \in \mathcal{X}$, on approche l'espérance $f(x)$ par la moyenne empirique :
 \begin{equation}
     \min_{x \in \mathcal{X}} \; \hat{f}_N(x) := \frac{1}{N} \sum_{r=1}^N F(x, \bm{\omega}_r).
     \label{eq:prob_saa}
@@ -301,7 +301,7 @@ Contrairement à l'IPA, l'estimateur par fonction de score~\eqref{eq:score_funct
 Le listing~\ref{lst:chap14_ipa_rm} présente l'implémentation sous \texttt{ConcurrentSim.jl} d'un simulateur qui accumule en ligne l'estimateur IPA et la fonction de score lors de l'exécution des processus, puis optimise la cadence de service $\mu = 1/\theta$ par l'algorithme de Robbins-Monro afin de minimiser le coût total $f(\theta) = c_w \E[\bar{W}_n(\theta)] + c_{\text{cap}} / \theta$.
 
 \begin{lstlisting}[caption={Estimation de gradient (IPA, Score, Différences finies CRN) et algorithme de Robbins-Monro avec \texttt{ConcurrentSim.jl}.}, label={lst:chap14_ipa_rm}]
-using ConcurrentSim, ResumableFunctions
+using ConcurrentSim, ResumableFunctions, RandomDataStreams
 using Random, Distributions, Statistics
 
 mutable struct CollecteurGradient
@@ -336,10 +336,8 @@ end
 end
 
 @resumable function source_ipa(sim::Simulation, srv::Resource, lambda::Float64,
-                               theta::Float64, n_max::Int, seed::Int,
-                               col::CollecteurGradient)
-    rng_arr = Xoshiro(seed)
-    rng_srv = Xoshiro(seed + 100_000)
+                               theta::Float64, n_max::Int, rng_arr::AbstractRNG,
+                               rng_srv::AbstractRNG, col::CollecteurGradient)
     for i in 1:n_max
         if i > 1
             @yield timeout(sim, rand(rng_arr, Exponential(1.0 / lambda)))
@@ -350,12 +348,14 @@ end
     end
 end
 
-function simuler_file_gradients(theta::Float64; lambda::Float64=0.8,
-                                n_max::Int=200, seed::Int=42)
+# rng_arr, rng_srv : flux (ou sous-flux) dedies aux arrivees et aux services
+function simuler_file_gradients(theta::Float64, rng_arr::AbstractRNG,
+                                rng_srv::AbstractRNG; lambda::Float64=0.8,
+                                n_max::Int=200)
     sim = Simulation()
     srv = Resource(sim, 1)
     col = CollecteurGradient(0.0, 0.0, 0.0, 0.0, 0.0, 0)
-    @process source_ipa(sim, srv, lambda, theta, n_max, seed, col)
+    @process source_ipa(sim, srv, lambda, theta, n_max, rng_arr, rng_srv, col)
     run(sim)
     W_bar = col.somme_W / col.n_clients
     grad_ipa = col.somme_dW_ipa / col.n_clients
@@ -365,11 +365,16 @@ end
 
 # Optimisation par algorithme de Robbins-Monro avec gradient IPA
 function optimiser_robbins_monro(; c_w::Float64=10.0, c_cap::Float64=5.0,
-                                 theta_init::Float64=0.6, n_iter::Int=200)
+                                 theta_init::Float64=0.6, n_iter::Int=200,
+                                 germe::Int=2027)
+    gen = MRG32k3aGen(germe)
+    rng_arr, rng_srv = next_stream!(gen), next_stream!(gen)
     theta = theta_init
     historique = zeros(n_iter)
     for k in 1:n_iter
-        W_bar, grad_W_ipa, _ = simuler_file_gradients(theta; seed=1000 + k)
+        # Iteration k : sous-flux k, independant des iterations precedentes
+        W_bar, grad_W_ipa, _ = simuler_file_gradients(theta, rng_arr, rng_srv)
+        next_substream!(rng_arr); next_substream!(rng_srv)
         # Gradient du cout total f(theta) = c_w * E[W_bar(theta)] + c_cap / theta
         grad_f = c_w * grad_W_ipa - c_cap / (theta^2)
         a_k = 0.05 / (k + 20.0)^0.75

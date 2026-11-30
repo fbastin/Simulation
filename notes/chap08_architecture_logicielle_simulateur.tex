@@ -33,7 +33,7 @@ Pour répondre à ces défis, nous adoptons une **architecture logicielle en qua
 ]
     \node[couche] (c1) at (0, 4.2) {\textbf{1. Configuration \& Paramètres immuables (\texttt{struct ConfigSysteme})}\\Capacités des ressources, lois de probabilité (\texttt{Distributions.jl}), seuils métier, horizon $T$};
 
-    \node[couche] (c2) at (0, 2.6) {\textbf{2. État dynamique, Ressources \& Flux (\texttt{struct ContexteSimulation})}\\Environnement \texttt{sim::Simulation}, \texttt{Resource} / \texttt{PriorityResource}, flux dédiés \texttt{Xoshiro}};
+    \node[couche] (c2) at (0, 2.6) {\textbf{2. État dynamique, Ressources \& Flux (\texttt{struct ContexteSimulation})}\\Environnement \texttt{sim::Simulation}, \texttt{Resource} (avec priorités), flux dédiés \texttt{MRG32k3a}};
 
     \node[couche] (c3) at (0, 1.0) {\textbf{3. Logique comportementale des processus (\texttt{@resumable function})}\\Générateurs d'arrivées, cycle de vie des entités, pannes, règles de routage et d'abandon};
 
@@ -58,8 +58,15 @@ Tous les paramètres qui définissent une expérience (nombre de serveurs, distr
 Lors du lancement d'une réplication $r$, une fonction d'initialisation crée un objet de contexte contenant :
 \begin{itemize}
     \item l'ordonnanceur \texttt{sim = Simulation()} propre à cette réplication ;
-    \item les ressources de \texttt{ConcurrentSim.jl} (\texttt{Resource}, \texttt{PriorityResource}, \texttt{Container}, \texttt{Store}) rattachées à \texttt{sim} ;
-    \item la structure des flux aléatoires indépendants (\texttt{Xoshiro}) initialisés de manière déterministe à partir du couple \texttt{(germe\_maitre, r)} (comme établi au chapitre~\ref{chap:rng}).
+    \item les ressources de \texttt{ConcurrentSim.jl} (\texttt{Resource}, \texttt{Container}, \texttt{Store}) rattachées à \texttt{sim} ; les priorités ne demandent pas de type particulier : elles se passent à la requête, \texttt{request(res; priority=p)} ;
+    \item les flux aléatoires de la réplication, fournis par \texttt{RandomDataStreams.jl} (chapitre~\ref{chap:rng}).
+\end{itemize}
+
+Le patron de conception retenu pour l'aléa est celui de L'Ecuyer : \textbf{un flux par source d'aléa, un sous-flux par réplication}. Au début de l'expérience, un générateur de flux \texttt{gen = MRG32k3aGen(germe)} fournit un flux \texttt{MRG32k3a} distinct (\texttt{next\_stream!(gen)}) pour chaque source : arrivées de chaque classe, durées de service, patiences, etc. La réplication $r$ lit le $r$-ième sous-flux de chacun de ces flux (\texttt{next\_substream!} entre deux réplications). Ce patron a trois conséquences pratiques :
+\begin{itemize}
+    \item les flux et sous-flux sont disjoints par construction (et non seulement « probablement » disjoints comme avec des germes voisins) ;
+    \item une source d'aléa consomme toujours les mêmes nombres, quel que soit l'ordre des événements : c'est ce qui rend possibles les nombres aléatoires communs (chapitre~\ref{chap:reduction_variance_2_crn}) ;
+    \item les sous-flux de toutes les réplications peuvent être préparés en séquentiel avant une boucle \texttt{Threads.@threads} : la réplication $r$ reçoit alors les mêmes nombres quel que soit le nombre de \emph{threads}.
 \end{itemize}
 
 \subsection{Couche 3 : Logique comportementale des processus (\texttt{@resumable})}
@@ -139,21 +146,21 @@ La macro \texttt{@code\_warntype} de la bibliothèque standard \texttt{Interacti
 
 Un projet de simulation professionnel en Julia est organisé comme un environnement ou un paquet doté de deux fichiers de métadonnées gérés par le gestionnaire \texttt{Pkg} :
 \begin{itemize}
-    \item \textbf{\texttt{Project.toml}} : déclare le nom du projet, son identifiant unique (\texttt{uuid}), les dépendances directes utilisées par le code (\texttt{ConcurrentSim}, \texttt{ResumableFunctions}, \texttt{Distributions}, \texttt{Random}) et les bornes de compatibilité sémantique (\texttt{[compat]}).
-    \item \textbf{\texttt{Manifest.toml}} : enregistre l'arbre de résolution \textbf{exact et complet} de toutes les dépendances directes et transitives (numéros de version exacts et empreintes cryptographiques \texttt{git-tree-sha1}), ainsi que la version de Julia. En archivant \texttt{Project.toml} et \texttt{Manifest.toml} dans le dépôt Git de l'étude, la commande \texttt{Pkg.instantiate()} garantit à tout chercheur ou auditeur de recréer exactement le même environnement logiciel au bit près.
+    \item \textbf{\texttt{Project.toml}} : déclare les dépendances directes utilisées par le code (\texttt{ConcurrentSim}, \texttt{ResumableFunctions}, \texttt{Distributions}, \texttt{RandomDataStreams}, etc.), avec l'identifiant unique (\texttt{uuid}) de chacune, et les bornes de compatibilité sémantique (\texttt{[compat]}). C'est le fichier fourni avec ce cours.
+    \item \textbf{\texttt{Manifest.toml}} : enregistre l'arbre de résolution exact de toutes les dépendances directes et transitives (versions exactes et empreintes \texttt{git-tree-sha1}), ainsi que la version de Julia. Il est créé par \texttt{Pkg.instantiate()} ou \texttt{Pkg.add}. Le dépôt du cours ne l'archive pas, afin que chacun obtienne des versions récentes compatibles avec \texttt{[compat]} ; pour une étude qui doit être reproduite à l'identique (rapport de projet, article), on archive au contraire \texttt{Manifest.toml} avec le code, et \texttt{Pkg.instantiate()} recrée alors exactement les mêmes versions.
 \end{itemize}
 
 \subsection{Étude de cas complète : centre d'appels multi-compétences modulaire}
 
 Mettons en œuvre l'ensemble des principes de ce chapitre en construisant un simulateur modulaire complet d'un **centre d'appels avec priorité et abandon (\emph{reneging})** sous \texttt{ConcurrentSim.jl}. Le système reçoit deux flux d'appels indépendants :
 \begin{itemize}
-    \item Des appels **Standard** (priorité $p = 2$, moins urgente) et des appels **VIP / Urgents** (priorité $p = 1$, prioritaire dans la file d'attente d'un \texttt{PriorityResource}) ;
+    \item Des appels \textbf{Standard} (priorité $p = 2$, moins urgente) et des appels \textbf{VIP / Urgents} (priorité $p = 1$). La ressource \texttt{agents} est une \texttt{Resource} ordinaire : la priorité est passée à chaque requête, \texttt{request(agents; priority=p)}, et la plus petite valeur est servie en premier ;
     \item Chaque client possède un délai de patience aléatoire au-delà duquel il raccroche s'il n'a pas encore obtenu d'agent ;
     \item Le moniteur statistique (Couche 4) enregistre sans allocation mémoire les temps d'attente par classe (via l'algorithme de Welford), les taux d'abandon et l'occupation temporelle exacte des agents et de la file d'attente.
 \end{itemize}
 
 \begin{lstlisting}[caption={Architecture modulaire complète en 4 couches d'un centre d'appels sous \texttt{ConcurrentSim.jl}.}, label={lst:architecture_centre_appels}]
-using ConcurrentSim, ResumableFunctions, Random, Distributions, Printf
+using ConcurrentSim, ResumableFunctions, RandomDataStreams, Distributions, Printf
 
 # ==============================================================================
 # COUCHE 4 : Collecteurs statistiques en O(1) mémoire (Welford + Intégrateur)
@@ -223,24 +230,42 @@ struct ConfigCentre{DA1<:ContinuousUnivariateDistribution,
 end
 
 # ==============================================================================
-# COUCHE 2 : Contexte dynamique de simulation et flux Xoshiro dédiés
+# COUCHE 2 : Flux aléatoires (un flux par source d'aléa) et contexte dynamique
 # ==============================================================================
-struct ContexteCentre
-    sim::Simulation
-    agents::PriorityResource
-    rng_arr_vip::Xoshiro
-    rng_arr_std::Xoshiro
-    rng_service::Xoshiro
-    rng_patience::Xoshiro
+struct FluxCentre
+    arr_vip::MRG32k3a
+    arr_std::MRG32k3a
+    service::MRG32k3a
+    patience::MRG32k3a
 end
 
-function ContexteCentre(cfg::ConfigCentre, germe_maitre::Int, rep::Int)
+# Quatre flux disjoints, créés une seule fois pour toute l'expérience
+function FluxCentre(germe::Integer)
+    gen = MRG32k3aGen(germe)
+    return FluxCentre(next_stream!(gen), next_stream!(gen),
+                      next_stream!(gen), next_stream!(gen))
+end
+
+# Copie des flux pour UNE réplication (sous-flux courant), puis passage
+# des flux maîtres au sous-flux suivant
+function flux_replication!(f::FluxCentre)
+    copie = FluxCentre(copy(f.arr_vip), copy(f.arr_std),
+                       copy(f.service), copy(f.patience))
+    for s in (f.arr_vip, f.arr_std, f.service, f.patience)
+        next_substream!(s)
+    end
+    return copie
+end
+
+struct ContexteCentre
+    sim::Simulation
+    agents::Resource           # priorités passées à request(...; priority=p)
+    flux::FluxCentre
+end
+
+function ContexteCentre(cfg::ConfigCentre, flux::FluxCentre)
     sim = Simulation()
-    agents = PriorityResource(sim, cfg.nb_agents)
-    base = germe_maitre + 100_000 * rep
-    return ContexteCentre(sim, agents,
-                          Xoshiro(base + 1), Xoshiro(base + 2),
-                          Xoshiro(base + 3), Xoshiro(base + 4))
+    return ContexteCentre(sim, Resource(sim, cfg.nb_agents), flux)
 end
 
 # ==============================================================================
@@ -250,19 +275,28 @@ end
                                    cfg::ConfigCentre, ctx::ContexteCentre,
                                    mon::MoniteurCentre)
     t_arr = now(sim)
-    duree_srv = rand(ctx.rng_service, cfg.loi_service)
-    patience  = rand(ctx.rng_patience, cfg.loi_patience)
+    duree_srv = rand(ctx.flux.service, cfg.loi_service)
+    patience  = rand(ctx.flux.patience, cfg.loi_patience)
     prio = est_vip ? 1 : 2
 
     # Mise à jour de la file à l'arrivée de la requête
     actualiser!(mon.taille_file, t_arr, mon.taille_file.valeur_courante + 1.0)
     req = request(ctx.agents, priority=prio)
-    res = @yield req | timeout(sim, patience)
+    @yield req | timeout(sim, patience)
 
     t_decision = now(sim)
     actualiser!(mon.taille_file, t_decision, mon.taille_file.valeur_courante - 1.0)
 
-    if haskey(res, req)
+    if state(req) == ConcurrentSim.idle
+        # Patience épuisée : la requête est encore en file, on la retire
+        cancel(ctx.agents, req)
+        if est_vip
+            mon.abandons_vip += 1
+        else
+            mon.abandons_std += 1
+        end
+    else
+        # Agent obtenu (y compris à égalité exacte avec la fin de la patience)
         attente = t_decision - t_arr
         est_vip ? enregistrer!(mon.attente_vip, attente) : enregistrer!(mon.attente_std, attente)
         actualiser!(mon.agents_occupes, t_decision, mon.agents_occupes.valeur_courante + 1.0)
@@ -272,20 +306,13 @@ end
         t_fin = now(sim)
         actualiser!(mon.agents_occupes, t_fin, mon.agents_occupes.valeur_courante - 1.0)
         @yield release(ctx.agents)
-    else
-        cancel(ctx.agents, req)
-        if est_vip
-            mon.abandons_vip += 1
-        else
-            mon.abandons_std += 1
-        end
     end
 end
 
 @resumable function generateur_appels(sim::Simulation, est_vip::Bool,
                                       cfg::ConfigCentre, ctx::ContexteCentre,
                                       mon::MoniteurCentre)
-    rng_arr = est_vip ? ctx.rng_arr_vip : ctx.rng_arr_std
+    rng_arr = est_vip ? ctx.flux.arr_vip : ctx.flux.arr_std
     loi_arr = est_vip ? cfg.loi_inter_vip : cfg.loi_inter_std
     while true
         dt = rand(rng_arr, loi_arr)
@@ -295,8 +322,8 @@ end
 end
 
 # Orchestrateur d'une réplication unique
-function executer_replication(cfg::ConfigCentre, germe_maitre::Int, rep::Int)
-    ctx = ContexteCentre(cfg, germe_maitre, rep)
+function executer_replication(cfg::ConfigCentre, flux::FluxCentre)
+    ctx = ContexteCentre(cfg, flux)
     mon = MoniteurCentre()
     @process generateur_appels(ctx.sim, true,  cfg, ctx, mon)
     @process generateur_appels(ctx.sim, false, cfg, ctx, mon)
@@ -304,14 +331,21 @@ function executer_replication(cfg::ConfigCentre, germe_maitre::Int, rep::Int)
     return mon
 end
 
-# Campagne expérimentale sur R = 10 réplications indépendantes
+# Campagne de R = 10 réplications indépendantes (sous-flux 1 à 10)
 cfg = ConfigCentre(6, 480.0, Exponential(2.0), Exponential(0.5),
                    Gamma(2.5, 0.8), Exponential(3.0))
-mon_test = executer_replication(cfg, 2026, 1)
-@printf("Attente VIP : %.3f min (n=%d) | Attente Std : %.3f min (n=%d) | Util. agents : %.1f %%\n",
-        mon_test.attente_vip.moyenne, mon_test.attente_vip.n,
-        mon_test.attente_std.moyenne, mon_test.attente_std.n,
-        100.0 * moyenne_temporelle(mon_test.agents_occupes, cfg.horizon) / cfg.nb_agents)
+flux = FluxCentre(2026)
+flux_reps = [flux_replication!(flux) for _ in 1:10]   # préparés en séquentiel
+mons = Vector{MoniteurCentre}(undef, 10)
+Threads.@threads for r in 1:10
+    mons[r] = executer_replication(cfg, flux_reps[r])
+end
+for (r, m) in enumerate(mons)
+    @printf("Rép. %2d | Attente VIP : %.3f min | Attente Std : %.3f min | Abandons : %d | Util. agents : %.1f %%\n",
+            r, m.attente_vip.moyenne, m.attente_std.moyenne,
+            m.abandons_vip + m.abandons_std,
+            100.0 * moyenne_temporelle(m.agents_occupes, cfg.horizon) / cfg.nb_agents)
+end
 \end{lstlisting}
 
 %==============================================================================
@@ -350,7 +384,7 @@ function total_service(atelier, rng::AbstractRNG, N::Int)
 end
 \end{lstlisting}
 \begin{enumerate}[label=\alph*)]
-    \item Identifiez les \textbf{deux} sources d'instabilité de type dans l'appel \texttt{total\_service(AtelierLent(Exponential(1.0)), Xoshiro(1), 10\_000)}.
+    \item Identifiez les \textbf{deux} sources d'instabilité de type dans l'appel \texttt{total\_service(AtelierLent(Exponential(1.0)), rng, 10\_000)}, avec \texttt{rng = next\_stream!(MRG32k3aGen(1))}.
     \item Corrigez la fonction \texttt{total\_service} et comparez en Julia (avec \texttt{@allocated} et \texttt{@elapsed}) le temps d'exécution et le nombre d'octets alloués sur le tas entre \texttt{AtelierLent} et \texttt{AtelierRapide} pour $N = 10^6$.
 \end{enumerate}
 \end{exercice}
@@ -366,7 +400,7 @@ Dans les simulations à horizon long (chapitre~10), le système démarre souvent
 \begin{exercice}[Extension de l'étude de cas : pannes d'agents et routage par compétences]
 Reprenez l'architecture en quatre couches du listing~\ref{lst:architecture_centre_appels}.
 \begin{enumerate}[label=\alph*)]
-    \item Ajoutez dans \texttt{ConfigCentre} et \texttt{ContexteCentre} un mécanisme de pauses/indisponibilités périodiques d'un agent (modélisé par un processus superviseur qui acquiert un agent avec la priorité la plus haute $p = 0$ toutes les $60$ minutes pour une durée de pause $\mathcal{U}(5, 10)$ minutes), avec son propre flux aléatoire \texttt{rng\_pauses::Xoshiro}.
+    \item Ajoutez dans \texttt{ConfigCentre} et \texttt{ContexteCentre} un mécanisme de pauses/indisponibilités périodiques d'un agent (modélisé par un processus superviseur qui acquiert un agent avec la priorité la plus haute $p = 0$ toutes les $60$ minutes pour une durée de pause $\mathcal{U}(5, 10)$ minutes), avec son propre flux aléatoire \texttt{pauses::MRG32k3a}, ajouté à \texttt{FluxCentre}.
     \item Écrivez une fonction \texttt{campagne\_dimensionnement(nb\_agents\_grille::UnitRange\{Int\}, R::Int)} qui exécute $R = 30$ réplications indépendantes pour chaque effectif $c \in \{4, 5, \dots, 10\}$ et détermine le nombre minimal d'agents permettant de garantir à la fois un temps d'attente moyen VIP inférieur à $0{,}5$ minute et un taux d'abandon global inférieur à $5\,\%$.
 \end{enumerate}
 \end{exercice}

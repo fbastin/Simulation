@@ -191,23 +191,25 @@ La figure~\ref{fig:area_monitor} illustre géométriquement cette décomposition
 Voici l'implémentation idiomatique en Julia de ces deux structures de collecte :
 
 \begin{lstlisting}[caption={Moniteurs à temps discret (\texttt{DiscreteTally}) et à temps continu (\texttt{TimeWeightedMonitor}).}]
+# Statistique discrète : récurrence de Welford (chapitre 8), stable numériquement
 mutable struct DiscreteTally
     n::Int
-    sum_y::Float64
-    sum_sq::Float64
+    mean::Float64
+    m2::Float64
     DiscreteTally() = new(0, 0.0, 0.0)
 end
 
 function record!(m::DiscreteTally, y::Real)
     m.n += 1
     yf = Float64(y)
-    m.sum_y += yf
-    m.sum_sq += yf^2
+    delta = yf - m.mean
+    m.mean += delta / m.n
+    m.m2 += delta * (yf - m.mean)
     return nothing
 end
 
-mean_value(m::DiscreteTally) = m.n > 0 ? m.sum_y / m.n : NaN
-var_value(m::DiscreteTally) = m.n > 1 ? (m.sum_sq - m.n * mean_value(m)^2) / (m.n - 1) : NaN
+mean_value(m::DiscreteTally) = m.n > 0 ? m.mean : NaN
+var_value(m::DiscreteTally) = m.n > 1 ? m.m2 / (m.n - 1) : NaN
 
 mutable struct TimeWeightedMonitor
     start_time::Float64
@@ -450,13 +452,15 @@ d'où découle immédiatement~\eqref{eq:pk_formula}.
 
 \section{Mise en \oe{}uvre complète et validation dans \texttt{ConcurrentSim.jl}}
 
-Nous présentons ci-dessous un module complet simulant une file $M/G/1$ avec \texttt{ConcurrentSim.jl}, collectant simultanément les métriques à temps discret et à temps continu, vérifiant les invariants de conservation et validant les résultats contre la formule de Pollaczek-Khinchine et la loi de Little.
+Nous présentons ci-dessous un module complet simulant une file $M/G/1$ avec \texttt{ConcurrentSim.jl}, collectant simultanément les métriques à temps discret et à temps continu, vérifiant les invariants de conservation et validant les résultats contre la formule de Pollaczek-Khinchine et la loi de Little. Les arrivées et les services utilisent deux flux \texttt{MRG32k3a} distincts de \texttt{RandomDataStreams.jl} ; la réplication $r$ lit le $r$-ième sous-flux de chacun (chapitres~\ref{chap:rng} et~\ref{chap:architecture_logicielle}).
 
 \begin{lstlisting}[caption={Simulation d'une file $M/G/1$ instrumentée et suite de tests de vérification/validation.}]
 using ConcurrentSim
 using ResumableFunctions
 using Distributions
+using RandomDataStreams
 using Random
+using Statistics
 using Test
 
 mutable struct MG1Metrics
@@ -473,7 +477,7 @@ mutable struct MG1Metrics
 end
 
 @resumable function client_mg1(sim::Simulation, server::Resource,
-                               dist_serv::Distribution, rng::AbstractRNG,
+                               dist_serv::Distribution, rng_srv::AbstractRNG,
                                metrics::MG1Metrics)
     t_arr = now(sim)
     metrics.arrivals += 1
@@ -493,7 +497,7 @@ end
     # Invariant : un seul serveur, donc in_service == 1
     @assert metrics.in_service == 1
 
-    @yield timeout(sim, rand(rng, dist_serv))
+    @yield timeout(sim, rand(rng_srv, dist_serv))
 
     t_dep = now(sim)
     metrics.in_service -= 1
@@ -505,23 +509,45 @@ end
 
 @resumable function generator_mg1(sim::Simulation, server::Resource,
                                   rate_arr::Float64, dist_serv::Distribution,
-                                  rng::AbstractRNG, metrics::MG1Metrics)
+                                  rng_arr::AbstractRNG, rng_srv::AbstractRNG,
+                                  metrics::MG1Metrics)
     dist_inter = Exponential(1.0 / rate_arr)
     while true
-        @yield timeout(sim, rand(rng, dist_inter))
-        @process client_mg1(sim, server, dist_serv, rng, metrics)
+        @yield timeout(sim, rand(rng_arr, dist_inter))
+        @process client_mg1(sim, server, dist_serv, rng_srv, metrics)
     end
 end
 
-function run_mg1(rate_arr::Float64, dist_serv::Distribution,
-                 horizon::Float64, seed::Int = 42)
-    rng = Xoshiro(seed)
+function run_mg1(rate_arr::Float64, dist_serv::Distribution, horizon::Float64,
+                 rng_arr::AbstractRNG, rng_srv::AbstractRNG)
     sim = Simulation()
     server = Resource(sim, 1)
     metrics = MG1Metrics()
-    @process generator_mg1(sim, server, rate_arr, dist_serv, rng, metrics)
+    @process generator_mg1(sim, server, rate_arr, dist_serv, rng_arr, rng_srv, metrics)
     run(sim, horizon)
     return metrics
+end
+
+# R réplications indépendantes : un flux pour les arrivées, un pour les
+# services ; la réplication r lit le r-ième sous-flux de chacun
+function replicate_mg1(rate_arr::Float64, dist_serv::Distribution,
+                       horizon::Float64, R::Int; seed::Integer = 2026)
+    gen = MRG32k3aGen(seed)
+    rng_arr, rng_srv = next_stream!(gen), next_stream!(gen)
+    reps = Vector{MG1Metrics}(undef, R)
+    for r in 1:R
+        reps[r] = run_mg1(rate_arr, dist_serv, horizon, rng_arr, rng_srv)
+        next_substream!(rng_arr)
+        next_substream!(rng_srv)
+    end
+    return reps
+end
+
+# Intervalle de confiance de Student au niveau 1 - alpha (R valeurs i.i.d.)
+function student_ci(z::Vector{Float64}; alpha::Float64 = 0.01)
+    R = length(z)
+    hw = quantile(TDist(R - 1), 1.0 - alpha / 2.0) * std(z) / sqrt(R)
+    return (mean(z) - hw, mean(z) + hw)
 end
 
 # Formule analytique de Pollaczek-Khinchine
@@ -538,33 +564,39 @@ function pk_theoretical(rate_arr::Float64, dist_serv::Distribution)
 end
 
 @testset "Verification et Validation M/G/1" begin
-    # 1. Cas deterministe degenere : trafic tres faible
-    m_low = run_mg1(0.01, Gamma(4.0, 0.25), 5000.0, 101)
+    # 1. Cas limite : trafic tres faible (rho = 0,01), presque aucune attente
+    gen = MRG32k3aGen(101)
+    m_low = run_mg1(0.01, Gamma(4.0, 0.25), 5000.0, next_stream!(gen), next_stream!(gen))
     @test m_low.arrivals == m_low.departures + m_low.in_queue + m_low.in_service
     @test mean_value(m_low.wait_tally) < 0.05
 
-    # 2. Validation M/G/1 (service Erlang-3) et Loi de Little
+    # 2. Validation M/G/1 (service Erlang-3) sur R replications independantes
     lambda = 0.75
     dist_s = Gamma(3.0, 1.0 / 3.0) # E[S] = 1.0, C_S^2 = 1/3
-    T = 200_000.0
-    m = run_mg1(lambda, dist_s, T, 2026)
+    T, R = 50_000.0, 10
+    reps = replicate_mg1(lambda, dist_s, T, R)
     th = pk_theoretical(lambda, dist_s)
 
-    lq_sim = time_average(m.queue_mon, T)
-    rho_sim = time_average(m.busy_mon, T)
-    wq_sim = mean_value(m.wait_tally)
-    lambda_obs = m.departures / T
+    wq = Float64[]; lq = Float64[]; rho = Float64[]
+    for m in reps
+        push!(wq, mean_value(m.wait_tally))
+        push!(lq, time_average(m.queue_mon, T))
+        push!(rho, time_average(m.busy_mon, T))
+        # Verification (identites exactes sur chaque trajectoire)
+        @test m.arrivals == m.departures + m.in_queue + m.in_service
+        @test isapprox(lq[end], (m.departures / T) * wq[end], rtol = 0.01)  # Little
+    end
 
-    # Conservation exacte des flux
-    @test m.arrivals == m.departures + m.in_queue + m.in_service
-    # Verification de la loi de Little sur la trajectoire (< 1% d'ecart)
-    @test isapprox(lq_sim, lambda_obs * wq_sim, rtol = 0.01)
-    # Validation contre Pollaczek-Khinchine (< 3% d'ecart)
-    @test isapprox(wq_sim, th.Wq, rtol = 0.03)
-    @test isapprox(lq_sim, th.Lq, rtol = 0.03)
-    @test isapprox(rho_sim, th.rho, rtol = 0.02)
+    # Validation (statistique) : la valeur theorique doit tomber dans
+    # l'intervalle de confiance a 99 % construit sur les R replications
+    for (z, cible) in ((wq, th.Wq), (lq, th.Lq), (rho, th.rho))
+        lo, hi = student_ci(z; alpha = 0.01)
+        @test lo <= cible <= hi
+    end
 end
 \end{lstlisting}
+
+La suite de tests distingue deux natures de contrôle. Les tests de \emph{vérification} (conservation des entités, loi de Little sur la trajectoire) portent sur des identités vraies sur \emph{chaque} trajectoire, à un effet de bord près : ils peuvent utiliser une tolérance fixe et ne doivent jamais échouer. Les tests de \emph{validation} comparent au contraire une \emph{estimation} aléatoire à une valeur théorique : comparer une seule exécution à la théorie avec une tolérance fixe (par exemple $3\,\%$) est fragile, car l'écart dépend du germe et de la longueur de la simulation. On construit donc un intervalle de confiance à partir de $R$ réplications indépendantes et l'on teste si la valeur théorique s'y trouve. Avec un niveau de $99\,\%$, un modèle correct échoue encore au test environ une fois sur cent : un échec isolé appelle une nouvelle campagne, des échecs répétés signalent un bogue. Les réplications démarrent ici d'un système vide ; avec $T = 50\,000$ le biais d'initialisation est négligeable devant la demi-largeur de l'intervalle, mais le chapitre~\ref{chap:analyse_sorties} montre comment le traiter en général.
 
 Le tableau~\ref{tab:recap_validation} synthétise les formules analytiques de référence utiles pour valider les briques de base d'un simulateur.
 

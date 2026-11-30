@@ -126,6 +126,7 @@ Dans un SED, on distingue deux familles d'indicateurs statistiques :
 \end{enumerate}
 
 \section{Approche orientée événements (\emph{Event-Scheduling})}
+\label{sec:event_scheduling}
 
 \subsection{Architecture de la boucle principale}
 
@@ -160,7 +161,7 @@ Considérons une file d'attente $M/M/1$ où les clients arrivent selon un proces
 Pour implémenter ce système selon l'approche orientée événements, on définit l'état $S(t) = (N(t), \text{file\_dates\_arrivee})$ et seulement deux types d'événements : $\mathcal{E} = \{\texttt{ARRIVEE}, \texttt{DEPART}\}$.
 
 \begin{lstlisting}[caption={Simulateur orienté événements complet de la file $M/M/1$ en Julia pur.}, label={lst:mm1_event_scheduling}]
-using Random, Distributions, DataStructures
+using RandomDataStreams, Distributions, DataStructures
 
 @enum TypeEvenement ARRIVEE DEPART
 
@@ -175,7 +176,9 @@ Base.isless(e1::Evenement, e2::Evenement) =
     (e1.date < e2.date) || (e1.date == e2.date && e1.id < e2.id)
 
 function simuler_mm1_evenements(lambda::Float64, mu::Float64, T_max::Float64; seed::Int=42)
-    rng = Xoshiro(seed)
+    gen = MRG32k3aGen(seed)
+    flux_arr = next_stream!(gen)   # flux dedie aux inter-arrivees
+    flux_srv = next_stream!(gen)   # flux dedie aux durees de service
     loi_arr  = Exponential(1.0 / lambda)
     loi_serv = Exponential(1.0 / mu)
 
@@ -195,7 +198,7 @@ function simuler_mm1_evenements(lambda::Float64, mu::Float64, T_max::Float64; se
 
     # Planification de la premiere arrivee
     compteur_id += 1
-    push!(fel, Evenement(rand(rng, loi_arr), compteur_id, ARRIVEE))
+    push!(fel, Evenement(rand(flux_arr, loi_arr), compteur_id, ARRIVEE))
 
     while !isempty(fel)
         ev = pop!(fel)
@@ -213,7 +216,7 @@ function simuler_mm1_evenements(lambda::Float64, mu::Float64, T_max::Float64; se
         if ev.type == ARRIVEE
             # 1. Planifier la prochaine arrivee exogene
             compteur_id += 1
-            push!(fel, Evenement(t + rand(rng, loi_arr), compteur_id, ARRIVEE))
+            push!(fel, Evenement(t + rand(flux_arr, loi_arr), compteur_id, ARRIVEE))
 
             # 2. Mettre a jour l'etat suite a l'arrivee
             n_syst += 1
@@ -221,7 +224,7 @@ function simuler_mm1_evenements(lambda::Float64, mu::Float64, T_max::Float64; se
                 # Le serveur etait libre : le service commence immediatement (Wq = 0)
                 nb_servis += 1
                 compteur_id += 1
-                push!(fel, Evenement(t + rand(rng, loi_serv), compteur_id, DEPART))
+                push!(fel, Evenement(t + rand(flux_srv, loi_serv), compteur_id, DEPART))
             else
                 # Le serveur est occupe : le client rejoint la file FIFO
                 push!(attente_dates, t)
@@ -234,7 +237,7 @@ function simuler_mm1_evenements(lambda::Float64, mu::Float64, T_max::Float64; se
                 somme_wq += (t - t_arr_client)
                 nb_servis += 1
                 compteur_id += 1
-                push!(fel, Evenement(t + rand(rng, loi_serv), compteur_id, DEPART))
+                push!(fel, Evenement(t + rand(flux_srv, loi_serv), compteur_id, DEPART))
             end
         end
     end

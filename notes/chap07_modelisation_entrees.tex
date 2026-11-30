@@ -296,7 +296,7 @@ Si aucune loi paramétrique standard ne s'ajuste correctement (par exemple en pr
 Le listing~\ref{lst:input_modeling_julia} illustre le flux complet en Julia : ajustement par maximum de vraisemblance (\texttt{fit\_mle}), sélection par AIC, calcul des statistiques KS et Anderson-Darling, et intégration d'une loi empirique continue dans \texttt{ConcurrentSim.jl}.
 
 \begin{lstlisting}[caption={Ajustement MLE, sélection de modèle par AIC/AD et loi empirique continue en Julia.}, label={lst:input_modeling_julia}]
-using Distributions, Random, ConcurrentSim, ResumableFunctions, Printf
+using Distributions, Random, RandomDataStreams, ConcurrentSim, ResumableFunctions, Printf
 
 # 1. Statistiques de Kolmogorov-Smirnov et Anderson-Darling pour une loi ajustée
 function tests_adequation(echantillon::Vector{Float64}, loi::ContinuousUnivariateDistribution)
@@ -316,7 +316,7 @@ function tests_adequation(echantillon::Vector{Float64}, loi::ContinuousUnivariat
 end
 
 # 2. Comparaison de familles candidates par MLE et AIC sur des données de service
-rng_data = Xoshiro(2026)
+rng_data = next_stream!(MRG32k3aGen(2026))   # flux MRG32k3a (RandomDataStreams.jl)
 donnees = rand(rng_data, Weibull(1.8, 12.5), 400) # Vraie loi sous-jacente
 
 familles = [("Exponentielle", Exponential, 1),
