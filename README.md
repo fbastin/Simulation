@@ -71,6 +71,8 @@ Les notes, les présentations et les notebooks sont numérotés par **chapitre**
 
 ## Installation de l'environnement Julia
 
+Installez Julia avec [`juliaup`](https://github.com/JuliaLang/juliaup), qui installe par défaut la dernière version stable. Le code du cours fonctionne à partir de Julia 1.10, la borne déclarée dans la section `[compat]` de `Project.toml`.
+
 Depuis la racine du dépôt, lancez Julia pour instancier tous les paquets requis (`ConcurrentSim`, `ResumableFunctions`, `RandomDataStreams`, `SimCollectors`, `BenchmarkTools`, `Distributions`, `StatsBase`, `HypothesisTests`, `DataFrames`, `DataStructures`, `Plots`, `StatsPlots`, `IJulia`) :
 
 ```bash
