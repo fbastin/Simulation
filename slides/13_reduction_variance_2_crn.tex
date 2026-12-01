@@ -85,6 +85,7 @@ La dépendance entre $Y_{1,r}$ et $Y_{2,r}$ ne touche donc pas l'espérance. Ell
 
 \begin{frame}
 \frametitle{L'idée des nombres aléatoires communs}
+    \small
 
 Avec des réplications indépendantes, $\Cov(Y_1, Y_2) = 0$ : les variances s'additionnent.
 
@@ -133,6 +134,7 @@ La réponse $Y$ est le temps de séjour moyen des cinq requêtes.
 \frametitle{Un exemple à la main (suite)}
 
 \begin{center}
+\resizebox{\ifdim\width>\linewidth\linewidth\else\width\fi}{!}{%
 \begin{tikzpicture}[x=1.75cm, y=0.62cm, font=\footnotesize]
     % ---------- tourniquet ----------
     \node[anchor=west, font=\footnotesize\bfseries] at (-1.55, 4.9) {Tourniquet};
@@ -158,7 +160,8 @@ La réponse $Y$ est le temps de séjour moyen des cinq requêtes.
     \draw[->, gray] (0, -0.9) -- (6.5, -0.9) node[right, black] {$t$};
     \foreach \t in {0,...,6} \draw[gray] (\t, -0.9) -- (\t, -1.02) node[below, black, inner sep=2pt] {\scriptsize\t};
     \foreach \t in {0, 1, 2, 3.2, 4.5} \draw[gray!60, densely dotted] (\t, -0.9) -- (\t, 4.75);
-\end{tikzpicture}
+\end{tikzpicture}%
+}
 \end{center}
 
 \vspace{-2mm}
@@ -451,6 +454,7 @@ duree = quantile(loi_s, u)    # loi_s : la loi de service de la variante simulé
 
 \begin{frame}
 \frametitle{Règle 4 : le même sous-flux pour les deux variantes}
+    \footnotesize
 
 Chaque flux est découpé en {\blue sous-flux} (chapitre~5). La réplication $r$ utilise le sous-flux $r$ de chaque flux, pour les deux variantes.
 
@@ -562,8 +566,9 @@ La fonction ne tire aucun nombre aléatoire : elle {\blue reçoit} l'uniforme \t
 
 \begin{frame}[fragile]
 \frametitle{Le répartiteur synchronisé}
+    \scriptsize
 
-\begin{lstlisting}
+\begin{lstlisting}[basicstyle=\ttfamily\fontsize{6.4}{7.4}\selectfont]
 @resumable function requete(sim, srv, travail, sejours)
     t0 = now(sim)
     @yield request(srv)
@@ -588,8 +593,9 @@ Règle~1 : trois flux \texttt{fa}, \texttt{fs}, \texttt{fc}. Règle~2 : \texttt{
 
 \begin{frame}[fragile]
 \frametitle{Rejouer le même sous-flux}
+    \scriptsize
 
-\begin{lstlisting}
+\begin{lstlisting}[basicstyle=\ttfamily\fontsize{6.4}{7.4}\selectfont]
 function simuler(politique, flux; lambda = 1.6, mu = 1.0, T = 500.0)
     sim = Simulation()
     serveurs = [Resource(sim, 1), Resource(sim, 1)]
@@ -689,6 +695,7 @@ CRN synchronisé & $0{,}761$ & $[0{,}710 \,;\, 0{,}812]$ & $11{,}4$ \\
 
 \begin{frame}
 \frametitle{Ce que voient les CRN}
+    \footnotesize
 
 Chaque point est une réplication : temps de séjour moyen sous tourniquet ($Y_1$) et sous JSQ ($Y_2$).
 
@@ -933,6 +940,7 @@ Le nombre d'arrivées $N$ suit une loi de {\blue Poisson de moyenne $8$} : sa lo
 \end{column}
 \begin{column}{0.54\textwidth}
 \begin{center}
+\resizebox{\ifdim\width>\linewidth\linewidth\else\width\fi}{!}{%
 \begin{tikzpicture}
 \begin{axis}[width=8.2cm, height=5.2cm, ybar, bar width=5pt, xmin=-0.7, xmax=18.7, ymin=0, ymax=0.16,
     xlabel={$m$}, ylabel={$\Prob(N = m)$}, xtick={0,5,8,11,15}, ytick={0,0.05,0.10,0.15},
@@ -943,7 +951,8 @@ Le nombre d'arrivées $N$ suit une loi de {\blue Poisson de moyenne $8$} : sa lo
     \addplot[fill=vertCode!70, draw=vertCode!70!black] coordinates {(9,0.12408) (10,0.09926) (11,0.07219)};
     \addplot[fill=briqueChaine!70, draw=briqueChaine] coordinates {(12,0.04813) (13,0.02962) (14,0.01692) (15,0.00903) (16,0.00451) (17,0.00212) (18,0.00094)};
 \end{axis}
-\end{tikzpicture}
+\end{tikzpicture}%
+}
 \end{center}
 \end{column}
 \end{columns}
@@ -1008,6 +1017,7 @@ $N \ge 12$ & $0{,}112$ & $2{,}616$ & $1{,}897$ & $224$ & $420$ \\
 
 \begin{frame}
 \frametitle{Exemple (suite) : le gain}
+    \small
 
 Variance dans les strates et variance entre les strates, d'après le tableau :
 \[
@@ -1034,6 +1044,7 @@ La stratification vaut la peine quand une variable de loi connue explique une gr
 
 \begin{frame}
 \frametitle{Le mur des événements rares}
+    \small
 
 Les systèmes informatiques fiables ont des probabilités de défaillance très petites :
 \begin{itemize}
@@ -1177,6 +1188,7 @@ On dispose donc de la valeur exacte pour juger les estimateurs.
 
 \begin{frame}
 \frametitle{Exemple (suite) : échanger $\lambda$ et $\mu$}
+    \small
 
 Sous la loi d'origine, le tampon dérive vers le bas. Loi d'importance : on {\blue échange $\lambda$ et $\mu$}. La probabilité de montée devient $q = \mu/(\lambda + \mu) = 5/7$ : le tampon dérive vers le haut.
 
@@ -1204,6 +1216,7 @@ Sous la loi d'origine, le tampon dérive vers le bas. Loi d'importance : on {\bl
 
 \begin{frame}
 \frametitle{Exemple (suite) : pourquoi cela fonctionne si bien}
+    \small
 
 Une trajectoire qui déborde part de $1$ et atteint $20$ : si elle compte $k$ descentes, elle compte $19 + k$ montées. Son rapport de vraisemblance vaut
 \[
@@ -1227,8 +1240,9 @@ On a remplacé l'estimation d'une probabilité de $10^{-8}$ par celle d'une prob
 
 \begin{frame}[fragile]
 \frametitle{Exemple (suite) : le code}
+    \scriptsize
 
-\begin{lstlisting}
+\begin{lstlisting}[basicstyle=\ttfamily\fontsize{7.4}{8.6}\selectfont]
 function debordement_is(lambda, mu, B; R = 20_000, germe = 42)
     rng = next_stream!(MRG32k3aGen(germe))
     p_haut = lambda / (lambda + mu)      # loi d'origine
@@ -1281,6 +1295,7 @@ L'erreur relative se prévoit : la proportion de débordements est une proportio
 
 \begin{frame}
 \frametitle{Un outil puissant mais délicat}
+    \small
 
 \begin{columns}[c]
 \begin{column}{0.46\textwidth}
@@ -1297,6 +1312,7 @@ Même exemple, avec une probabilité de montée $q$ quelconque sous la loi d'imp
 \end{column}
 \begin{column}{0.53\textwidth}
 \begin{center}
+\resizebox{\ifdim\width>\linewidth\linewidth\else\width\fi}{!}{%
 \begin{tikzpicture}
 \begin{semilogyaxis}[width=8cm, height=5.8cm, xmin=0.25, xmax=0.9, ymin=0.3, ymax=20000,
     xlabel={$q$}, ylabel={erreur relative $\times \sqrt{R}$}, xtick={0.3,0.5,0.7,0.9},
@@ -1309,7 +1325,8 @@ Même exemple, avec une probabilité de montée $q$ quelconque sous la loi d'imp
     \node[font=\scriptsize, anchor=west] at (axis cs:0.295,7787) {direct : $7\,800$};
     \node[font=\scriptsize, anchor=north] at (axis cs:0.7,0.72) {échange : $0{,}82$};
 \end{semilogyaxis}
-\end{tikzpicture}
+\end{tikzpicture}%
+}
 \end{center}
 \end{column}
 \end{columns}
@@ -1399,6 +1416,7 @@ Les quatre règles de synchronisation s'appliquent :
 
 \begin{frame}[fragile]
 \suppframetitle{Centre d'appels : le processus d'un appel}
+    \small
 
 \begin{lstlisting}
 struct Appel
@@ -1468,6 +1486,7 @@ Soit $X$ de densité $f$ et de fonction génératrice des moments $M(\theta) = \
 
 \begin{frame}
 \suppframetitle{Basculement exponentiel : une grande somme}
+    \small
 
 Soit $S_{20} = X_1 + \cdots + X_{20}$, avec $X_i$ exponentielles de taux $1$. On veut $p = \Prob(S_{20} \ge 50) \approx 4{,}79 \cdot 10^{-7}$.
 

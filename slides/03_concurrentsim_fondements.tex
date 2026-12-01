@@ -69,6 +69,7 @@
     \medskip
 
     \begin{center}
+\resizebox{\ifdim\width>\linewidth\linewidth\else\width\fi}{!}{%
     \begin{tikzpicture}
         \node[boite] (arr) {Requêtes (taux $\lambda$)};
         \node[boite, right=1.8cm of arr] (q) {File d'attente};
@@ -79,7 +80,8 @@
         \draw[fleche, bleuUni] (srv) -- (out);
         \draw[fleche, briqueChaine] (arr.south) -- ++(0,-0.7) node[below, font=\footnotesize] {rejet (HTTP 503)};
         \draw[fleche, briqueChaine] (q.south) -- ++(0,-0.7) node[below, font=\footnotesize] {expiration du client};
-    \end{tikzpicture}
+    \end{tikzpicture}%
+}
     \end{center}
 
     \medskip
@@ -165,6 +167,7 @@
 \end{frame}
 
 \begin{frame}{Tout est événement}
+    \small
     Dans \texttt{ConcurrentSim.jl}, tout ce sur quoi un processus peut attendre dérive du type abstrait {\blue \texttt{AbstractEvent}} :
 
     \medskip
@@ -203,13 +206,15 @@
     \medskip
 
     \begin{center}
+\resizebox{\ifdim\width>\linewidth\linewidth\else\width\fi}{!}{%
     \begin{tikzpicture}
         \node[etat] (idle) {\texttt{idle}\\créé, non planifié};
         \node[etat, right=2.6cm of idle] (sched) {\texttt{scheduled}\\dans la FEL à la date $t_e$};
         \node[etat, right=2.2cm of sched] (proc) {\texttt{processed}\\callbacks exécutés};
         \draw[fleche, bleuUni] (idle) -- node[above, font=\scriptsize] {\texttt{schedule(ev, delay)}} node[below, font=\scriptsize] {\texttt{succeed(ev)}, \texttt{fail(ev)}} (sched);
         \draw[fleche, bleuUni] (sched) -- node[above, font=\scriptsize] {extraction} node[below, font=\scriptsize] {à $t = t_e$} (proc);
-    \end{tikzpicture}
+    \end{tikzpicture}%
+}
     \end{center}
 
     \medskip
@@ -245,7 +250,9 @@
 \end{frame}
 
 \begin{frame}{\texttt{@yield} sur l'axe du temps simulé}
+    \footnotesize
     \begin{center}
+\resizebox{\ifdim\width>\linewidth\linewidth\else\width\fi}{!}{%
     \begin{tikzpicture}
         \draw[axe] (0,0) -- (12.4,0) node[right, font=\footnotesize] {temps simulé};
         \fill[bleuUni] (2.5,0) circle (2.5pt);
@@ -259,7 +266,8 @@
         \node[above, align=center, font=\footnotesize] at (2.5,2.2) {$P$ exécute\\\texttt{val = @yield ev}};
         \node[above, align=center, font=\footnotesize] at (9.5,2.2) {\texttt{ev} est extrait : \texttt{processed}\\$P$ reprend, \texttt{val = ev.value}};
         \node[below, font=\footnotesize, orange!80!black] at (6,-0.1) {le moteur traite d'autres événements};
-    \end{tikzpicture}
+    \end{tikzpicture}%
+}
     \end{center}
 
     \medskip
@@ -321,6 +329,7 @@
 \end{frame}
 
 \begin{frame}[fragile]{Premier modèle : deux tâches périodiques}
+    \small
     Un serveur lance une sauvegarde 4 heures après la fin de la précédente (durée 0,5 h) et une rotation des journaux 3 heures après la fin de la précédente (durée 0,25 h).
 
 \begin{lstlisting}
@@ -344,7 +353,9 @@ run(sim, 10.0)   # execute la simulation sur l'horizon [0, 10]
 \end{frame}
 
 \begin{frame}{Deux tâches périodiques : la trajectoire}
+    \scriptsize
     \begin{center}
+\resizebox{\ifdim\width>\linewidth\linewidth\else\width\fi}{!}{%
     \begin{tikzpicture}[x=1.2cm]
         \draw[axe] (0,0) -- (10.6,0) node[right, font=\footnotesize] {$t$ (h)};
         \foreach \x in {0,1,...,10} {
@@ -367,7 +378,8 @@ run(sim, 10.0)   # execute la simulation sur l'horizon [0, 10]
             \node[above, font=\tiny, rotate=60, anchor=south west, inner sep=1pt] at (\x,1.02) {\l};
         }
         \draw[dashed, briqueChaine] (10,-0.1) -- (10,2.6) node[above, font=\scriptsize] {\texttt{run(sim, 10.0)}};
-    \end{tikzpicture}
+    \end{tikzpicture}%
+}
     \end{center}
 
     \medskip
@@ -431,6 +443,7 @@ run(sim, 10.0)   # execute la simulation sur l'horizon [0, 10]
 \end{frame}
 
 \begin{frame}[fragile]{La file $M/M/1$ : le client}
+    \footnotesize
     Reprenons le serveur web à un seul fil d'exécution du chapitre 2. Le serveur est une ressource de capacité 1, \texttt{Resource(sim, 1)} ; les ressources sont étudiées en détail au chapitre 4.
 
 \begin{lstlisting}
@@ -456,7 +469,8 @@ end
 \end{frame}
 
 \begin{frame}[fragile]{La file $M/M/1$ : la source et le lancement}
-\begin{lstlisting}
+    \scriptsize
+\begin{lstlisting}[basicstyle=\ttfamily\fontsize{7.4}{8.6}\selectfont]
 @resumable function source_mm1(sim::Environment, serveur::Resource,
                                lambda::Float64, mu::Float64,
                                attentes::Vector{Float64}, flux_arr, flux_srv)
@@ -564,6 +578,7 @@ end
 \end{frame}
 
 \begin{frame}{Signaux partagés : \texttt{Event}, \texttt{succeed} et \texttt{fail}}
+    \small
     Un objet {\blue \texttt{ev = Event(sim)}} est un signal pur : il ne représente ni un délai ni une ressource.
 
     \medskip
@@ -585,9 +600,10 @@ end
 \end{frame}
 
 \begin{frame}[fragile]{Une barrière : attendre la base de données}
+    \scriptsize
     Trois serveurs démarrent, mais ne peuvent accepter de trafic avant la fin d'une migration du schéma de la base de données.
 
-\begin{lstlisting}
+\begin{lstlisting}[basicstyle=\ttfamily\fontsize{6.4}{7.4}\selectfont]
 @resumable function serveur_au_demarrage(sim::Environment, id::Int, pret::Event)
     @printf("[t = %4.1f s] serveur %d attend la base de donnees\n", now(sim), id)
     version = @yield pret                  # valeur transmise par succeed
@@ -610,6 +626,7 @@ run(sim)
 \end{frame}
 
 \begin{frame}{Une barrière : la trajectoire}
+    \footnotesize
     \begin{center}
     \begin{tikzpicture}[x=0.75cm]
         \draw[axe] (0,0) -- (14.6,0) node[right, font=\footnotesize] {$t$ (s)};
@@ -639,11 +656,13 @@ run(sim)
 \end{frame}
 
 \begin{frame}{Algèbre d'événements : \texttt{\&} et \texttt{|}}
+    \footnotesize
     Deux événements quelconques $e_1$ et $e_2$, réalisés aux dates $t_1$ et $t_2$, se combinent en un nouvel événement.
 
     \medskip
 
     \begin{center}
+\resizebox{\ifdim\width>\linewidth\linewidth\else\width\fi}{!}{%
     \begin{tikzpicture}
         \node[boite] (a1) at (0, 0.55) {$e_1$ (date $t_1$)};
         \node[boite] (a2) at (0, -0.55) {$e_2$ (date $t_2$)};
@@ -659,7 +678,8 @@ run(sim)
         \draw[fleche] (b1) -- (or);
         \draw[fleche] (b2) -- (or);
         \draw[fleche] (or) -- (oor);
-    \end{tikzpicture}
+    \end{tikzpicture}%
+}
     \end{center}
 
     \medskip
@@ -675,6 +695,7 @@ run(sim)
 \end{frame}
 
 \begin{frame}{Le piège de la valeur renvoyée}
+    \small
     Que vaut \texttt{res} après \texttt{res = @yield (e1 | e2)} ?
 
     \medskip
@@ -707,6 +728,7 @@ run(sim)
 \end{frame}
 
 \begin{frame}[fragile]{Fan-out et requête couverte : le code}
+    \small
 \begin{lstlisting}
 @resumable function appel_service(sim::Environment, latence::Float64)
     @yield timeout(sim, latence)
@@ -785,6 +807,7 @@ end
 \end{frame}
 
 \begin{frame}{Fan-out et requête couverte : exemple numérique}
+    \footnotesize
     Calcul des quantiles : $z_{0{,}5} = 0$, $z_{0{,}99} = 2{,}326$ ; pour le maximum, $z_{\sqrt{0{,}5}} = 0{,}545$ et $z_{\sqrt{0{,}99}} = 2{,}575$ ; pour le minimum, $z_{1 - \sqrt{0{,}5}} = -0{,}545$ et $z_{0{,}9} = 1{,}282$.
 
     \medskip
@@ -1015,6 +1038,7 @@ end
 
 \begin{frame}{Exemple : le déroulement}
     \begin{center}
+\resizebox{\ifdim\width>\linewidth\linewidth\else\width\fi}{!}{%
     \begin{tikzpicture}[x=1.3cm]
         \draw[axe] (0,0) -- (8.6,0) node[right, font=\footnotesize] {$t$};
         \foreach \x in {0,1,...,8} {
@@ -1035,7 +1059,8 @@ end
         \node[right, font=\scriptsize] at (9.95,2.4) {en traitement};
         \draw[attente] (9.4,1.6) rectangle (9.9,2.0);
         \node[right, font=\scriptsize] at (9.95,1.8) {en file};
-    \end{tikzpicture}
+    \end{tikzpicture}%
+}
     \end{center}
 
     \begin{itemize}
@@ -1048,11 +1073,13 @@ end
 \end{frame}
 
 \begin{frame}{Exemple : sans \texttt{cancel}}
+    \footnotesize
     Retirons la ligne \texttt{cancel(serveurs, req)} et relançons le même scénario.
 
     \medskip
 
     \begin{center}
+\resizebox{\ifdim\width>\linewidth\linewidth\else\width\fi}{!}{%
     \begin{tikzpicture}[x=1.3cm]
         \draw[axe] (0,0) -- (8.6,0) node[right, font=\footnotesize] {$t$};
         \foreach \x in {0,1,...,8} {
@@ -1071,7 +1098,8 @@ end
         \draw[fill=briqueChaine!60, draw=briqueChaine] (6,0.4) rectangle (8.4,0.8);
         \node[font=\bfseries, briqueChaine] at (5,0.6) {$\times$};
         \node[right, font=\scriptsize, briqueChaine] at (8.7,0.6) {serveur détenu par le fantôme};
-    \end{tikzpicture}
+    \end{tikzpicture}%
+}
     \end{center}
 
     \begin{itemize}
@@ -1090,6 +1118,7 @@ end
 % =====================================================================
 
 \begin{frame}{Moyennes pondérées par le temps}
+    \footnotesize
     Le nombre de serveurs occupés et la longueur de la file sont des fonctions {\blue en escalier} du temps : elles ne changent qu'aux instants d'événements $t_0 < t_1 < t_2 < \dots$
 
     \medskip
@@ -1115,7 +1144,8 @@ end
 \end{frame}
 
 \begin{frame}[fragile]{Un intégrateur fait main}
-\begin{lstlisting}
+    \scriptsize
+\begin{lstlisting}[basicstyle=\ttfamily\fontsize{7.0}{8.1}\selectfont]
 mutable struct Integrateur
     t_debut::Float64
     t_dernier::Float64
@@ -1169,6 +1199,7 @@ end
     Reprenons les quatre requêtes et les deux serveurs, sur $[0, 8]$.
 
     \begin{center}
+\resizebox{\ifdim\width>\linewidth\linewidth\else\width\fi}{!}{%
     \begin{tikzpicture}[x=0.72cm, y=0.62cm]
         % serveurs occupes
         \begin{scope}
@@ -1198,7 +1229,8 @@ end
             \node[font=\scriptsize] at (3.5,1) {$2$};
             \node[font=\scriptsize] at (4.5,0.5) {$1$};
         \end{scope}
-    \end{tikzpicture}
+    \end{tikzpicture}%
+}
     \end{center}
 
     \begin{itemize}
@@ -1209,6 +1241,7 @@ end
 \end{frame}
 
 \begin{frame}{Exemple (suite) : l'intégrateur de la file}
+    \small
     Suivons les appels à \texttt{maj!} pour la longueur de la file.
 
     \medskip
@@ -1239,7 +1272,8 @@ end
 \end{frame}
 
 \begin{frame}[fragile]{Le service web complet : arrivée et attente}
-\begin{lstlisting}
+    \scriptsize
+\begin{lstlisting}[basicstyle=\ttfamily\fontsize{6.4}{7.4}\selectfont]
 @resumable function requete(sim::Environment, serveurs::Resource, st::StatsWeb,
                             flux::NamedTuple, B_max::Int, patience_moy::Float64,
                             loi_service::Distribution)
@@ -1262,7 +1296,8 @@ end
 \end{frame}
 
 \begin{frame}[fragile]{Le service web complet : issue de l'attente}
-\begin{lstlisting}
+    \scriptsize
+\begin{lstlisting}[basicstyle=\ttfamily\fontsize{7.4}{8.6}\selectfont]
     if state(req) == ConcurrentSim.idle              # expiration avant d'etre servi
         cancel(serveurs, req)
         st.expirations += 1
@@ -1335,6 +1370,7 @@ end
             La figure montre $\bar{L}_q(t)$, la moyenne temporelle de la file sur $[0, t]$, au fil de la simulation.
         \end{column}
         \begin{column}{0.58\textwidth}
+\resizebox{\ifdim\width>\linewidth\linewidth\else\width\fi}{!}{%
             \begin{tikzpicture}
                 \begin{axis}[
                     width=8.6cm, height=5.6cm,
@@ -1352,7 +1388,8 @@ end
                     \addplot[thick, dashed, briqueChaine] coordinates {(0,2.5888) (50,2.5888)};
                     \addlegendentry{Erlang C : $2{,}589$}
                 \end{axis}
-            \end{tikzpicture}
+            \end{tikzpicture}%
+}
         \end{column}
     \end{columns}
 
@@ -1387,6 +1424,7 @@ end
 \end{frame}
 
 \begin{frame}{Surcharge : résultats et bilan de flux}
+    \small
     Avec un délai d'expiration moyen de $2$ et un contrôle d'admission à $B_{\max} = 5$, sur un horizon de $50\,000$ ($179\,410$ arrivées) :
 
     \medskip
@@ -1418,6 +1456,7 @@ end
 \end{frame}
 
 \begin{frame}{À retenir}
+    \footnotesize
     \begin{itemize}
         \item \texttt{ConcurrentSim.jl} unifie délais, signaux, processus et requêtes sous le type \texttt{AbstractEvent}, dont l'état suit le cycle \texttt{idle} $\to$ \texttt{scheduled} $\to$ \texttt{processed}.
         \item L'échéancier ordonne les événements par date, puis par priorité décroissante, puis par ordre de planification.
@@ -1434,6 +1473,7 @@ end
 \end{frame}
 
 \begin{frame}{Pour aller plus loin}
+    \small
     Dans le cours :
     \begin{itemize}
         \item notes de cours, chapitre 3, et ses exercices : protocole avec accusé de réception et retransmission, modèle d'Erlang-A, requête couverte différée, test de l'intégrateur ;
@@ -1483,6 +1523,7 @@ end
 
 \begin{frame}
     \suppframetitle{Erlang-A : sensibilité au délai d'expiration}
+    \footnotesize
     $\lambda = 12$, $\mu = 3$, $c = 3$, donc $\lambda / (c\mu) = 4/3$ ; horizon $10\,000$ (exercice corrigé du notebook).
 
     \medskip

@@ -352,6 +352,7 @@ end
 \end{frame}
 
 \begin{frame}{L'autoscaler : une règle de suivi de cible}
+    \small
     Toutes les 30~s, l'autoscaler observe le nombre $n$ de requêtes présentes (en attente ou en service) et calcule
     \[
         {\red \text{voulu} = \min\bigl\{16,\ \max\{2,\ \lceil n / \text{cible} \rceil\}\bigr\}}.
@@ -656,6 +657,7 @@ end
 \end{frame}
 
 \begin{frame}{Lecture 3 : les différences appariées}
+    \small
     Avec CRN, on compare deux politiques par les différences $D_r = C_r^{(A)} - C_r^{(B)}$, fenêtre par fenêtre :
     \[
         {\red \bar D \pm t_{R-1,\,0{,}975}\, \frac{S_D}{\sqrt{R}}}, \qquad t_{19,\,0{,}975} = 2{,}093 .
@@ -684,6 +686,7 @@ end
 \end{frame}
 
 \begin{frame}{Décision, limites et suite}
+    \small
     \textbf{Recommandation.} Un autoscaler plutôt qu'une grappe fixe : environ 6~\$ de moins par fenêtre, à qualité de service comparable. Le réglage de la cible entre 0,6 et 0,8 n'est pas encore départagé.
 
     \mbox{}
@@ -947,6 +950,7 @@ end
 
 \begin{frame}
     \suppframetitle{Vélos en libre-service : le système}
+    \footnotesize
     Un réseau de $S$ stations ; la station $s$ a $C_s$ bornes et $v_{s,0}$ vélos au départ.
 
     \mbox{}
@@ -969,6 +973,7 @@ end
 
 \begin{frame}
     \suppframetitle{Vélos en libre-service : optimisation par SAA}
+    \small
     On choisit les cibles $\bm{\tau}$ en minimisant la moyenne du taux d'insatisfaction sur $N = 40$ scénarios {\blue fixés} (sous-flux 1 à $N$), rejoués à l'identique pour chaque $\bm{\tau}$ évalué : c'est la méthode SAA du chapitre 15, avec CRN.
 
     \mbox{}

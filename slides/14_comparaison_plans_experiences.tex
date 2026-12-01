@@ -66,6 +66,7 @@
 
 \begin{frame}{Le fil rouge : un service web en grappe}
     \begin{center}
+\resizebox{\ifdim\width>\linewidth\linewidth\else\width\fi}{!}{%
     \begin{tikzpicture}[>=Stealth, font=\footnotesize]
         \node (src) at (0, 0) {requêtes};
         \node[boite, fill=bleuUni!10] (rep) at (3.4, 0) {répartiteur};
@@ -81,7 +82,8 @@
         \node[anchor=west, align=left] at (9.3, -0.55) {échec (prob.\ $1 - p$) :\\base de données, $4$~ms en moyenne};
         \node[below=0.15cm of rep, align=center, font=\scriptsize] {aléatoire, tourniquet\\ou file la plus courte};
         \node[font=\scriptsize] at (6.9, 1.75) {$c$ serveurs, une file chacun};
-    \end{tikzpicture}
+    \end{tikzpicture}%
+}
     \end{center}
     \begin{itemize}
         \item Arrivées de Poisson de taux $\lambda = 0{,}8$ requête/ms pendant $T = 2000$~ms.
@@ -136,7 +138,8 @@ end
 \end{frame}
 
 \begin{frame}[fragile]{Le simulateur : le répartiteur}
-\begin{lstlisting}
+    \scriptsize
+\begin{lstlisting}[basicstyle=\ttfamily\fontsize{7.4}{8.6}\selectfont]
 @resumable function repartiteur(sim::Simulation, serveurs, cfg::Config,
                                 lambda::Float64, horizon::Float64, flux,
                                 reponses::Vector{Float64})
@@ -417,6 +420,7 @@ YB_crn = [simuler_service(B, rejouer(flux_A[r])) for r in 1:R]   # CRN
 \section{Comparer $k$ configurations}
 
 \begin{frame}{Plusieurs intervalles à la fois}
+    \small
     Avec $k \ge 3$ configurations, on construit plusieurs intervalles : par exemple les $k - 1$ différences avec une configuration de référence.
 
     \medskip
@@ -759,7 +763,8 @@ YB_crn = [simuler_service(B, rejouer(flux_A[r])) for r in 1:R]   # CRN
 \end{frame}
 
 \begin{frame}[fragile]{Rinott en Julia}
-\begin{lstlisting}
+    \scriptsize
+\begin{lstlisting}[basicstyle=\ttfamily\fontsize{7.0}{8.1}\selectfont]
 function rinott(configs, n0::Int, delta::Float64, h::Float64; germe::Int = 2028)
     k = length(configs)
     flux = quadruplets(MRG32k3aGen(germe), k)   # un quadruplet par système
@@ -844,6 +849,7 @@ res = rinott(configs, 15, 0.25, 3.477)      # h(5, 15, 0,95) lu dans la table
         \end{column}
         \begin{column}{0.48\textwidth}
             \centering
+\resizebox{\ifdim\width>\linewidth\linewidth\else\width\fi}{!}{%
             \begin{tikzpicture}[font=\scriptsize, >=Stealth,
                 som/.style={circle, fill=bleuUni, inner sep=1.5pt}]
                 \def\dx{1.5} \def\dy{0.85}
@@ -865,7 +871,8 @@ res = rinott(configs, 15, 0.25, 3.477)      # h(5, 15, 0,95) lu dans la table
                 \draw[->] (0, -0.75) -- node[below] {$x_1$ : serveurs} (3.0, -0.75);
                 \draw[->] (-1.0, 0) -- node[left, align=right] {$x_3$ :\\cache} (-1.0, 2.5);
                 \draw[->] (3.55, -0.2) -- node[below right=-2pt] {$x_2$ : politique} (3.55+\dx, -0.2+\dy);
-            \end{tikzpicture}
+            \end{tikzpicture}%
+}
         \end{column}
     \end{columns}
 \end{frame}
@@ -896,6 +903,7 @@ res = rinott(configs, 15, 0.25, 3.477)      # h(5, 15, 0,95) lu dans la table
 \end{frame}
 
 \begin{frame}{Effets principaux et interactions}
+    \small
     \begin{definition}[Effets principaux et interactions]
         Avec $x_{mj}$ le niveau du facteur $j$ au point $m$ et $\bar{Y}_m$ la réponse moyenne au point $m$ :
         \begin{itemize}
@@ -934,6 +942,7 @@ res = rinott(configs, 15, 0.25, 3.477)      # h(5, 15, 0,95) lu dans la table
 \end{frame}
 
 \begin{frame}{Exemple : l'interaction serveurs $\times$ politique}
+    \small
     L'interaction $\hat{e}_{12}$ compare l'effet de $x_1$ aux deux niveaux de $x_2$ (en moyenne sur $x_3$) :
     \[
         \hat{e}_{12} = \frac{1}{2} \Bigl[ \underbrace{\tfrac{-3{,}04 - 0{,}64}{2}}_{\text{effet de } x_1 \text{ avec JSQ}} - \underbrace{\tfrac{-6{,}89 - 1{,}36}{2}}_{\text{effet de } x_1 \text{ avec aléatoire}} \Bigr] = \frac{-1{,}84 + 4{,}12}{2} = {\red +1{,}14 \text{ ms}}.
@@ -1051,6 +1060,7 @@ res = rinott(configs, 15, 0.25, 3.477)      # h(5, 15, 0,95) lu dans la table
         \item Pour les CRN, chaque tâche travaille sur une {\blue copie rembobinée} du flux de sa réplication.
     \end{enumerate}
     \begin{center}
+\resizebox{\ifdim\width>\linewidth\linewidth\else\width\fi}{!}{%
     \begin{tikzpicture}[font=\scriptsize, >=Stealth]
         \node[boite, fill=bleuUni!10] (gen) at (0, 0) {\texttt{MRG32k3aGen(2030)}};
         \foreach \r/\x/\l in {1/3.6/{$r = 1$}, 2/5.6/{$r = 2$}, 3/9.0/{$r = R$}} {
@@ -1063,7 +1073,8 @@ res = rinott(configs, 15, 0.25, 3.477)      # h(5, 15, 0,95) lu dans la table
         \node at (7.3, -0.85) {$\cdots$};
         \draw[->, thick] (gen) -- node[above] {en série} (f1);
         \node[anchor=west] at (10.2, -0.85) {8 points : 8 copies du même flux};
-    \end{tikzpicture}
+    \end{tikzpicture}%
+}
     \end{center}
 \end{frame}
 
@@ -1139,6 +1150,7 @@ mean(e1), quantile(TDist(R - 1), 0.975) * std(e1) / sqrt(R)
 
 \begin{frame}
     \suppframetitle{Kim et Nelson : la région de continuation}
+    \footnotesize
     \begin{center}
     \begin{tikzpicture}[scale=0.92, >=Stealth, font=\footnotesize]
         \draw[->, thick] (0, 0) -- (8.5, 0) node[right] {réplication $r$};
@@ -1260,6 +1272,7 @@ mean(e1), quantile(TDist(R - 1), 0.975) * std(e1) / sqrt(R)
 
 \begin{frame}
     \suppframetitle{Exemple d'origine : atelier de fabrication}
+    \small
     Les mêmes outils s'appliquent à un atelier à deux étapes :
     \begin{itemize}
         \item les pièces arrivent selon un processus de Poisson (4 pièces/h) ;

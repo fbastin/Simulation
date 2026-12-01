@@ -67,6 +67,7 @@
         \end{column}
         \begin{column}{0.5\textwidth}
             \centering
+\begingroup\shorthandoff{;:!?}\resizebox{\ifdim\width>\linewidth\linewidth\else\width\fi}{!}{%
             \begin{tikzpicture}\shorthandoff{;:!?}%
                 \begin{loglogaxis}[cours, width=7.2cm, height=4.6cm,
                     xlabel={nombre de réplications $R$}, ylabel={erreur-type},
@@ -83,7 +84,8 @@
                     \node[font=\scriptsize, anchor=south west] at (axis cs:600,0.056) {$R = 600$};
                     \node[font=\scriptsize, anchor=south east] at (axis cs:60000,0.0062) {$R = 60\,000$};
                 \end{loglogaxis}
-            \end{tikzpicture}
+            \end{tikzpicture}%
+}\endgroup
         \end{column}
     \end{columns}
 

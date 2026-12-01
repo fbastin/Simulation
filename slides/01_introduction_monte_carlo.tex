@@ -503,6 +503,7 @@
 
 \begin{frame}{Que signifie « 95\,\% » ?}
     \begin{center}
+\resizebox{\ifdim\width>\linewidth\linewidth\else\width\fi}{!}{%
     \begin{tikzpicture}[x=0.31cm, y=11.5cm]
         \draw[black, dashed] (0,0) -- (41,0);
         \node[left, font=\scriptsize] at (0,0) {$\pi$};
@@ -548,7 +549,8 @@
         \draw[blue] (40,-0.0469) -- (40,0.0957); \fill[blue] (40,0.0244) circle (0.7pt);
         \node[font=\scriptsize, anchor=west] at (42,0.12) {\textcolor{blue}{---} contient $\pi$};
         \node[font=\scriptsize, anchor=west] at (42,0.07) {\textcolor{red}{---} ne contient pas $\pi$};
-    \end{tikzpicture}
+    \end{tikzpicture}%
+}
     \end{center}
 
     \vspace{-2mm}
@@ -630,6 +632,7 @@
     \begin{columns}[c]
         \begin{column}{0.52\textwidth}
             \centering
+\begingroup\shorthandoff{;:!?}\resizebox{\ifdim\width>\linewidth\linewidth\else\width\fi}{!}{%
             \begin{tikzpicture}\shorthandoff{;:!?}%
                 \begin{loglogaxis}[cours, width=7.6cm, height=5.8cm,
                     xmin=10, xmax=1e8, ymin=1e-8, ymax=1,
@@ -641,7 +644,8 @@
                     \addplot[gray, domain=10:1e8, samples=2] {x^(-0.125)} node[pos=0.8, above, font=\scriptsize, inner sep=2pt] {$d=16$};
                     \addplot[red, very thick, domain=10:1e8, samples=2] {x^(-0.5)} node[pos=0.8, below left, font=\scriptsize, inner sep=1pt] {Monte-Carlo};
                 \end{loglogaxis}
-            \end{tikzpicture}
+            \end{tikzpicture}%
+}\endgroup
         \end{column}
         \begin{column}{0.47\textwidth}
             Une quadrature d'ordre $k$ sur une grille de $n$ points de $\R^d$ a une erreur en {\red $\mathcal{O}(n^{-k/d})$}.
@@ -777,6 +781,7 @@ rand(a, 5) == rand(b, 5)        # true : meme germe, meme suite
 \end{frame}
 
 \begin{frame}[fragile]{Flux et lois : un premier programme}
+    \footnotesize
 \begin{lstlisting}
 using RandomDataStreams, Distributions, Statistics
 
@@ -801,6 +806,7 @@ println("Moyenne empirique : ", mean(echantillon))
 \end{frame}
 
 \begin{frame}{Moyenne et variance en une seule passe}
+    \small
     Pour $n = 10^7$ réplications, on ne veut pas stocker les $Y_i$. La {\blue récurrence de Welford} met à jour la moyenne $M_i$ et la somme des carrés des écarts $Q_i$ à chaque observation $y_i$ :
     \[
         {\red M_i = M_{i-1} + \frac{y_i - M_{i-1}}{i}, \qquad Q_i = Q_{i-1} + (y_i - M_{i-1})(y_i - M_i)}, \qquad M_0 = Q_0 = 0.
@@ -827,6 +833,7 @@ println("Moyenne empirique : ", mean(echantillon))
 \end{frame}
 
 \begin{frame}[fragile]{Un estimateur de Monte-Carlo générique}
+    \footnotesize
 \begin{lstlisting}
 function estimer_mc(f_sim::F, rng::AbstractRNG, n::Int;
                     niveau::Float64=0.95) where {F<:Function}
@@ -920,14 +927,15 @@ println("Estimation de pi : ", round(res_pi.moyenne, digits=5),
                 {\red R(t_0) = \sum_{j=k}^{n} \binom{n}{j} p^j (1-p)^{n-j}.}
             \]
             Pour $n = 5$, $k = 3$, $p = 0{,}7022$ :
-            \[
+            {\footnotesize\[
                 R(1000) = \underbrace{0{,}3071}_{j=3} + \underbrace{0{,}3620}_{j=4} + \underbrace{0{,}1707}_{j=5} = 0{,}8398.
-            \]
+            \]}
 
             La réplication améliore la fiabilité tant que $p > 1/2$, soit ici jusqu'à $t \approx 1570$ heures ; au-delà, elle la dégrade.
         \end{column}
         \begin{column}{0.48\textwidth}
             \centering
+\begingroup\shorthandoff{;:!?}\resizebox{\ifdim\width>\linewidth\linewidth\else\width\fi}{!}{%
             \begin{tikzpicture}\shorthandoff{;:!?}%
                 \begin{axis}[cours, width=7.3cm, height=5.6cm,
                     xmin=0, xmax=4, ymin=0, ymax=1.05,
@@ -940,7 +948,8 @@ println("Estimation de pi : ", round(res_pi.moyenne, digits=5),
                     \addlegendentry{un seul disque}
                     \addplot[only marks, mark=*, red, mark size=1.6pt] coordinates {(1,0.8398)};
                 \end{axis}
-            \end{tikzpicture}
+            \end{tikzpicture}%
+}\endgroup
         \end{column}
     \end{columns}
 \end{frame}
@@ -969,6 +978,7 @@ res = estimer_mc(r -> survit_k_sur_n(r, 5, 3, loi_disque, 1000.0),
 \end{frame}
 
 \begin{frame}[fragile]{Application 3 : collisions dans une table de hachage}
+    \small
     \begin{columns}[c]
         \begin{column}{0.50\textwidth}
             On insère $n$ clés dans une table de $m$ cases. Une bonne fonction de hachage envoie chaque clé dans une case que l'on modélise comme uniforme et indépendante des autres.
@@ -984,6 +994,7 @@ res = estimer_mc(r -> survit_k_sur_n(r, 5, 3, loi_disque, 1000.0),
         \end{column}
         \begin{column}{0.48\textwidth}
             \centering
+\begingroup\shorthandoff{;:!?}\resizebox{\ifdim\width>\linewidth\linewidth\else\width\fi}{!}{%
             \begin{tikzpicture}\shorthandoff{;:!?}%
                 \begin{axis}[cours, width=7.3cm, height=5.6cm,
                     xmin=0, xmax=800, ymin=0, ymax=1.05,
@@ -993,7 +1004,8 @@ res = estimer_mc(r -> survit_k_sur_n(r, 5, 3, loi_disque, 1000.0),
                     \addplot[gray, dashed] coordinates {(256,0) (256,1.05)};
                     \addplot[only marks, mark=*, red, mark size=1.6pt] coordinates {(300,0.4961)};
                 \end{axis}
-            \end{tikzpicture}
+            \end{tikzpicture}%
+}\endgroup
         \end{column}
     \end{columns}
 
@@ -1104,6 +1116,7 @@ end
     \begin{columns}[c]
         \begin{column}{0.54\textwidth}
             \centering
+\begingroup\shorthandoff{;:!?}\resizebox{\ifdim\width>\linewidth\linewidth\else\width\fi}{!}{%
             \begin{tikzpicture}\shorthandoff{;:!?}%
                 \begin{axis}[cours, width=8cm, height=5.6cm,
                     xmin=9.4, xmax=14.9, ymin=0, ymax=0.16,
@@ -1113,7 +1126,8 @@ end
                     \addplot[red, thick] coordinates {(10.986,0) (10.986,0.16)};
                     \node[red, font=\scriptsize, anchor=west] at (axis cs:11.05,0.152) {$\E[C_n] = 10\,986$};
                 \end{axis}
-            \end{tikzpicture}
+            \end{tikzpicture}%
+}\endgroup
         \end{column}
         \begin{column}{0.45\textwidth}
             $5000$ tris d'un tableau déjà trié de $1000$ éléments.
@@ -1170,6 +1184,7 @@ end
 \end{frame}
 
 \begin{frame}[fragile]{Réseau en pont : la simulation}
+    \footnotesize
 \begin{lstlisting}
 function duree_vie_pont(rng::AbstractRNG, lois::NTuple{5, ContinuousUnivariateDistribution})
     x1 = rand(rng, lois[1]);  x2 = rand(rng, lois[2]);  x3 = rand(rng, lois[3])
@@ -1196,10 +1211,10 @@ res_r900 = estimer_mc(r -> duree_vie_pont(r, lois_pont) > 900.0 ? 1.0 : 0.0, rng
     \begin{columns}[c]
         \begin{column}{0.52\textwidth}
             À un instant $t$ fixé, la fiabilité se calcule en conditionnant sur l'état du lien 3. Avec $p_k = \Prob(X_k > t)$ :
-            \begin{align*}
+            {\footnotesize\begin{align*}
                 R(t) = {} & p_3\,\bigl[1 - (1-p_1)(1-p_2)\bigr]\bigl[1 - (1-p_4)(1-p_5)\bigr] \\
                 & + (1-p_3)\,\bigl[1 - (1 - p_1 p_4)(1 - p_2 p_5)\bigr].
-            \end{align*}
+            \end{align*}}
 
             Pour $t = 900$ heures : $R(900) = 0{,}4794$, qui est bien dans l'intervalle simulé $[0{,}4780 \,;\, 0{,}4824]$.
 
@@ -1209,6 +1224,7 @@ res_r900 = estimer_mc(r -> duree_vie_pont(r, lois_pont) > 900.0 ? 1.0 : 0.0, rng
         \end{column}
         \begin{column}{0.46\textwidth}
             \centering
+\begingroup\shorthandoff{;:!?}\resizebox{\ifdim\width>\linewidth\linewidth\else\width\fi}{!}{%
             \begin{tikzpicture}\shorthandoff{;:!?}%
                 \begin{axis}[cours, width=7.1cm, height=5.6cm,
                     xmin=0, xmax=2, ymin=0, ymax=1.05,
@@ -1218,7 +1234,8 @@ res_r900 = estimer_mc(r -> duree_vie_pont(r, lois_pont) > 900.0 ? 1.0 : 0.0, rng
                     \addplot[only marks, mark=*, red, mark size=1.6pt] coordinates {(0.9,0.4802)};
                     \node[red, font=\scriptsize, anchor=west] at (axis cs:0.95,0.52) {Monte-Carlo, $t = 900$};
                 \end{axis}
-            \end{tikzpicture}
+            \end{tikzpicture}%
+}\endgroup
         \end{column}
     \end{columns}
 \end{frame}

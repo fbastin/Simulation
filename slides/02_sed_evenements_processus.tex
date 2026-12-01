@@ -700,6 +700,7 @@ Base.isless(e1::Evenement, e2::Evenement) =
 \end{frame}
 
 \begin{frame}{Exemple à la main : la relation de Little}
+    \footnotesize
     \begin{center}
     \begin{tikzpicture}[x=1.05cm, y=0.36cm]
         \draw[fleche] (0,0) -- (10.8,0) node[right, font=\footnotesize] {$t$};
@@ -808,6 +809,7 @@ Base.isless(e1::Evenement, e2::Evenement) =
 \end{frame}
 
 \begin{frame}[fragile]{Code Julia : sources d'aléa, état et échéancier}
+    \scriptsize
     Avec le type \texttt{Evenement} et son ordre $(t_e, \mathrm{id}_e)$ déjà définis, la fonction \texttt{simuler\_mm1\_evenements(lambda, mu, T\_max; seed=42)} commence ainsi :
 
 \begin{lstlisting}
@@ -943,6 +945,7 @@ Wq_est = somme_wq / nb_servis
 \end{frame}
 
 \begin{frame}[fragile]{La convergence est lente}
+    \small
     Estimation $\bar{L}(T)$ en fonction de l'horizon $T$, pour quatre germes différents :
 
     \begin{center}
@@ -1056,6 +1059,7 @@ Wq_est = somme_wq / nb_servis
 \end{frame}
 
 \begin{frame}[fragile]{Une première fonction résumable}
+    \footnotesize
 \begin{lstlisting}
 using ResumableFunctions
 
@@ -1103,6 +1107,7 @@ println("Appel 3 : ", gen())   # affiche 17.5
 \end{frame}
 
 \begin{frame}[fragile]{La machine à états équivalente}
+    \footnotesize
     Équivalent conceptuel, écrit à la main, de ce que la macro génère pour \texttt{chronometre\_etapes} :
 
 \begin{lstlisting}
@@ -1244,6 +1249,7 @@ end
 \end{frame}
 
 \begin{frame}{Pour aller plus loin}
+    \footnotesize
     \begin{itemize}
         \item Notes de cours, chapitre 2 : listing complet du simulateur $M/M/1$, code de la file calendrier, exercices.
         \item Notebook \texttt{02\_sed\_mm1\_resumable.ipynb} : validation du serveur $M/M/1$, banc d'essai des échéanciers, machine à états de \texttt{@resumable}, grappe $M/M/c/K$ avec rejets.

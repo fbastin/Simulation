@@ -1254,7 +1254,8 @@ $\lambda^* \times \lambda(t)/\lambda^* = \lambda(t)$. Démonstration : annexe du
 \end{frame}
 
 \begin{frame}[fragile]{L'amincissement dans \texttt{ConcurrentSim.jl} : la source}
-\begin{lstlisting}
+    \scriptsize
+\begin{lstlisting}[basicstyle=\ttfamily\fontsize{7.0}{8.1}\selectfont]
 taux_web(t) = 20.0 + 15.0 * sin(2pi * (t / 60 - 8) / 24)   # requêtes par minute
 const LAMBDA_MAX_WEB = 35.0                                   # majorant exact
 
@@ -1277,7 +1278,8 @@ end
 \end{frame}
 
 \begin{frame}[fragile]{La requête et la journée simulée}
-\begin{lstlisting}
+    \scriptsize
+\begin{lstlisting}[basicstyle=\ttfamily\fontsize{7.0}{8.1}\selectfont]
 @resumable function requete_web(sim::Simulation, serveurs::Resource, rng_srv,
                                 attentes::Vector{Vector{Float64}})
     t_arr = now(sim)
@@ -1568,7 +1570,8 @@ Sur $200$ journées simulées avec $4$ médecins (durée des soins $\mathrm{Gamm
 
 \begin{frame}[fragile]
 \suppframetitle{Arrivées aux urgences : la source}
-\begin{lstlisting}
+    \scriptsize
+\begin{lstlisting}[basicstyle=\ttfamily\fontsize{6.4}{7.4}\selectfont]
 taux_urgences(t::Float64) = 10.0 + 8.0 * sin(2 * pi * (t - 8.0) / 24.0)
 const LAMBDA_MAX = 18.0                    # borne supérieure exacte du taux
 
