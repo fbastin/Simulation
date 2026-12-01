@@ -1,6 +1,5 @@
 \usepackage[utf8]{inputenc}
 \usepackage[T1]{fontenc}
-\usepackage{lmodern}
 \usepackage[french]{babel}
 \usepackage{amsmath,amssymb,mathtools}
 \usepackage{bm}
@@ -11,10 +10,17 @@
 \usepackage{tikz}
 \usetikzlibrary{arrows.meta,positioning,shapes.geometric,calc}
 
-\usetheme{Madrid}
-\usecolortheme{whale}
-\setbeamertemplate{navigation symbols}{}
+% Présentation commune aux cours de l'auteur (IFT 3515, SP_Introduction) :
+% thème Singapore, numéro de diapositive en pied de page, page titre avec le
+% logo de l'Université de Montréal.
+\usetheme{Singapore}
 \setbeamertemplate{footline}[frame number]
+\setbeamertemplate{navigation symbols}{}
+\setbeamercovered{dynamic}
+\usepackage{times}
+\renewcommand{\ttdefault}{lmtt}   % code en Latin Modern, plus étroit que Courier
+\usepackage{graphicx}
+\graphicspath{{../imgs/}}
 
 \definecolor{bleuUni}{RGB}{0,60,113}
 \definecolor{vertCode}{RGB}{34,139,34}
@@ -23,8 +29,13 @@
 \definecolor{violetMotCle}{RGB}{128,0,128}
 \definecolor{briqueChaine}{RGB}{163,21,21}
 
-\setbeamercolor{structure}{fg=bleuUni}
-\setbeamercolor{palette primary}{bg=bleuUni,fg=white}
+\def\red{\color{red}}
+\def\blue{\color{blue}}
+
+\title[IFT 3245]{IFT 3245 -- Simulation et modèles}
+\author[Fabian Bastin]{Fabian Bastin \\ \url{fabian.bastin@umontreal.ca} \\ Université de Montréal -- CIRRELT -- IVADO}
+\date{}
+\titlegraphic{\vspace{-0.5cm}\includegraphics[scale=0.2]{udem.png}}
 
 \lstdefinelanguage{Julia}{
     morekeywords=[1]{abstract,break,case,catch,const,continue,do,else,elseif,end,export,false,for,function,immutable,import,importall,if,in,macro,module,mutable,otherwise,quote,return,switch,true,try,type,typealias,using,while,struct,where,begin,let,local,global},
@@ -55,7 +66,7 @@
     tabsize=4
 }
 
-% Environnements absents de beamer (utilises dans les semaines 13 et 14)
+% Environnements absents de beamer (utilises dans les chapitres 14 et 15)
 \newtheorem{theoreme}{Théorème}
 \newtheorem{proposition}{Proposition}
 

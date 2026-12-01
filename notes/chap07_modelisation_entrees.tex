@@ -3,7 +3,7 @@
 
 Les chapitres~\ref{chap:rng} et~\ref{chap:variables_processus} nous ont appris à générer des variables et des processus aléatoires selon n'importe quelle loi spécifiée. Une question précède pourtant l'écriture du code : \textbf{quelles lois et quels paramètres choisir pour représenter fidèlement le système réel ?}
 
-Cette discipline, la \emph{modélisation des entrées} (\emph{input modeling}), fait le pont entre les données observées et le modèle exécuté par \texttt{ConcurrentSim.jl}. Notre fil rouge est le \textbf{journal d'accès d'un service web} : chaque ligne contient l'horodatage d'une requête et sa latence côté serveur. C'est la situation typique d'un informaticien : les données existent, en grande quantité, mais elles sont arrondies, non stationnaires et parfois censurées. Le notebook de la semaine~7 reprend toutes les analyses de ce chapitre sur un journal synthétique d'une journée (environ 86\,000 requêtes).
+Cette discipline, la \emph{modélisation des entrées} (\emph{input modeling}), fait le pont entre les données observées et le modèle exécuté par \texttt{ConcurrentSim.jl}. Notre fil rouge est le \textbf{journal d'accès d'un service web} : chaque ligne contient l'horodatage d'une requête et sa latence côté serveur. C'est la situation typique d'un informaticien : les données existent, en grande quantité, mais elles sont arrondies, non stationnaires et parfois censurées. Le notebook du chapitre~7 reprend toutes les analyses de ce chapitre sur un journal synthétique d'une journée (environ 86\,000 requêtes).
 
 %==============================================================================
 \section{Le principe \emph{Garbage In, Garbage Out} et la collecte de données}
@@ -303,7 +303,7 @@ D, p = pvalue_bootstrap_ks(flux_boot, x, Gamma)
 @printf("Gamma : D_n = %.4f, valeur p bootstrap = %.3f\n", D, p)
 \end{lstlisting}
 
-Le tableau~\ref{tab:resultats_journal} rassemble les résultats obtenus (notebook de la semaine~7).
+Le tableau~\ref{tab:resultats_journal} rassemble les résultats obtenus (notebook du chapitre~7).
 
 \begin{table}[htbp]
 \centering

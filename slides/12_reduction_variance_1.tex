@@ -1,0 +1,246 @@
+\documentclass[usepdftitle=false,aspectratio=169,10pt]{beamer}
+\input{preamble_beamer.tex}
+
+\subtitle{Chapitre 12 : Réduction de la variance (partie 1) --- Antithétiques, contrôles, conditionnement}
+
+\begin{document}
+
+\begin{frame}
+    \titlepage
+\end{frame}
+
+\begin{frame}{Plan de la séance}
+    \begin{enumerate}
+        \item Pourquoi réduire la variance : le critère coût $\times$ variance
+        \item Variables antithétiques : $U \leftrightarrow 1 - U$
+        \item Variables de contrôle : une régression linéaire
+        \item Monte-Carlo conditionnel : remplacer du hasard par un calcul
+        \item Mise en \oe{}uvre : synchroniser les flux dans \texttt{ConcurrentSim.jl}
+    \end{enumerate}
+    \vspace{0.3cm}
+    \begin{block}{Fil rouge}
+        Serveur d'API après redémarrage : attente moyenne des $n = 300$ premières requêtes ($\rho = 0{,}8$).
+    \end{block}
+\end{frame}
+
+\begin{frame}{Pourquoi réduire la variance ?}
+    \begin{itemize}
+        \item Erreur en $\sigma/\sqrt{R}$ : diviser l'erreur par $10$ coûte $100$ fois plus de calcul
+        \item Une TRV est une \textbf{optimisation algorithmique} : même espérance, variance plus faible
+    \end{itemize}
+    \begin{block}{Comparer à budget égal}
+        Variance $v_i$ et coût $c_i$ par réplication. Avec un budget $B$, la variance finale vaut $c_i v_i / B$.
+        \[
+            \mathrm{VRF} = \frac{v_1}{v_2}, \qquad \mathrm{Eff} = \frac{c_1 v_1}{c_2 v_2}
+        \]
+        On mesure le coût avec \texttt{@elapsed} ou \texttt{BenchmarkTools}.
+    \end{block}
+\end{frame}
+
+\begin{frame}{Variables antithétiques : principe}
+    \begin{itemize}
+        \item Paires $(Y^{(1)}, Y^{(2)})$ de même loi, $Z = (Y^{(1)} + Y^{(2)})/2$
+        \[
+            \Var(Z) = \frac{\sigma^2}{2}\big(1 + \Corr(Y^{(1)}, Y^{(2)})\big)
+        \]
+        \item Gain si et seulement si la corrélation est \textbf{négative}
+        \item Construction : $U$ et $1 - U$ ont la même loi ; inversion $F^{-1}(U)$ et $F^{-1}(1 - U)$
+    \end{itemize}
+    \begin{theoreme}[Monotonie]
+        Si $h$ est monotone en chaque coordonnée, $\Cov\big(h(\bm{U}), h(\bm{1} - \bm{U})\big) \le 0$.
+    \end{theoreme}
+    \begin{exampleblock}{Vérification}
+        $h(u) = e^{2u}$ : VRF $= 8{,}5$. $h(u) = (u - 1/2)^2$ (non monotone) : VRF $= 0{,}5$, la méthode \emph{double} la variance.
+    \end{exampleblock}
+\end{frame}
+
+\begin{frame}{Antithétiques dans un simulateur à événements}
+    \begin{itemize}
+        \item Lindley : l'attente croît avec les services, décroît avec les inter-arrivées $\Rightarrow$ monotone
+        \item Deux règles d'implémentation :
+        \begin{enumerate}
+            \item \textbf{Inversion} (\texttt{quantile(loi, u)}) : l'acceptation-rejet consomme un nombre aléatoire d'uniformes
+            \item \textbf{Un flux par source}, uniformes tirées à la création de la requête ; la trajectoire antithétique rejoue le sous-flux (\texttt{reset\_substream!})
+        \end{enumerate}
+    \end{itemize}
+\end{frame}
+
+\begin{frame}[fragile]{Générateur de requêtes synchronisé}
+\begin{lstlisting}
+@resumable function source(sim, srv, n, loi_a, loi_s, fa, fs, anti, attentes, A, S)
+    for _ in 1:n
+        ua, us = rand(fa), rand(fs)          # deux flux, un tirage par requête
+        if anti
+            ua, us = 1 - ua, 1 - us
+        end
+        a, s = quantile(loi_a, ua), quantile(loi_s, us)   # inversion
+        add!(A, a); add!(S, s)                # contrôles : moyennes des entrées
+        @yield timeout(sim, a)
+        @process requete(sim, srv, s, attentes)
+    end
+end
+
+y1 = trajectoire(n, loi_a, loi_s, fa, fs).Y
+reset_substream!(fa); reset_substream!(fs)       # rejouer les mêmes uniformes
+y2 = trajectoire(n, loi_a, loi_s, fa, fs; anti = true).Y
+next_substream!(fa); next_substream!(fs)
+\end{lstlisting}
+\end{frame}
+
+\begin{frame}{Variables de contrôle}
+    \begin{itemize}
+        \item $C$ observée dans la même réplication, d'espérance $\mu_C$ \textbf{connue exactement}
+        \[
+            Y(\beta) = Y - \beta(C - \mu_C), \qquad \beta^* = \frac{\Cov(Y, C)}{\Var(C)}, \qquad \Var(Y(\beta^*)) = \Var(Y)(1 - \rho_{YC}^2)
+        \]
+        \item Intuition : services plus longs que la normale $\Rightarrow$ attente gonflée $\Rightarrow$ on corrige
+        \item Le signe de $\rho_{YC}$ n'a pas d'importance ; surcoût quasi nul
+    \end{itemize}
+    \begin{block}{Plusieurs contrôles = régression linéaire}
+        \texttt{X = hcat(ones(R), C1 .- mu1, C2 .- mu2); coef = X \textbackslash{} Y}\\
+        L'ordonnée à l'origine \texttt{coef[1]} est l'estimateur ; $\mathrm{VRF} \approx 1/(1 - R^2)$.
+    \end{block}
+\end{frame}
+
+\begin{frame}{Piège : l'espérance du contrôle doit être exacte}
+    \begin{itemize}
+        \item Simulation arrêtée à un temps $T$ : la moyenne des inter-arrivées \emph{observées avant $T$} n'a pas exactement pour espérance $1/\lambda$
+    \end{itemize}
+    \begin{center}
+        \begin{tabular}{lccc}
+            \toprule
+            Arrivées & $T = 10$ & $T = 50$ & $T = 300$ \\
+            \midrule
+            Poisson & $1{,}245$ & $1{,}250$ & $1{,}249$ \\
+            Gamma, CV $= 2$ & $\mathbf{1{,}022}$ & $1{,}247$ & $1{,}251$ \\
+            \bottomrule
+        \end{tabular}
+        \\[0.1cm]{\footnotesize (vraie moyenne $1{,}25$ ; $100\,000$ répétitions)}
+    \end{center}
+    \begin{alertblock}{Remèdes}
+        Horizon en \textbf{nombre de requêtes} ; ou contrôle $N(T)$, d'espérance exacte $\lambda T$.\\
+        Estimer $\hat{\beta}$ sur les mêmes données : biais en $1/R$, négligeable (sinon, réplications pilotes).
+    \end{alertblock}
+\end{frame}
+
+\begin{frame}{Résultats sur le serveur d'API}
+    \begin{center}
+        \begin{tabular}{lccc}
+            \toprule
+            Méthode ($600$ trajectoires) & Estimation & Erreur-type & VRF \\
+            \midrule
+            Monte-Carlo & $2{,}860$ & $0{,}056$ & $1$ \\
+            Antithétiques & $2{,}810$ & $0{,}047$ & $1{,}44$ \\
+            Contrôle $\bar{S}$ & $2{,}883$ & $0{,}050$ & $1{,}27$ \\
+            Contrôles $(\bar{S}, \bar{A})$ & $2{,}812$ & $0{,}038$ & $2{,}18$ \\
+            \bottomrule
+        \end{tabular}
+    \end{center}
+    \begin{itemize}
+        \item $\Corr(Y, Y') = -0{,}28$ ; $R^2 = 0{,}54$
+        \item Efficacité mesurée des antithétiques : $1{,}47$ (une paire coûte deux trajectoires)
+        \item Gains modestes : file chargée, réponse très non linéaire. \textbf{Toujours mesurer.}
+    \end{itemize}
+\end{frame}
+
+\begin{frame}{Monte-Carlo conditionnel}
+    \begin{itemize}
+        \item Si $g(Z) = \E[Y \mid Z]$ est calculable exactement, enregistrer $g(Z)$ au lieu de $Y$
+        \item Même espérance, variance plus faible (Rao-Blackwell) :
+        \[
+            \Var(Y) = \E[\Var(Y \mid Z)] + \Var(\E[Y \mid Z])
+        \]
+    \end{itemize}
+    \begin{exampleblock}{$\Prob(W_q > x)$, service exponentiel, FIFO}
+        La requête trouve $k \ge 1$ requêtes présentes : son attente suit $\mathrm{Gamma}(k, 1/\mu)$.\\
+        On enregistre \texttt{ccdf(Gamma(k, 1/mu), x)} au lieu d'un bit $0/1$.\\
+        $\lambda = 0{,}7$ : VRF $= 1{,}4$ pour $x = 6$, $1{,}7$ pour $x = 12$.
+    \end{exampleblock}
+\end{frame}
+
+\begin{frame}[fragile]{Monte-Carlo conditionnel dans \texttt{ConcurrentSim.jl}}
+\begin{lstlisting}
+@resumable function requete_cmc(sim, srv, mu, x, n_sys, fs, brut, cond)
+    t0 = now(sim)
+    k = n_sys[]                                        # présentes à l'arrivée
+    add!(cond, k == 0 ? 0.0 : ccdf(Gamma(k, 1 / mu), x))  # E[1{W > x} | N = k]
+    n_sys[] += 1
+    @yield request(srv)
+    add!(brut, now(sim) - t0 > x ? 1.0 : 0.0)          # estimateur brut
+    @yield timeout(sim, rand(fs, Exponential(1 / mu)))
+    n_sys[] -= 1
+    @yield release(srv)
+end
+\end{lstlisting}
+\end{frame}
+
+\begin{frame}{Résumé du chapitre 12}
+    \begin{itemize}
+        \item Juger une TRV sur l'efficacité coût $\times$ variance, mesurée
+        \item Antithétiques : réponse monotone, inversion, flux synchronisés
+        \item Contrôles : régression linéaire ; espérance du contrôle \textbf{exacte}
+        \item Conditionnement : intégrer analytiquement une partie de l'aléa
+        \item Démonstrations : annexe du chapitre~12 des notes
+    \end{itemize}
+\end{frame}
+
+\appendix
+\section{Matériel supplémentaire}
+
+\begin{frame}
+    \suppframetitle{Exemple classique : stock $(s, S) = (20, 80)$}
+    \begin{itemize}
+        \item $30$ jours, demande $\mathrm{Gamma}(4, 10)$, coûts de commande, de stockage et de pénurie
+        \item Coût non monotone en la demande : aucune garantie pour les antithétiques
+        \item Contrôle : demande moyenne, d'espérance exacte $40$
+    \end{itemize}
+    \begin{exampleblock}{Résultats ($2\,000$ paires)}
+        Antithétiques : VRF $1{,}33$. Contrôle : VRF $2{,}09$.
+    \end{exampleblock}
+\end{frame}
+
+\begin{frame}
+    \suppframetitle{Quasi-Monte-Carlo : remplir l'espace régulièrement}
+    \begin{itemize}
+        \item Points \textbf{à faible discrépance} au lieu de points aléatoires : erreur proche de $\mathcal{O}(n^{-1})$ au lieu de $\mathcal{O}(n^{-1/2})$ pour une intégrande lisse
+        \item \textbf{Halton} : inverse radical $\phi_b(i)$ (chiffres de $i$ renversés autour de la virgule), une base première par coordonnée. Base $2$ : $0{,}5$ ; $0{,}25$ ; $0{,}75$ ; $0{,}125$\dots
+        \item \textbf{Randomisation} : décalage aléatoire $(\bm{x}_i + \bm{V}) \bmod 1$ ; $M$ décalages $\Rightarrow$ $M$ estimations i.i.d.\ $\Rightarrow$ IC de Student
+    \end{itemize}
+    \begin{center}
+        \begin{tabular}{rcc}
+            \toprule
+            $n$ & Erreur-type MC & Erreur-type RQMC \\
+            \midrule
+            $2^8$ & $1{,}9 \cdot 10^{-2}$ & $4{,}0 \cdot 10^{-3}$ \\
+            $2^{14}$ & $2{,}4 \cdot 10^{-3}$ & $1{,}1 \cdot 10^{-4}$ \\
+            \bottomrule
+        \end{tabular}
+        \\[0.1cm]{\footnotesize ($d = 5$, $M = 20$ décalages, intégrande lisse d'intégrale $1$)}
+    \end{center}
+\end{frame}
+
+\begin{frame}[fragile]
+    \suppframetitle{Halton et RQMC en quelques lignes}
+\begin{lstlisting}
+function inverse_radical(i::Integer, b::Integer)
+    x, f = 0.0, 1.0 / b
+    while i > 0
+        x += f * (i % b); i = div(i, b); f /= b
+    end
+    return x
+end
+halton(n, d) = [inverse_radical(i, PREMIERS[j]) for i in 1:n, j in 1:d]
+
+function rqmc(n, d, M, rng)
+    P = halton(n, d)
+    est = map(1:M) do _
+        decalage = rand(rng, d)
+        mean(f(mod.(P[i, :] .+ decalage, 1.0)) for i in 1:n)
+    end
+    return mean(est), std(est) / sqrt(M)
+end
+\end{lstlisting}
+    Limites : le gain diminue avec la dimension effective ; en pratique, suites de Sobol' ou réseaux de rang~1.
+\end{frame}
+
+\end{document}

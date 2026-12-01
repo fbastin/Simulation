@@ -158,7 +158,7 @@ function Base.pop!(fc::FileCalendrier)
 end
 \end{lstlisting}
 
-Pour comparer des structures de FEL, on utilise le \textbf{modèle hold} : la FEL contient $m$ événements, et l'on répète « extraire le minimum, puis insérer un événement à la date extraite plus une durée exponentielle ». Avant de mesurer quoi que ce soit, on \emph{teste} que les trois structures produisent exactement la même suite d'événements. Le tableau~\ref{tab:bench_fel} donne le temps moyen par opération mesuré dans le notebook de la semaine~2 (les valeurs exactes dépendent de la machine).
+Pour comparer des structures de FEL, on utilise le \textbf{modèle hold} : la FEL contient $m$ événements, et l'on répète « extraire le minimum, puis insérer un événement à la date extraite plus une durée exponentielle ». Avant de mesurer quoi que ce soit, on \emph{teste} que les trois structures produisent exactement la même suite d'événements. Le tableau~\ref{tab:bench_fel} donne le temps moyen par opération mesuré dans le notebook du chapitre~2 (les valeurs exactes dépendent de la machine).
 
 \begin{table}[htbp]
 \centering

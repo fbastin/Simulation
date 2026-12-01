@@ -1,25 +1,54 @@
-LATEXMK ?= latexmk
-PDFLATEX ?= pdflatex
+# Makefile du cours IFT 3245 -- Simulation et modèles
+# Les PDF compilés vont dans pdf/, comme pour les autres cours (SP_Introduction).
 
-SLIDE_SOURCES := $(wildcard slides/semaine*_slides.tex)
-SLIDE_PDFS := $(SLIDE_SOURCES:.tex=.pdf)
+SLIDES_DIR = slides
+NOTES_DIR = notes
+SYLLABUS_DIR = plan_de_cours
+PDF_DIR = pdf
 
-.PHONY: all syllabus notes slides clean
+PDFLATEX = pdflatex -interaction=nonstopmode -halt-on-error
+
+SLIDE_SOURCES := $(sort $(wildcard $(SLIDES_DIR)/[0-9][0-9]_*.tex))
+SLIDE_PDFS := $(patsubst $(SLIDES_DIR)/%.tex,$(PDF_DIR)/%.pdf,$(SLIDE_SOURCES))
+NOTES_SOURCES := $(wildcard $(NOTES_DIR)/*.tex)
+
+.PHONY: all slides notes syllabus clean help
 
 all: syllabus notes slides
 
-syllabus:
-	cd plan_de_cours && $(PDFLATEX) -interaction=nonstopmode syllabus.tex && $(PDFLATEX) -interaction=nonstopmode syllabus.tex
-
-notes:
-	cd notes && $(PDFLATEX) -interaction=nonstopmode main.tex && $(PDFLATEX) -interaction=nonstopmode main.tex
-
 slides: $(SLIDE_PDFS)
 
-slides/%.pdf: slides/%.tex slides/preamble_beamer.tex
-	cd slides && $(PDFLATEX) -interaction=nonstopmode $(notdir $<) && $(PDFLATEX) -interaction=nonstopmode $(notdir $<)
+notes: $(PDF_DIR)/notes_de_cours.pdf
+
+syllabus: $(PDF_DIR)/plan_de_cours.pdf
+
+# Deux passes : table des matières et navigation de Beamer
+$(PDF_DIR)/%.pdf: $(SLIDES_DIR)/%.tex $(SLIDES_DIR)/preamble_beamer.tex
+	@mkdir -p $(PDF_DIR)
+	cd $(SLIDES_DIR) && $(PDFLATEX) $*.tex > /dev/null && $(PDFLATEX) $*.tex > /dev/null
+	mv $(SLIDES_DIR)/$*.pdf $@
+
+$(PDF_DIR)/notes_de_cours.pdf: $(NOTES_SOURCES)
+	@mkdir -p $(PDF_DIR)
+	cd $(NOTES_DIR) && $(PDFLATEX) main.tex > /dev/null && $(PDFLATEX) main.tex > /dev/null
+	mv $(NOTES_DIR)/main.pdf $@
+
+$(PDF_DIR)/plan_de_cours.pdf: $(SYLLABUS_DIR)/syllabus.tex
+	@mkdir -p $(PDF_DIR)
+	cd $(SYLLABUS_DIR) && $(PDFLATEX) syllabus.tex > /dev/null && $(PDFLATEX) syllabus.tex > /dev/null
+	mv $(SYLLABUS_DIR)/syllabus.pdf $@
 
 clean:
-	rm -f plan_de_cours/*.aux plan_de_cours/*.log plan_de_cours/*.out
-	rm -f notes/*.aux notes/*.log notes/*.out notes/*.toc
-	rm -f slides/*.aux slides/*.log slides/*.nav slides/*.out slides/*.snm slides/*.toc slides/*.vrb
+	@echo "Nettoyage des fichiers intermédiaires LaTeX..."
+	@rm -f $(SLIDES_DIR)/*.aux $(SLIDES_DIR)/*.log $(SLIDES_DIR)/*.nav $(SLIDES_DIR)/*.out \
+	       $(SLIDES_DIR)/*.snm $(SLIDES_DIR)/*.toc $(SLIDES_DIR)/*.vrb $(SLIDES_DIR)/*.pdf
+	@rm -f $(NOTES_DIR)/*.aux $(NOTES_DIR)/*.log $(NOTES_DIR)/*.out $(NOTES_DIR)/*.toc $(NOTES_DIR)/*.pdf
+	@rm -f $(SYLLABUS_DIR)/*.aux $(SYLLABUS_DIR)/*.log $(SYLLABUS_DIR)/*.out $(SYLLABUS_DIR)/*.pdf
+
+help:
+	@echo "Cours IFT 3245 -- Simulation et modèles"
+	@echo "  make all       - plan de cours, notes et toutes les présentations (dans pdf/)"
+	@echo "  make slides    - les 16 présentations Beamer"
+	@echo "  make notes     - le livre des notes de cours"
+	@echo "  make syllabus  - le plan de cours"
+	@echo "  make clean     - supprime les fichiers intermédiaires"

@@ -1,0 +1,429 @@
+\documentclass[usepdftitle=false,aspectratio=169,10pt]{beamer}
+\input{preamble_beamer.tex}
+
+\subtitle{Chapitre 10 : Vérification, validation et ingénierie des tests}
+
+\begin{document}
+
+\begin{frame}
+    \titlepage
+\end{frame}
+
+\begin{frame}{Plan de la séance}
+    \tableofcontents
+\end{frame}
+
+%==============================================================================
+\section{Vérification et validation}
+%==============================================================================
+
+\begin{frame}{Vérification vs Validation : le paradigme de Sargent}
+    \begin{columns}[T]
+        \begin{column}{0.52\textwidth}
+            \begin{block}{1. Modélisation conceptuelle}
+                Extraire les hypothèses mathématiques et logiques pertinentes du système réel.
+            \end{block}
+            \begin{alertblock}{2. Vérification logicielle (\emph{Verification})}
+                \textbf{« Construire le modèle correctement »}\\
+                (\emph{Building the model right}) : le code implémente sans bogue le modèle conceptuel.
+            \end{alertblock}
+            \begin{exampleblock}{3. Validation opérationnelle (\emph{Validation})}
+                \textbf{« Construire le bon modèle »}\\
+                (\emph{Building the right model}) : vérifier que le simulateur reproduit fidèlement la réalité ou les résultats théoriques connus.
+            \end{exampleblock}
+        \end{column}
+        \begin{column}{0.45\textwidth}
+            \centering
+            \vspace{0.4cm}
+            \begin{tikzpicture}[
+                scale=0.82,
+                box/.style={rectangle, draw=bleuUni, thick, fill=grisFond, rounded corners, minimum width=2.8cm, minimum height=0.9cm, align=center, font=\scriptsize\bfseries},
+                darrow/.style={{Stealth[length=2mm]}-{Stealth[length=2mm]}, thick, violetMotCle}
+            ]
+                \node[box] (sys) at (0, 2.5) {Système réel};
+                \node[box] (conc) at (-2.1, 0) {Modèle\\conceptuel};
+                \node[box] (comp) at (2.1, 0) {Code\\Julia};
+
+                \draw[darrow] (sys) -- node[left, font=\scriptsize] {Qualification} (conc);
+                \draw[darrow] (conc) -- node[below, font=\scriptsize\bfseries] {Vérification} (comp);
+                \draw[darrow] (comp) -- node[right, font=\scriptsize\bfseries] {Validation} (sys);
+            \end{tikzpicture}
+        \end{column}
+    \end{columns}
+\end{frame}
+
+\begin{frame}{Un bogue ou du bruit ?}
+    \begin{alertblock}{Un simulateur faux s'exécute sans erreur}
+        Oublier une libération dans une branche rare, ou mal calculer une moyenne temporelle, ne lève aucune exception : le programme produit des chiffres plausibles et faux.
+    \end{alertblock}
+    \vspace{0.2cm}
+    La difficulté propre à la simulation : distinguer un \textbf{bogue} du \textbf{bruit statistique}. Plan :
+    \begin{enumerate}
+        \item collecter correctement les métriques (temps discret, temps continu) ;
+        \item tester le code comme un logiciel : tests déterministes, invariants, tests statistiques, mutation, intégration continue ;
+        \item valider contre la théorie des files d'attente.
+    \end{enumerate}
+\end{frame}
+
+%==============================================================================
+\section{Collecte des métriques}
+%==============================================================================
+
+\begin{frame}{Deux familles de métriques (rappel du chapitre 8)}
+    \begin{columns}[T]
+        \begin{column}{0.48\textwidth}
+            \begin{block}{Temps discret : \texttt{Tally}}
+                Une observation par entité : attente $W_{q,i}$, séjour $W_i$.
+                \[
+                \bar{Y}_n = \frac{1}{n}\sum_{i=1}^n Y_i.
+                \]
+            \end{block}
+        \end{column}
+        \begin{column}{0.48\textwidth}
+            \begin{block}{Temps continu : \texttt{Accumulate}, \texttt{monitor}}
+                Un processus constant par morceaux : file $Q(t)$, serveurs occupés $B(t)$.
+                \[
+                \bar{Q}(T) = \frac{1}{T}\sum_{k} Q(t_k)(t_{k+1} - t_k).
+                \]
+            \end{block}
+        \end{column}
+    \end{columns}
+    \vspace{0.2cm}
+    \begin{exampleblock}{Mise à jour incrémentale (\texttt{update!})}
+        À chaque changement en $t$ : aire $\mathrel{+}= q\,(t - t_{\text{dernier}})$, puis $t_{\text{dernier}} \leftarrow t$, $q \leftarrow q_{\text{new}}$. À la fin : ajouter le dernier palier. \texttt{init!} redémarre la fenêtre après le réchauffement.
+    \end{exampleblock}
+\end{frame}
+
+\begin{frame}{Le piège de l'échantillonnage aux instants d'événements}
+    \begin{alertblock}{Relever $Q$ à chaque événement et faire la moyenne des relevés est faux}
+        Un état qui dure une microseconde pèse autant qu'un état qui dure une seconde ; or les événements sont plus fréquents quand le système est chargé.
+    \end{alertblock}
+    \begin{columns}[T]
+        \begin{column}{0.48\textwidth}
+            \begin{block}{Contre-exemple ($T = 10$~ms)}
+                Arrivées à 8 et 8,5, départs à 9 et 9,5.
+                \begin{itemize}
+                    \item moyenne temporelle : $0{,}20$ ;
+                    \item moyenne des relevés $(1, 2, 1, 0)$ : $1{,}00$.
+                \end{itemize}
+            \end{block}
+        \end{column}
+        \begin{column}{0.48\textwidth}
+            \begin{block}{M/M/1, $\lambda = 1$, $\mu = 4$ ($L = 1/3$)}
+                \begin{itemize}
+                    \item \texttt{Accumulate} : $0{,}3326$ ;
+                    \item relevés aux événements : $0{,}833$ ($+150\,\%$).
+                \end{itemize}
+                Serveur vide : événements au taux $\lambda = 1$ ; occupé : au taux $\lambda + \mu = 5$.
+            \end{block}
+        \end{column}
+    \end{columns}
+\end{frame}
+
+%==============================================================================
+\section{Ingénierie des tests}
+%==============================================================================
+
+\begin{frame}{Cinq types de tests pour un simulateur}
+    \begin{enumerate}
+        \item \textbf{Tests unitaires déterministes} : remplacer l'aléa par des constantes ($D/D/c$) et comparer à un calcul à la main.
+        \item \textbf{Cas limites} : $\lambda \to 0$ ($W \approx \E[S]$), $c \to \infty$ ($W_q = 0$), saturation (file linéaire).
+        \item \textbf{Invariants} : identités vraies \emph{exactement} sur \emph{chaque} trajectoire (conservation, non-oisiveté, Little).
+        \item \textbf{Tests de régression statistiques} : la théorie est-elle dans l'IC calculé sur $R$ réplications ?
+        \item \textbf{Tests de mutation} : nos tests détectent-ils un bogue injecté exprès ?
+    \end{enumerate}
+    \vspace{0.2cm}
+    Tous s'écrivent avec la bibliothèque standard \texttt{Test} : \texttt{@testset}, \texttt{@test}.
+\end{frame}
+
+\begin{frame}[fragile]{Test unitaire déterministe}
+    Trois requêtes arrivent à $t = 0, 1, 2$ et durent 3~ms : attentes $0, 2, 4$ ; serveur occupé sur $[0, 9]$ ; aire de la file $1 + 2 + 3 = 6$.
+\begin{lstlisting}
+@resumable function job_det(sim::Simulation, m, arrivee::Float64, duree::Float64)
+    @yield timeout(sim, arrivee)
+    @yield request(m)
+    @yield timeout(sim, duree)
+    @yield release(m)
+end
+
+@testset "Cas déterministe D/D/1" begin
+    sim = Simulation()
+    m = monitor(Resource(sim, 1))
+    for a in (0.0, 1.0, 2.0)
+        @process job_det(sim, m, a, 3.0)
+    end
+    run(sim, 12.0)
+    @test nobs(m.wait) == 3
+    @test mean(m.wait) == 2.0          # (0 + 2 + 4) / 3
+    @test integral(m.queue) == 6.0
+    @test integral(m.busy) == 9.0
+end
+\end{lstlisting}
+\end{frame}
+
+\begin{frame}{Invariants : vrais sur chaque trajectoire}
+    \begin{block}{À tout instant $t$}
+        \begin{enumerate}
+            \item \textbf{Conservation} : arrivées $=$ départs $+$ rejets $+$ en file $+$ en service ;
+            \item \textbf{Non-oisiveté} : file non vide $\Rightarrow$ tous les serveurs occupés ;
+            \item \textbf{Travail} : $\int_0^T B(t)\dd t$ $=$ somme des services accomplis.
+        \end{enumerate}
+    \end{block}
+    Indépendants du bruit : ils ne doivent \textbf{jamais} échouer.
+    \begin{exampleblock}{La loi de Little comme test croisé}
+        Sur une trajectoire, $\bar{Q}(T) \approx \hat{\lambda}\,\bar{W}_q$ (à 1\,\% près sur une longue trajectoire). On compare deux collecteurs \textbf{indépendants} : \texttt{m.queue} (temps continu) et \texttt{m.wait} (temps discret). Un écart = un bogue dans l'un des deux.
+    \end{exampleblock}
+\end{frame}
+
+\begin{frame}{Pourquoi pas une tolérance fixe ?}
+    Expérience du notebook : 30 simulations \textbf{correctes} d'une file M/G/1 ($T = 20\,000$), écart de $\bar{W}_q$ à la valeur théorique :
+    \begin{center}
+    \begin{tabular}{lc}
+    \toprule
+    Écart médian & 4,6\,\% \\
+    Écart maximal & 16\,\% \\
+    Proportion qui « échoue » à 3\,\% & \textbf{70\,\%} \\
+    \bottomrule
+    \end{tabular}
+    \end{center}
+    \begin{exampleblock}{Test de régression statistique}
+        \begin{itemize}
+            \item IC sur $R$ réplications indépendantes (une observation par réplication : i.i.d.) ;
+            \item test : la valeur théorique est-elle dans l'IC à 99\,\% ? Un modèle correct échoue $\approx 1$ fois sur 100 ;
+            \item germe fixé $\Rightarrow$ test \textbf{déterministe}, utilisable en intégration continue.
+        \end{itemize}
+    \end{exampleblock}
+\end{frame}
+
+\begin{frame}[fragile]{Vérification et validation d'une file M/G/1}
+\begin{lstlisting}
+reps = repliquer_mg1(lambda, loi, T, R)     # R réplications, un sous-flux chacune
+th = pk(lambda, loi)                        # Pollaczek-Khinchine
+
+@testset "Vérification : identités exactes sur chaque trajectoire" begin
+    for (m, cpt) in reps
+        en_file, en_service = length(m.res.put_queue), m.res.level
+        @test cpt.arrivees == cpt.departs + en_file + en_service     # conservation
+        @test en_file == 0 || en_service == 1                        # non-oisiveté
+        @test isapprox(timeaverage(m.queue), (nobs(m.wait) / T) * mean(m.wait); rtol = 0.01)
+    end
+end
+
+@testset "Validation : la théorie est dans l'IC à 99 %" begin
+    wq, lq, rho = Tally(), Tally(), Tally()
+    for (m, _) in reps                         # une observation i.i.d. par réplication
+        add!(wq, mean(m.wait)); add!(lq, timeaverage(m.queue)); add!(rho, utilization(m))
+    end
+    for (t, cible) in ((wq, th.Wq), (lq, th.Lq), (rho, th.rho))
+        lo, hi = confint(t; level = 0.99)
+        @test lo <= cible <= hi
+    end
+end
+\end{lstlisting}
+\end{frame}
+
+\begin{frame}{Tests de mutation : nos tests détectent-ils un bogue ?}
+    \begin{block}{On injecte un bogue réaliste}
+        Les requêtes longues (plus de 3 fois la moyenne, $\approx 6\,\%$) sont servies deux fois plus vite. Le code s'exécute sans erreur.
+    \end{block}
+    \begin{center}
+    \begin{tabular}{lc}
+    \toprule
+    \textbf{Test} & \textbf{Détecte le bogue ?} \\
+    \midrule
+    Conservation, non-oisiveté & non \\
+    Loi de Little & non \\
+    Validation $W_q$ (IC 99\,\% : $[1{,}78;\ 1{,}92]$, théorie 2) & \textbf{oui} \\
+    Validation $L_q$ et $\rho$ & \textbf{oui} \\
+    \bottomrule
+    \end{tabular}
+    \end{center}
+    \begin{alertblock}{Leçon}
+        Il faut les \textbf{deux} familles : vérification (identités exactes) et validation (comparaison statistique à la théorie).
+    \end{alertblock}
+\end{frame}
+
+\begin{frame}[fragile]{Automatiser : \texttt{runtests.jl} et intégration continue}
+    \begin{columns}[T]
+        \begin{column}{0.5\textwidth}
+\begin{lstlisting}[language={}]
+# .github/workflows/CI.yml
+name: CI
+on: [push, pull_request]
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        julia-version: ['1.10', '1']
+    steps:
+      - uses: actions/checkout@v4
+      - uses: julia-actions/setup-julia@v2
+        with:
+          version: ${{ matrix.julia-version }}
+      - uses: julia-actions/cache@v2
+      - uses: julia-actions/julia-buildpkg@v1
+      - uses: julia-actions/julia-runtest@v1
+\end{lstlisting}
+        \end{column}
+        \begin{column}{0.46\textwidth}
+            \begin{itemize}
+                \item les tests vont dans \texttt{test/runtests.jl} ;
+                \item en local : \texttt{Pkg.test()} ;
+                \item sur GitHub : à chaque \texttt{push} et \emph{pull request}, sur Julia 1.10 et la dernière version ;
+                \item tests statistiques : \textbf{germes fixés}, \textbf{horizons courts} (quelques minutes de CI).
+            \end{itemize}
+            \vspace{0.2cm}
+            \texttt{SimCollectors.jl} est testé ainsi : sa CI valide les moniteurs sur M/M/1 et M/M/3 contre la théorie.
+        \end{column}
+    \end{columns}
+\end{frame}
+
+%==============================================================================
+\section{Validation par la théorie des files d'attente}
+%==============================================================================
+
+\begin{frame}{La loi de Little}
+    \begin{theoreme}[Little]
+        Sur une trajectoire vide en $0$ et en $T$ : $\bar{N}(T) = \lambda(T)\,\bar{W}(T)$. En régime stationnaire : $L = \lambda W$, et de même $L_q = \lambda W_q$, $\E[B] = \lambda\E[S]$.
+    \end{theoreme}
+    \begin{itemize}
+        \item valable quelles que soient les lois, le nombre de serveurs et la discipline ;
+        \item idée : l'aire entre la courbe des arrivées cumulées et celle des départs cumulés se calcule verticalement ($\int N(t)\dd t$) ou horizontalement ($\sum_i W_i$) ;
+        \item démonstration dans l'annexe du chapitre 10 ;
+        \item vérification empirique : le test de Little passe sur les 10 réplications à 1\,\% près.
+    \end{itemize}
+    \begin{alertblock}{Avec rejets ou abandons}
+        Utiliser le taux d'entrée \textbf{effectif} $\lambda_{\text{eff}}$ des entités acceptées.
+    \end{alertblock}
+\end{frame}
+
+\begin{frame}{Résultats de référence : M/M/1 et M/M/c}
+    \begin{block}{M/M/1 ($\rho = \lambda/\mu < 1$)}
+        \[
+        L = \frac{\rho}{1-\rho}, \quad L_q = \frac{\rho^2}{1-\rho}, \quad W = \frac{1}{\mu - \lambda}, \quad W_q = \frac{\rho}{\mu - \lambda}.
+        \]
+    \end{block}
+    \begin{block}{M/M/c (Erlang-C), $a = \lambda/\mu$, $\rho = a/c < 1$}
+        \[
+        \pi_0 = \Bigl[\sum_{n=0}^{c-1}\frac{a^n}{n!} + \frac{a^c}{c!(1-\rho)}\Bigr]^{-1}, \qquad C(c, a) = \frac{a^c}{c!(1-\rho)}\pi_0,
+        \]
+        \[
+        L_q = C(c, a)\frac{\rho}{1-\rho}, \qquad W_q = \frac{L_q}{\lambda}, \qquad L = L_q + a.
+        \]
+    \end{block}
+\end{frame}
+
+\begin{frame}{Serveur à tampon fini (M/M/c/K)}
+    $c = 2$ fils ($\mu = 3$/s), tampon de 3 requêtes ($K = 5$), $\lambda = 5$/s. Système plein $\Rightarrow$ rejet (HTTP 503).
+    \begin{block}{Théorie}
+        $\pi_n = \frac{a^n}{n!}\pi_0$ ($n \le c$), $\pi_n = \frac{a^c}{c!}\rho^{n-c}\pi_0$ ($c < n \le K$) ; rejets : $\pi_K$ (PASTA) ; $\lambda_{\text{eff}} = \lambda(1 - \pi_K)$.
+    \end{block}
+    \begin{center}
+    \small
+    \begin{tabular}{lcc}
+    \toprule
+    & \textbf{Théorie} & \textbf{Simulation} \\
+    \midrule
+    Taux de rejet $\pi_K$ & 0,1151 & 0,1153 \\
+    $\lambda_{\text{eff}}$ & 4,424 & 4,427 \\
+    $W_q$ (s) & 0,1780 & 0,1788 \\
+    $L_q/\lambda$ (\textbf{faux}) & -- & 0,158 \\
+    \bottomrule
+    \end{tabular}
+    \end{center}
+    Diviser par $\lambda$ au lieu de $\lambda_{\text{eff}}$ sous-estime l'attente de 11\,\%.
+\end{frame}
+
+\begin{frame}{M/G/1 : la formule de Pollaczek-Khinchine}
+    \begin{theoreme}[Pollaczek-Khinchine]
+        $\displaystyle W_q = \frac{\lambda\E[S^2]}{2(1-\rho)} = \frac{\rho\,\E[S]}{1-\rho}\cdot\frac{1 + C_S^2}{2}$, \quad $C_S^2 = \Var(S)/\E[S]^2$.
+    \end{theoreme}
+    $\lambda = 8$/s, $\E[S] = 0{,}1$~s ($\rho = 0{,}8$), mêmes arrivées pour les quatre lois :
+    \begin{center}
+    \small
+    \begin{tabular}{lcccc}
+    \toprule
+    \textbf{Service} & \textbf{$W_q$ théo.} & \textbf{$W_q$ sim.} & \textbf{$L_q$ théo.} & \textbf{$L_q$ sim.} \\
+    \midrule
+    Déterministe ($C_S^2 = 0$) & 0,200 & 0,198 & 1,60 & 1,58 \\
+    Erlang-4 ($C_S^2 = 0{,}25$) & 0,250 & 0,246 & 2,00 & 1,97 \\
+    Exponentielle ($C_S^2 = 1$) & 0,400 & 0,397 & 3,20 & 3,17 \\
+    Gamma ($C_S^2 = 4$) & 1,000 & 0,981 & 8,00 & 7,84 \\
+    \bottomrule
+    \end{tabular}
+    \end{center}
+    À charge égale, l'attente est proportionnelle à $1 + C_S^2$.
+\end{frame}
+
+\section[Réalisme]{Validation opérationnelle et réalisme}
+
+\begin{frame}{Le modèle face au système réel}
+    \small
+    \begin{itemize}
+        \item Réalisme \textbf{relatif à la question posée} : « tous les modèles sont faux, certains sont utiles » (Box)
+    \end{itemize}
+    \begin{block}{Trois niveaux de validation}
+        \begin{enumerate}
+            \item \textbf{Validité apparente} : traces et animations inspectées par les experts ; test de Turing (Schruben)
+            \item \textbf{Hypothèses} : lois d'entrée ajustées et testées (chapitre 7), indépendance, stationnarité
+            \item \textbf{Sorties} : indicateurs simulés contre indicateurs mesurés, dans les mêmes conditions
+        \end{enumerate}
+    \end{block}
+    \begin{block}{Autres techniques}
+        \begin{itemize}
+            \item \textbf{Sous-modèles} : désactiver les règles complexes pour retrouver M/M/$c$ ou M/G/1
+            \item \textbf{Pilotage par la trace} : rejouer les arrivées et durées réelles ; comparaisons appariées
+            \item \textbf{Calibration / validation croisée} : ne pas valider sur les données d'ajustement
+            \item \textbf{Sensibilité} : M/M/1 à $\rho = 0{,}8$ : $\lambda$ +10\,\% $\Rightarrow$ $W_q$ +83\,\% ; mesurer ce qui compte
+        \end{itemize}
+    \end{block}
+\end{frame}
+
+\begin{frame}{Comparer des sorties simulées à des mesures réelles}
+    \begin{itemize}
+        \item Les attentes d'une même journée sont corrélées : pas de test KS sur les attentes regroupées
+        \item Unité statistique = la \textbf{journée} ; échantillons indépendants $\Rightarrow$ intervalle de \textbf{Welch} sur $\E[X] - \E[Y]$
+    \end{itemize}
+    \begin{center}
+        \small
+        \begin{tabular}{@{}lcc@{}}
+            \toprule
+            $c = 4$, $\lambda = 3{,}2$/s & Attente moyenne (s) & Réel $-$ modèle (IC 95\,\%) \\
+            \midrule
+            Système réel (10 jours, services lognormaux, CV 2) & 1{,}757 & --- \\
+            Modèle A : services exponentiels (30 jours) & 0{,}734 & $+1{,}02 \pm 0{,}60$ \\
+            Modèle B : services lognormaux (30 jours) & 1{,}618 & $+0{,}14 \pm 0{,}61$ \\
+            \bottomrule
+        \end{tabular}
+    \end{center}
+    \begin{alertblock}{Ne pas rejeter n'est pas valider}
+        A est rejeté (Pollaczek-Khinchine : facteur $(1 + C_S^2)/2 = 2{,}5$). B ne l'est pas, mais une erreur de moins de $0{,}6$ s passerait inaperçue : on teste l'\textbf{équivalence} (IC inclus dans $[-\delta, \delta]$).
+    \end{alertblock}
+\end{frame}
+
+\begin{frame}{Synthèse du chapitre 10}
+    \begin{itemize}
+        \item \textbf{Vérification $\neq$ validation} : le code est-il fidèle au modèle ? le modèle est-il fidèle au système ?
+        \item \textbf{Métriques à temps continu} : intégrer l'aire (\texttt{Accumulate}, \texttt{monitor}), jamais moyenner les relevés aux événements.
+        \item \textbf{Tests} : déterministes, cas limites, invariants (dont Little), régression statistique par IC sur des réplications, mutation ; le tout dans \texttt{runtests.jl} et en intégration continue.
+        \item \textbf{Validation} : M/M/1, M/M/c, M/M/c/K ($\lambda_{\text{eff}}$ !), M/G/1 ($1 + C_S^2$).
+        \item \textbf{Réalisme} : comparer aux mesures réelles par journée (Welch), raisonner en équivalence, analyser la sensibilité.
+    \end{itemize}
+\end{frame}
+
+\appendix
+\section{Matériel supplémentaire}
+
+\begin{frame}
+    \suppframetitle{La clinique : le même modèle M/M/c/K}
+    L'exemple classique : $c = 2$ médecins ($\mu = 3$ patients/h), salle d'attente de 3 places ($K = 5$), $\lambda = 5$ patients/h ; un patient qui trouve la salle pleine va ailleurs.
+    \vspace{0.2cm}
+    \begin{itemize}
+        \item ce sont exactement les nombres du serveur à tampon fini, en heures ;
+        \item $\pi = (0{,}143;\ 0{,}239;\ 0{,}199;\ 0{,}166;\ 0{,}138;\ 0{,}115)$ ;
+        \item 11,5\,\% des patients sont refusés ; attente moyenne des patients admis : $0{,}178$~h $\approx$ 11~min.
+    \end{itemize}
+\end{frame}
+
+\end{document}

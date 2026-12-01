@@ -30,7 +30,7 @@ On distingue les modèles de simulation selon trois axes :
     \end{itemize}
     \item \textbf{Modèles à temps continu ou à événements discrets :}
     \begin{itemize}
-        \item Dans un modèle \emph{à temps continu}, l'état évolue continûment, en général selon des équations différentielles.
+        \item Dans un modèle \emph{à temps continu}, l'état évolue continûment, en général selon des équations différentielles : température d'un processeur, charge d'une batterie, proportion de machines infectées par un ver, ou flux de requêtes traité comme un fluide. Le chapitre~\ref{chap:simulation_continue} leur est consacré, ainsi qu'aux modèles \emph{hybrides} qui combinent une partie continue et une partie à événements discrets.
         \item Dans un modèle \emph{à événements discrets} (SED), l'état est constant par morceaux et ne change qu'à des instants isolés $0 \le t_1 < t_2 < \dots$, appelés instants d'événements (arrivée d'une requête, fin d'un traitement, panne d'un serveur).
     \end{itemize}
 \end{enumerate}
@@ -45,15 +45,18 @@ On distingue les modèles de simulation selon trois axes :
     \node[box] (root) {Modèle de simulation};
     \node[box, below left=1.0cm and 2.2cm of root] (stat) {Statique\\(Monte-Carlo)};
     \node[box, below right=1.0cm and 2.2cm of root] (dyn) {Dynamique\\(évolution temporelle)};
-    \node[box, below left=1.0cm and 0.6cm of dyn] (cont) {Temps continu\\(EDO / EDS)};
+    \node[box, below left=1.0cm and 0.6cm of dyn] (cont) {Temps continu\\(EDO / EDS, chap.~\ref{chap:simulation_continue})};
     \node[box, below right=1.0cm and 0.6cm of dyn] (sed) {Événements discrets\\(SED)};
     \node[box, below=1.0cm of sed] (proc) {Approche événements\\ou processus};
+    \node[box, below right=1.0cm and -0.4cm of cont] (hyb) {Hybride\\(continu + discret)};
 
     \draw[arrow] (root) -- (stat);
     \draw[arrow] (root) -- (dyn);
     \draw[arrow] (dyn) -- (cont);
     \draw[arrow] (dyn) -- (sed);
     \draw[arrow] (sed) -- (proc);
+    \draw[arrow] (cont) -- (hyb);
+    \draw[arrow] (sed) -- (hyb);
 \end{tikzpicture}}
 \caption{Taxonomie des modèles de simulation étudiés dans ce cours.}
 \label{fig:taxonomie_simulation}
@@ -137,7 +140,7 @@ Un intervalle de confiance bilatéral de niveau approximatif $1-\alpha$ pour $\m
 où $t_{n-1,1-\alpha/2}$ est un quantile de la loi de Student, proche du quantile normal $z_{1-\alpha/2}$ ($1{,}96$ pour $95\,\%$) dès que $n$ dépasse quelques dizaines. La quantité $\Delta_n$ est la \emph{demi-largeur} de l'intervalle.
 \end{corollaire}
 
-\paragraph{Vérification par l'expérience.} Que signifie « 95 \% » ? Si l'on répète $M = 1000$ fois une expérience de Monte-Carlo de taille $n = 2000$ et que l'on calcule chaque fois l'intervalle~\eqref{eq:ic_mc}, environ $950$ intervalles doivent contenir la vraie valeur. Le notebook de la semaine~1 fait cette expérience pour l'estimation de $\pi$ et obtient un taux de couverture de $0{,}944$. C'est la démarche que nous suivrons pour chaque résultat théorique : l'énoncer, puis le vérifier par simulation.
+\paragraph{Vérification par l'expérience.} Que signifie « 95 \% » ? Si l'on répète $M = 1000$ fois une expérience de Monte-Carlo de taille $n = 2000$ et que l'on calcule chaque fois l'intervalle~\eqref{eq:ic_mc}, environ $950$ intervalles doivent contenir la vraie valeur. Le notebook du chapitre~1 fait cette expérience pour l'estimation de $\pi$ et obtient un taux de couverture de $0{,}944$. C'est la démarche que nous suivrons pour chaque résultat théorique : l'énoncer, puis le vérifier par simulation.
 
 \begin{remarque}[Loi de la racine carrée et indépendance à la dimension]
 La demi-largeur $\Delta_n = \mathcal{O}(n^{-1/2})$ a deux conséquences pratiques :

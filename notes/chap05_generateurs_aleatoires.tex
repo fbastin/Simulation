@@ -26,7 +26,7 @@ u & \text{si } 0 < u < 1, \\
 
 En pratique, on distingue trois grandes approches pour produire une suite $(u_1, u_2, \dots)$ dans $(0,1)$ :
 \begin{enumerate}[label=\textbf{\arabic*.}]
-    \item \textbf{Les générateurs physiques (\emph{True Random Number Generators}, TRNG)} : ils exploitent des phénomènes physiques microscopiques (bruit thermique dans une résistance, désintégration radioactive, optique quantique). Bien qu'utiles en cryptographie pour l'initialisation de clés, ils sont \emph{inadaptés} à la simulation à événements discrets : ils sont relativement lents, coûteux et surtout \emph{non reproductibles}. Or, le débogage d'un simulateur et les techniques de réduction de variance par nombres aléatoires communs (chapitre~12) exigent de pouvoir rejouer exactement la même séquence pseudo-aléatoire.
+    \item \textbf{Les générateurs physiques (\emph{True Random Number Generators}, TRNG)} : ils exploitent des phénomènes physiques microscopiques (bruit thermique dans une résistance, désintégration radioactive, optique quantique). Bien qu'utiles en cryptographie pour l'initialisation de clés, ils sont \emph{inadaptés} à la simulation à événements discrets : ils sont relativement lents, coûteux et surtout \emph{non reproductibles}. Or, le débogage d'un simulateur et les techniques de réduction de variance par nombres aléatoires communs (chapitre~13) exigent de pouvoir rejouer exactement la même séquence pseudo-aléatoire.
     \item \textbf{Les suites quasi-aléatoires (à faible discrépance)} : les suites de Halton, Sobol ou Faure remplissent l'hypercube $[0,1]^d$ de manière déterministe et ultra-régulière afin d'accélérer l'intégration de Monte-Carlo en dimension modérée. En revanche, leurs termes successifs présentent de fortes corrélations déterministes, ce qui les rend impropres à la simulation dynamique de processus temporels de longueur aléatoire.
     \item \textbf{Les générateurs pseudo-aléatoires (PRNG)} : des algorithmes purement déterministes qui, à partir d'un état initial fini appelé \emph{germe} (\emph{seed}), produisent une suite de nombres qui \emph{imite} les propriétés statistiques d'une suite i.i.d.\ $\mathcal{U}(0,1)$.
 \end{enumerate}
@@ -237,7 +237,7 @@ d'où
 \[
 \begin{pmatrix} x_{i+\nu} \\ 1 \end{pmatrix} = \bm{M}^\nu \begin{pmatrix} x_i \\ 1 \end{pmatrix} \bmod m.
 \]
-L'exponentiation rapide (élévation au carré répétée) calcule $\bm{M}^\nu$ en $\mathcal{O}(\log \nu)$ produits de matrices : pour $\nu = 2^{127}$, il suffit de $127$ élévations au carré. C'est exactement ce que fait \texttt{RandomDataStreams.jl} pour espacer les flux de MRG32k3a de $2^{127}$ pas (le notebook de la semaine en donne une implémentation pour un LCG).
+L'exponentiation rapide (élévation au carré répétée) calcule $\bm{M}^\nu$ en $\mathcal{O}(\log \nu)$ produits de matrices : pour $\nu = 2^{127}$, il suffit de $127$ élévations au carré. C'est exactement ce que fait \texttt{RandomDataStreams.jl} pour espacer les flux de MRG32k3a de $2^{127}$ pas (le notebook du chapitre en donne une implémentation pour un LCG).
 
 \subsection{Générateurs à opérations sur les bits : xorshift et xoshiro}
 

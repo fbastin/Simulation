@@ -1,0 +1,627 @@
+\chapter{Simulation continue et simulation hybride}
+\label{chap:simulation_continue}
+
+Dans une simulation à événements discrets (chapitre~\ref{chap:sed_evenements_processus}), l'état ne change qu'à des instants isolés et reste constant entre eux : l'horloge saute d'un événement au suivant. Beaucoup de grandeurs évoluent pourtant \emph{continûment} : la température d'un processeur, la charge d'une batterie, la proportion de machines infectées par un ver, ou la quantité de travail en attente dans une grappe très chargée, qu'on peut voir comme un fluide. Leur évolution est décrite par des \textbf{équations différentielles}, et les simuler consiste à les \textbf{intégrer numériquement}, pas de temps après pas de temps.
+
+Ce chapitre couvre les trois volets de la simulation continue utiles à un informaticien :
+\begin{itemize}
+    \item les \textbf{modèles déterministes à temps continu} et leur intégration numérique (Euler, Runge-Kutta, pas adaptatif), avec la difficulté propre aux problèmes \emph{raides} ;
+    \item les \textbf{modèles stochastiques à temps continu} : chaînes de Markov simulées exactement par l'algorithme de Gillespie, limite fluide, équations différentielles stochastiques ;
+    \item la \textbf{simulation hybride}, où une partie continue et une partie à événements discrets s'influencent, avec ses \emph{événements d'état} dont la date n'est connue qu'en résolvant l'équation.
+\end{itemize}
+Les exemples viennent du fil rouge : un modèle fluide du service web, la propagation d'un ver dans un parc de serveurs, et le bridage thermique d'un serveur. Le notebook du chapitre~9 exécute tous les calculs cités ; il programme les intégrateurs à la main, sans paquet supplémentaire.
+
+%==============================================================================
+\section{Modèles à temps continu}
+%==============================================================================
+
+\subsection{Système dynamique continu}
+
+\begin{definition}[Modèle à temps continu]
+Un \emph{modèle à temps continu} décrit un état $\bm{x}(t) \in \R^d$ par un problème de Cauchy
+\begin{equation}
+    \dot{\bm{x}}(t) = \bm{f}\bigl(t, \bm{x}(t)\bigr), \qquad \bm{x}(t_0) = \bm{x}_0,
+    \label{eq:cauchy}
+\end{equation}
+où $\bm{f} : \R \times \R^d \to \R^d$ donne la vitesse de variation de chaque composante.
+\end{definition}
+
+\begin{theoreme}[Cauchy-Lipschitz]
+\label{thm:cauchy_lipschitz}
+Si $\bm{f}$ est continue en $t$ et lipschitzienne en $\bm{x}$ ($\|\bm{f}(t, \bm{x}) - \bm{f}(t, \bm{y})\| \le L\|\bm{x} - \bm{y}\|$), le problème~\eqref{eq:cauchy} admet une solution unique sur tout intervalle $[t_0, T]$.
+\end{theoreme}
+
+Le tableau~\ref{tab:continu_vs_sed} compare ce cadre à celui des chapitres précédents.
+
+\begin{table}[htbp]
+\centering
+\caption{Simulation continue et simulation à événements discrets.}
+\label{tab:continu_vs_sed}
+\begin{tabularx}{\textwidth}{@{}lXX@{}}
+\toprule
+ & \textbf{Événements discrets} & \textbf{Continue} \\
+\midrule
+État & constant par morceaux & varie à chaque instant \\
+Description & règles de transition aux événements & équations différentielles \\
+Avancement du temps & au prochain événement & par pas $h$ (fixe ou adaptatif) \\
+Erreur numérique & aucune (hors arrondis) & erreur de discrétisation en $\mathcal{O}(h^p)$ \\
+Coût & proportionnel au nombre d'événements & proportionnel à $T/h$ \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\subsection{Stocks et flux}
+
+La \emph{dynamique des systèmes} (Forrester, années 1960) propose une méthode de modélisation simple : on identifie des \textbf{stocks} (quantités accumulées) et des \textbf{flux} (débits qui les remplissent ou les vident). Chaque stock est l'intégrale de ses flux entrants moins ses flux sortants, et chaque flux est une fonction des stocks. Les trois modèles du chapitre suivent ce schéma.
+
+\paragraph{Modèle fluide d'un service web.} Le stock est la quantité $q(t)$ de requêtes présentes dans un service à $c$ serveurs. Le flux entrant est le taux d'arrivée $\lambda(t)$ ; le flux sortant est $\mu$ fois le nombre de serveurs occupés, $\min(q, c)$ :
+\begin{equation}
+    \dot q = \lambda(t) - \mu\,\min\bigl(q(t), c\bigr).
+    \label{eq:fluide}
+\end{equation}
+Ce modèle ignore le hasard : il décrit ce que deviendrait la file si les requêtes s'écoulaient comme un liquide. La section~\ref{sec:fluide_vs_sed} le compare à la SED.
+
+\paragraph{Propagation d'un ver informatique.} Un ver qui choisit ses cibles au hasard infecte, par machine infectée et par unité de temps, $\beta$ machines si toutes sont vulnérables. Si $i(t)$ est la fraction infectée des $N$ machines vulnérables, seules les sondes qui touchent une machine saine comptent :
+\begin{equation}
+    \frac{di}{dt} = \beta\, i\,(1 - i), \qquad i(t) = \frac{1}{1 + (1/i_0 - 1)\,e^{-\beta t}}.
+    \label{eq:si_logistique}
+\end{equation}
+C'est l'équation logistique du modèle épidémique SI. Staniford, Paxson et Weaver (2002) l'ont ajustée à la propagation du ver Code Red en juillet 2001 : environ $360\,000$ machines infectées en quelques heures, avec $\beta \approx 1{,}8$ par heure. Si les machines sont corrigées au taux $\gamma$, on obtient le modèle SIR :
+\begin{equation}
+    \dot s = -\beta s i, \qquad \dot\imath = \beta s i - \gamma i, \qquad \dot r = \gamma i .
+    \label{eq:sir}
+\end{equation}
+
+\paragraph{Modèle thermique d'un serveur.} Le stock est l'énergie thermique du boîtier, de capacité $C$ (J/K). Le flux entrant est la puissance dissipée, $P_0$ au repos plus $P_1$ par cœur occupé ; le flux sortant traverse une résistance thermique $R$ (K/W) vers l'air ambiant à la température $T_a$ :
+\begin{equation}
+    C\,\dot T = P_0 + P_1\,n(t) - \frac{T - T_a}{R}.
+    \label{eq:thermique}
+\end{equation}
+Le nombre $n(t)$ de cœurs occupés change aux arrivées et aux départs des tâches : ce modèle est \emph{hybride} (section~\ref{sec:hybride}). À $n$ fixé, la température tend exponentiellement vers $T_\infty(n) = T_a + R(P_0 + P_1 n)$, avec la constante de temps $\tau = RC$.
+
+%==============================================================================
+\section{Intégration numérique : la simulation à pas de temps}
+%==============================================================================
+
+Hormis quelques cas linéaires comme~\eqref{eq:si_logistique}, le problème~\eqref{eq:cauchy} n'a pas de solution explicite. On calcule une suite $\bm{x}_k \approx \bm{x}(t_k)$ sur une grille $t_k = t_0 + kh$.
+
+\subsection{La méthode d'Euler}
+
+En remplaçant la dérivée par un taux d'accroissement, $\bm{x}(t + h) \approx \bm{x}(t) + h\,\bm{f}(t, \bm{x}(t))$, on obtient le schéma d'\textbf{Euler explicite} :
+\begin{equation}
+    \bm{x}_{k+1} = \bm{x}_k + h\,\bm{f}(t_k, \bm{x}_k).
+    \label{eq:euler}
+\end{equation}
+L'\emph{erreur locale} commise en un pas, à partir de la valeur exacte, est en $\mathcal{O}(h^2)$ (développement de Taylor). Sur $[t_0, T]$, on fait $(T - t_0)/h$ pas, et les erreurs locales s'accumulent :
+
+\begin{theoreme}[Convergence d'Euler]
+\label{thm:euler_ordre1}
+Si $\bm{f}$ est $L$-lipschitzienne en $\bm{x}$ et la solution deux fois dérivable avec $\|\ddot{\bm{x}}\| \le M$, l'erreur globale vérifie
+\[
+    \max_k \|\bm{x}_k - \bm{x}(t_k)\| \le \frac{M h}{2L}\bigl(e^{L(T - t_0)} - 1\bigr) = \mathcal{O}(h).
+\]
+\end{theoreme}
+\voirannexe{sec:annexe-continu}
+
+Euler est une méthode \textbf{d'ordre 1} : diviser le pas par deux divise l'erreur par deux. Le facteur $e^{L(T - t_0)}$ rappelle aussi que l'erreur peut croître vite sur un long horizon.
+
+\subsection{Méthodes de Runge-Kutta}
+
+Les méthodes de Runge-Kutta évaluent $\bm{f}$ en plusieurs points du pas et combinent ces pentes pour annuler les premiers termes de l'erreur. La \textbf{méthode de Heun} (ordre 2) moyenne la pente au début du pas et celle au point prédit par Euler ; la méthode de \textbf{Runge-Kutta classique} (RK4, ordre 4) combine quatre pentes :
+\begin{align}
+    \bm{k}_1 &= \bm{f}(t_k, \bm{x}_k), &
+    \bm{k}_2 &= \bm{f}\bigl(t_k + \tfrac{h}{2}, \bm{x}_k + \tfrac{h}{2}\bm{k}_1\bigr), \notag\\
+    \bm{k}_3 &= \bm{f}\bigl(t_k + \tfrac{h}{2}, \bm{x}_k + \tfrac{h}{2}\bm{k}_2\bigr), &
+    \bm{k}_4 &= \bm{f}(t_k + h, \bm{x}_k + h\bm{k}_3), \notag\\
+    \bm{x}_{k+1} &= \bm{x}_k + \tfrac{h}{6}\bigl(\bm{k}_1 + 2\bm{k}_2 + 2\bm{k}_3 + \bm{k}_4\bigr). \label{eq:rk4}
+\end{align}
+RK4 coûte quatre évaluations de $\bm{f}$ par pas, contre une pour Euler, mais son erreur est en $\mathcal{O}(h^4)$ : pour une précision donnée, il permet des pas beaucoup plus grands. Le listing~\ref{lst:ch09_integrateurs} montre que ces schémas tiennent en quelques lignes de Julia, et fonctionnent indifféremment pour un état scalaire ou vectoriel.
+
+\begin{lstlisting}[caption={Trois schémas d'intégration et une boucle d'intégration à pas fixe.}, label={lst:ch09_integrateurs}]
+pas_euler(f, t, x, h) = x + h * f(t, x)
+
+function pas_heun(f, t, x, h)
+    k1 = f(t, x)
+    k2 = f(t + h, x + h * k1)
+    return x + h / 2 * (k1 + k2)
+end
+
+function pas_rk4(f, t, x, h)
+    k1 = f(t, x)
+    k2 = f(t + h / 2, x + h / 2 * k1)
+    k3 = f(t + h / 2, x + h / 2 * k2)
+    k4 = f(t + h, x + h * k3)
+    return x + h / 6 * (k1 + 2k2 + 2k3 + k4)
+end
+
+function integrer(pas, f, x0, t0, tf, n)     # n pas de taille (tf - t0)/n
+    h = (tf - t0) / n
+    x, t = x0, t0
+    for _ in 1:n
+        x = pas(f, t, x, h)
+        t += h
+    end
+    return x
+end
+\end{lstlisting}
+
+\subsection{Vérifier un intégrateur par son ordre de convergence}
+
+Comment tester un intégrateur ? Le programme ne plante pas s'il contient une erreur de coefficient ; il donne seulement des résultats un peu moins précis. Le bon test porte sur \textbf{l'ordre observé}. Si l'erreur globale vaut $e_h \approx C h^p$, alors
+\begin{equation}
+    \hat p = \log_2 \frac{e_h}{e_{h/2}} \;\longrightarrow\; p \qquad (h \to 0).
+    \label{eq:ordre_observe}
+\end{equation}
+Le tableau~\ref{tab:ordres_ver} applique ce test au modèle du ver~\eqref{eq:si_logistique} ($\beta = 1{,}8$/h, $N = 360\,000$, $i_0 = 1/N$), dont la solution exacte est connue, à l'horizon de 8~heures.
+
+\begin{table}[htbp]
+\centering
+\caption{Erreur à $t = 8$~h sur le modèle du ver, et ordre observé entre deux lignes successives (notebook du chapitre~9).}
+\label{tab:ordres_ver}
+\begin{tabular}{@{}rr ccc@{}}
+\toprule
+$n$ & $h$ (heures) & Euler & Heun & RK4 \\
+\midrule
+10 & 0{,}800 & $8{,}1 \times 10^{-1}$ & $3{,}8 \times 10^{-1}$ & $2{,}0 \times 10^{-2}$ \\
+40 & 0{,}200 & $4{,}2 \times 10^{-1}$ & $3{,}0 \times 10^{-2}$ & $1{,}6 \times 10^{-4}$ \\
+160 & 0{,}050 & $8{,}0 \times 10^{-2}$ & $2{,}1 \times 10^{-3}$ & $7{,}8 \times 10^{-7}$ \\
+640 & 0{,}0125 & $1{,}8 \times 10^{-2}$ & $1{,}4 \times 10^{-4}$ & $3{,}2 \times 10^{-9}$ \\
+\midrule
+\multicolumn{2}{@{}l}{Ordre observé (derniers pas)} & 1{,}06 & 1{,}98 & 3{,}98 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+L'ordre n'apparaît qu'à petit pas : avec $h = 0{,}8$~h, Euler se trompe de 81\,\% et son ordre observé vaut 0,2. C'est la zone \emph{pré-asymptotique}, où les termes négligés dans $C h^p$ dominent encore. Le notebook introduit volontairement une erreur dans RK4 (la troisième pente évaluée avec $\bm{k}_1$ au lieu de $\bm{k}_2$) : le programme tourne, ses résultats semblent plausibles, mais l'ordre observé tombe à 2. Ce test s'automatise dans \texttt{runtests.jl} comme les tests de régression du chapitre~\ref{chap:verif_valid_metriques}.
+
+\subsection{Stabilité et raideur}
+
+Considérons l'équation test $\dot x = \lambda x$ avec $\lambda < 0$, dont la solution $x_0 e^{\lambda t}$ décroît vers 0. Euler donne $x_{k+1} = (1 + h\lambda)\,x_k$, donc $x_k = (1 + h\lambda)^k x_0$, qui ne décroît que si $|1 + h\lambda| \le 1$ :
+\begin{equation}
+    \text{Euler explicite est stable} \iff h \le \frac{2}{|\lambda|}.
+    \label{eq:stabilite_euler}
+\end{equation}
+Pour un système linéaire $\dot{\bm{x}} = A\bm{x} + \bm{b}$, la condition porte sur chaque valeur propre de $A$, et c'est la plus grande en module qui impose le pas.
+
+\begin{definition}[Problème raide]
+Un problème est \emph{raide} lorsque ses constantes de temps sont d'ordres de grandeur très différents : la composante la plus rapide s'éteint vite, mais elle impose aux méthodes explicites un pas minuscule pendant toute la simulation.
+\end{definition}
+
+\paragraph{Exemple : puce et radiateur.} La puce (capacité $C_p = 0{,}5$~J/K) dissipe $P = 65$~W vers un radiateur ($R_{pr} = 0{,}2$~K/W) de capacité $C_r = 200$~J/K, lui-même refroidi par l'air ambiant à $T_a = 25$~°C ($R_{ra} = 0{,}5$~K/W) :
+\begin{equation}
+    C_p \dot T_p = P - \frac{T_p - T_r}{R_{pr}}, \qquad C_r \dot T_r = \frac{T_p - T_r}{R_{pr}} - \frac{T_r - T_a}{R_{ra}}.
+    \label{eq:thermique_2noeuds}
+\end{equation}
+Les valeurs propres de la matrice du système valent $-10{,}03$ et $-0{,}010$~s$^{-1}$ : la puce réagit en un dixième de seconde, le radiateur en une centaine de secondes. Le régime permanent ($T_p = 70{,}5$~°C, $T_r = 57{,}5$~°C) est atteint en une dizaine de minutes. Selon~\eqref{eq:stabilite_euler}, Euler explicite exige $h \le 2/10{,}03 \approx 0{,}1995$~s. Dans le notebook, $h = 0{,}19$~s donne $T_p(600~\text{s}) = 70{,}42$~°C avec une erreur de $5 \times 10^{-4}$ ; $h = 0{,}21$~s donne $2{,}5 \times 10^{125}$.
+
+\paragraph{Euler implicite.} En évaluant la pente à la \emph{fin} du pas,
+\begin{equation}
+    \bm{x}_{k+1} = \bm{x}_k + h\,\bm{f}(t_{k+1}, \bm{x}_{k+1}),
+    \label{eq:euler_implicite}
+\end{equation}
+on obtient pour l'équation test $x_{k+1} = x_k / (1 - h\lambda)$, stable pour tout $h > 0$ quand $\lambda < 0$. Le prix : chaque pas résout une équation en $\bm{x}_{k+1}$, ici le système linéaire $(I - hA)\,\bm{x}_{k+1} = \bm{x}_k + h\bm{b}$ (une factorisation LU calculée une fois). Sur l'exemple, $h = 5$~s (120 pas) donne une erreur de $0{,}013$~°C, et $h = 30$~s (20 pas) une erreur de $0{,}09$~°C : le pas n'est plus limité que par la précision voulue.
+
+\subsection{Pas adaptatif}
+
+Un pas fixe est trop petit là où la solution varie peu et trop grand dans les transitoires. Une \textbf{paire emboîtée} calcule deux approximations d'ordres $p$ et $p+1$ avec les mêmes évaluations de $\bm{f}$ ; leur écart $e$ estime l'erreur locale. On accepte le pas si $e \le \text{tol}$, et dans tous les cas on ajuste
+\begin{equation}
+    h \leftarrow h \cdot \min\Bigl(5, \max\bigl(0{,}2;\ 0{,}9\,(\text{tol}/e)^{1/(p+1)}\bigr)\Bigr).
+    \label{eq:controle_pas}
+\end{equation}
+La paire la plus simple combine Euler (ordre 1) et Heun (ordre 2), avec $p = 1$. Les solveurs de production utilisent des paires d'ordre plus élevé, comme Dormand-Prince 5(4) ou Tsitouras 5(4).
+
+Sur le modèle du ver, la paire Euler-Heun s'adapte à la précision : 22 pas acceptés suffisent pour 8~heures. Sur le modèle thermique, avec une tolérance de $10^{-3}$, elle fait $3\,188$ pas pour 600 secondes et $30\,255$ pas pour 6000 secondes : le pas reste bloqué vers $0{,}19$~s, la limite de stabilité, alors que la solution est constante depuis longtemps. Un solveur adaptatif explicite qui fait des millions de petits pas sur une solution lisse est le symptôme habituel de la raideur. Le remède est une méthode implicite à pas adaptatif (Rosenbrock, BDF).
+
+\paragraph{En pratique.} En Julia, l'écosystème de référence est \texttt{DifferentialEquations.jl} (Rackauckas et Nie, 2017), ou sa partie \texttt{OrdinaryDiffEq.jl}. Il choisit les pas, détecte les événements d'état et propose des dizaines de méthodes. Ces paquets ne font pas partie de l'environnement du cours ; l'usage est présenté en matériel supplémentaire (section~\ref{sec:supp-continu}).
+
+%==============================================================================
+\section{Modèles stochastiques à temps continu}
+\label{sec:stochastique_continu}
+%==============================================================================
+
+\subsection{Chaînes de Markov de population et algorithme de Gillespie}
+
+L'équation~\eqref{eq:sir} décrit des \emph{fractions} de machines comme si elles variaient continûment. En réalité, l'état est un triplet d'entiers $(S, I, R)$ qui change d'une unité à la fois : c'est une chaîne de Markov à temps continu, avec deux transitions possibles depuis chaque état :
+\begin{center}
+\begin{tabular}{@{}lll@{}}
+\toprule
+Transition & Effet & Taux \\
+\midrule
+Infection & $(S, I, R) \to (S-1, I+1, R)$ & $a_1 = \beta S I / N$ \\
+Correctif & $(S, I, R) \to (S, I-1, R+1)$ & $a_2 = \gamma I$ \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\begin{algorithme}[Algorithme de Gillespie (\emph{Stochastic Simulation Algorithm})]
+\label{alg:gillespie}
+Soit un état $\bm{X}$ et des transitions $j = 1, \dots, m$ de taux $a_j(\bm{X})$ et de vecteurs de changement $\bm{\nu}_j$.
+\begin{enumerate}[label=\textbf{Étape \arabic* :}]
+    \item Calculer $a_j = a_j(\bm{X})$ et $a_0 = \sum_j a_j$. Si $a_0 = 0$, terminer.
+    \item Générer $E \sim \mathrm{Exp}(a_0)$ et avancer l'horloge : $t \leftarrow t + E$.
+    \item Choisir la transition $J = j$ avec probabilité $a_j / a_0$ (inversion de la loi discrète, chapitre~\ref{chap:variables_processus}).
+    \item Appliquer $\bm{X} \leftarrow \bm{X} + \bm{\nu}_J$ et retourner à l'étape 1.
+\end{enumerate}
+\end{algorithme}
+
+\begin{proposition}
+\label{prop:gillespie}
+Si les transitions surviennent après des durées indépendantes $E_j \sim \mathrm{Exp}(a_j)$, le minimum $\min_j E_j$ suit la loi $\mathrm{Exp}(a_0)$, l'indice $J$ du minimum vaut $j$ avec probabilité $a_j/a_0$, et $J$ est indépendant de $\min_j E_j$. L'algorithme de Gillespie simule donc la chaîne \emph{exactement}, sans erreur de discrétisation.
+\end{proposition}
+\voirannexe{sec:annexe-continu}
+
+L'algorithme de Gillespie est une simulation à événements discrets dont la liste d'événements futurs ne contient qu'un événement : le prochain changement d'état, recalculé après chaque transition. Grâce à l'absence de mémoire de la loi exponentielle, il est inutile de conserver les durées tirées pour les transitions qui n'ont pas eu lieu. Son coût est proportionnel au nombre de transitions, donc à $N$ pour une épidémie qui touche une fraction fixe de la population.
+
+\subsection{La limite fluide}
+
+\begin{theoreme}[Kurtz, 1970]
+\label{thm:kurtz}
+Soit $\bm{X}^N(t)$ une chaîne de population dont les taux s'écrivent $a_j(\bm{X}) = N\,\alpha_j(\bm{X}/N)$, avec $\alpha_j$ lipschitziennes. Si $\bm{X}^N(0)/N \to \bm{x}_0$, alors pour tout horizon $T$ fini,
+\[
+    \sup_{t \le T} \Bigl\| \frac{\bm{X}^N(t)}{N} - \bm{x}(t) \Bigr\| \xrightarrow[N \to \infty]{\text{p.s.}} 0,
+    \qquad \dot{\bm{x}} = \sum_j \bm{\nu}_j\, \alpha_j(\bm{x}),\ \ \bm{x}(0) = \bm{x}_0,
+\]
+et les fluctuations autour de $\bm{x}(t)$ sont d'ordre $1/\sqrt{N}$.
+\end{theoreme}
+
+Pour le modèle SIR, $\alpha_1(s, i, r) = \beta s i$ et $\alpha_2 = \gamma i$ : l'équation limite est exactement~\eqref{eq:sir}. L'EDO est donc la \emph{moyenne} du modèle stochastique quand la population est grande. Avec $R_0 = \beta/\gamma = 2$, elle prédit une épidémie qui touche une fraction $z$ des machines solution de $z = 1 - e^{-R_0 z}$, soit $z = 0{,}797$, avec un pic de $1 - (1 + \ln R_0)/R_0 = 15{,}3$\,\% de machines infectées simultanément.
+
+\begin{table}[htbp]
+\centering
+\caption{Ver SIR ($\beta = 1{,}8$, $\gamma = 0{,}9$, une machine infectée au départ), simulé par l'algorithme de Gillespie. Taille finale et pic : moyenne et écart-type sur les épidémies majeures (taille finale supérieure à 20\,\%). Notebook du chapitre~9.}
+\label{tab:gillespie_sir}
+\begin{tabular}{@{}rrcccc@{}}
+\toprule
+$N$ & Réplications & $\Prob(\text{extinction rapide})$ & Taille finale & Pic d'infectés & Transitions \\
+\midrule
+100 & 2000 & 0{,}534 & $0{,}780 \pm 0{,}112$ & $0{,}225 \pm 0{,}065$ & 155 \\
+1\,000 & 2000 & 0{,}506 & $0{,}794 \pm 0{,}030$ & $0{,}166 \pm 0{,}023$ & 1\,587 \\
+10\,000 & 1000 & 0{,}524 & $0{,}797 \pm 0{,}009$ & $0{,}156 \pm 0{,}008$ & 15\,940 \\
+100\,000 & 200 & 0{,}490 & $0{,}797 \pm 0{,}003$ & $0{,}154 \pm 0{,}002$ & 159\,353 \\
+\midrule
+EDO & --- & 0 & 0{,}797 & 0{,}153 & --- \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Le tableau~\ref{tab:gillespie_sir} illustre le théorème : l'écart-type de la taille finale est divisé par environ $\sqrt{10} \approx 3{,}2$ chaque fois que $N$ est multiplié par 10. Il montre aussi ce que l'EDO ne voit pas : \textbf{environ une fois sur deux, l'infection s'éteint d'elle-même} avant de toucher plus de quelques machines, quel que soit $N$. Au début, le nombre d'infectés se comporte comme un processus de naissance et de mort de taux $\beta$ et $\gamma$, qui s'éteint avec probabilité $\gamma/\beta = 1/R_0 = 0{,}5$ à partir d'un seul individu. Le modèle continu déterministe est \emph{réaliste} pour les grandes populations et les questions sur la moyenne ; il ne l'est pas pour les petits effectifs, l'extinction ou les événements rares. C'est une question de validation (chapitre~\ref{chap:verif_valid_metriques}) : un modèle n'est valide que pour une question donnée.
+
+\subsection{Modèle fluide et simulation à événements discrets}
+\label{sec:fluide_vs_sed}
+
+Le même raisonnement s'applique au service web. La file $M_t/M/c$ (arrivées de Poisson de taux $\lambda(t)$, $c$ serveurs exponentiels de taux $\mu$) est une chaîne de population ; quand on multiplie $\lambda$ et $c$ par $N$, $\bm{X}^N/N$ converge vers la solution du modèle fluide~\eqref{eq:fluide}. Le notebook compare les deux sur une journée de 12 heures avec $\mu = 1$/min, $c = 10$ et
+\[
+    \lambda(t) = 7 + 5 \sin(\pi t / 720) \text{ requêtes/min}, \qquad t \in [0, 720] \text{ min},
+\]
+qui place le service en surcharge ($\lambda(t) > c\mu$) entre $t \approx 147$ et $t \approx 573$~min. Comme les services sont exponentiels, le nombre $N(t)$ de requêtes présentes est une chaîne de naissance et de mort, de taux $\lambda(t)$ et $\mu\min(N, c)$. On la simule exactement par \emph{uniformisation} : des événements candidats arrivent au taux constant $\Lambda = \max_t \lambda(t) + c\mu$ ; à l'instant $t$, un candidat est une arrivée avec probabilité $\lambda(t)/\Lambda$, un départ avec probabilité $\mu\min(N, c)/\Lambda$, et sinon un événement fictif. C'est l'amincissement de l'algorithme~\ref{alg:lewis_shedler} appliqué à l'algorithme de Gillespie. On estime $\E[N(t)]$ sur 1000 réplications ; le modèle fluide est intégré par RK4.
+
+\begin{table}[htbp]
+\centering
+\caption{Modèle fluide et moyenne $\E[N(t)]$ de la file simulée exactement (1000 réplications ; demi-largeur de l'intervalle à 95\,\% entre parenthèses ; écart relatif du fluide). À droite, la charge et le nombre de serveurs sont multipliés par 10. Notebook du chapitre~9.}
+\label{tab:fluide_sed}
+\small
+\begin{tabular}{@{}rr rrr rrr@{}}
+\toprule
+ & & \multicolumn{3}{c}{$c = 10$} & \multicolumn{3}{c}{$c = 100$, charge $\times 10$} \\
+\cmidrule(lr){3-5} \cmidrule(l){6-8}
+$t$ (min) & $\lambda(t)$ & $\E[N(t)]$ & $q(t)$ & écart & $\E[N(t)]$ & $q(t)$ & écart \\
+\midrule
+60 & 8,3 & 10,1 (0,3) & 8,3 & $-18$\,\% & 83,1 (0,6) & 82,7 & $-0{,}4$\,\% \\
+120 & 9,5 & 17,8 (0,7) & 9,5 & $-47$\,\% & 101,5 (1,1) & 94,8 & $-6{,}6$\,\% \\
+180 & 10,5 & 40,7 (1,5) & 18,9 & $-54$\,\% & 237,2 (4,6) & 188,8 & $-20$\,\% \\
+240 & 11,3 & 100,2 (2,5) & 76,2 & $-24$\,\% & 815 (8) & 762 & $-6{,}5$\,\% \\
+360 & 12,0 & 312,1 (4,0) & 289,2 & $-7{,}4$\,\% & 2\,939 (13) & 2\,892 & $-1{,}6$\,\% \\
+480 & 11,3 & 525,5 (5,3) & 502,1 & $-4{,}5$\,\% & 5\,069 (17) & 5\,021 & $-0{,}9$\,\% \\
+600 & 9,5 & 586,7 (6,2) & 561,6 & $-4{,}3$\,\% & 5\,661 (19) & 5\,616 & $-0{,}8$\,\% \\
+720 & 7,0 & 381,6 (6,7) & 355,1 & $-7{,}0$\,\% & 3\,597 (21) & 3\,551 & $-1{,}3$\,\% \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Le modèle fluide sous-estime toujours la moyenne (tableau~\ref{tab:fluide_sed}), mais pas partout de la même façon.
+\begin{itemize}
+    \item \textbf{En sous-charge} ($t = 60$~min), il prédit $\lambda/\mu$ requêtes, toutes en service, et aucune attente. Il ignore les files créées par la seule variabilité (formule d'Erlang~C), d'où un écart de 18\,\% avec 10 serveurs. Avec 100 serveurs à la même charge, ces files disparaissent presque (économie d'échelle) et l'écart tombe à 0,4\,\%.
+    \item \textbf{Au passage en surcharge} ($t \approx 150$ à $240$~min), $\lambda(t)$ est proche de $c\mu$. C'est le régime de trafic intense, où la variabilité pèse le plus : la file stochastique grossit avant même que $\lambda(t)$ ne dépasse $c\mu$, et l'écart atteint 54\,\% (20\,\% à l'échelle 10).
+    \item \textbf{En surcharge établie}, la file croît au rythme $\lambda(t) - c\mu$, quel que soit le hasard : l'écart relatif descend à 4 à 7\,\% (1 à 2\,\% à l'échelle 10). L'écart absolu accumulé pendant la transition, environ 25 requêtes avec 10 serveurs, demeure.
+\end{itemize}
+Quand la charge et le nombre de serveurs sont multipliés par 10, tous les écarts relatifs diminuent, comme le prédit le théorème~\ref{thm:kurtz}. Le modèle fluide s'intègre en moins d'une milliseconde, contre 0,8~s pour 1000 trajectoires de la chaîne (7,8~s à l'échelle 10) : il sert au dimensionnement grossier et à l'exploration rapide, la simulation stochastique au réglage fin, en particulier près de la saturation.
+
+\paragraph{Une remarque de performance.} Le même modèle écrit avec une \texttt{Resource} de \texttt{ConcurrentSim.jl}, un processus par requête, est beaucoup plus lent ici : en surcharge, des centaines de requêtes attendent dans la file de la ressource, et la version utilisée de la bibliothèque recopie cette file à chaque libération : le coût d'une libération croît avec la longueur de la file. Mesurer le temps de calcul en fonction de l'horizon (chapitre~\ref{chap:architecture_logicielle}) révèle ce genre de comportement quadratique ; une représentation plus compacte de l'état, quand le modèle le permet, l'évite.
+
+\subsection{Équations différentielles stochastiques}
+
+Entre l'EDO, qui ignore le hasard, et la chaîne de Markov, qui le représente transition par transition, une \textbf{équation différentielle stochastique} (EDS) ajoute à la dynamique un bruit continu :
+\begin{equation}
+    dX(t) = a\bigl(X(t)\bigr)\,dt + b\bigl(X(t)\bigr)\,dW(t),
+    \label{eq:eds}
+\end{equation}
+où $W$ est un mouvement brownien : $W(0) = 0$, des accroissements indépendants, et $W(t + h) - W(t) \sim \mathcal{N}(0, h)$. Le schéma d'\textbf{Euler-Maruyama} généralise~\eqref{eq:euler} :
+\begin{equation}
+    X_{k+1} = X_k + a(X_k)\,h + b(X_k)\,\Delta W_k, \qquad \Delta W_k = \sqrt{h}\,Z_k,\quad Z_k \sim \mathcal{N}(0, 1) \text{ i.i.d.}
+    \label{eq:euler_maruyama}
+\end{equation}
+
+On distingue deux notions d'erreur. L'\textbf{erreur forte} $\E|X_h(T) - X(T)|$ mesure la proximité des trajectoires, quand la simulation doit suivre un chemin brownien donné. L'\textbf{erreur faible} $|\E[g(X_h(T))] - \E[g(X(T))]|$ ne porte que sur les espérances, ce qui suffit pour estimer une moyenne ou une probabilité. Sous des hypothèses de régularité, Euler-Maruyama est d'ordre fort $1/2$ et d'ordre faible $1$ (Kloeden et Platen, 1992 ; Higham, 2001).
+
+\paragraph{Mesurer l'ordre fort.} Le test~\eqref{eq:ordre_observe} s'applique encore, à condition de comparer des trajectoires \emph{pilotées par le même chemin brownien}. On tire les accroissements sur une grille fine de pas $2^{-10}$, puis on les additionne par paquets pour obtenir les accroissements des grilles plus grossières : c'est l'idée des nombres aléatoires communs (chapitre~\ref{chap:reduction_variance_2_crn}) appliquée à la discrétisation. Sur le mouvement brownien géométrique $dX = aX\,dt + bX\,dW$ ($a = 1$, $b = 0{,}8$, $X_0 = 1$), de solution exacte $X(T) = X_0\exp\bigl((a - b^2/2)T + bW(T)\bigr)$, le notebook trouve, sur $5\,000$ chemins, une erreur forte qui passe de $0{,}49$ à $0{,}086$ quand $h$ passe de $1/4$ à $1/128$. La pente log-log vaut $0{,}502$.
+
+\paragraph{Le biais d'un schéma : le processus d'Ornstein-Uhlenbeck.} L'EDS $dX = -\kappa X\,dt + \sigma\,dW$ décrit une grandeur qui revient vers 0 ; sa loi stationnaire est $\mathcal{N}\bigl(0, \sigma^2/(2\kappa)\bigr)$. Le schéma d'Euler-Maruyama est l'autorégression $X_{k+1} = (1 - \kappa h)X_k + \sigma\sqrt{h}\,Z_k$, dont la variance stationnaire vaut
+\begin{equation}
+    v_h = \frac{\sigma^2 h}{1 - (1 - \kappa h)^2} = \frac{\sigma^2}{\kappa(2 - \kappa h)} = \frac{\sigma^2}{2\kappa}\Bigl(1 + \frac{\kappa h}{2} + \mathcal{O}(h^2)\Bigr) :
+    \label{eq:ou_variance_em}
+\end{equation}
+un biais d'ordre $h$, qui illustre l'ordre faible 1. Avec $\kappa = 0{,}5$ et $\sigma = 0{,}4$ (variance vraie $0{,}16$), le notebook mesure $0{,}213$ pour $h = 1$ et $0{,}182$ pour $h = 0{,}5$, conformément à~\eqref{eq:ou_variance_em}. Ce processus admet pourtant une \textbf{discrétisation exacte},
+\begin{equation}
+    X_{k+1} = e^{-\kappa h} X_k + \sigma \sqrt{\frac{1 - e^{-2\kappa h}}{2\kappa}}\; Z_k,
+    \label{eq:ou_exact}
+\end{equation}
+qui donne $0{,}162$ avec $h = 1$. Quand la loi de transition est connue, on l'échantillonne directement : on supprime ainsi toute erreur de discrétisation, comme l'algorithme de Gillespie le fait pour une chaîne de Markov.
+
+\paragraph{Application : arrivées surdispersées.} Dans un journal d'accès réel, le nombre de requêtes par minute varie souvent davantage qu'une loi de Poisson ne le permet, parce que l'intensité elle-même fluctue (robots, campagnes, pannes en amont). Un \textbf{processus de Cox} modélise ce phénomène : l'intensité $\lambda(t) = \lambda_0 \exp\bigl(X(t) - v/2\bigr)$ est pilotée par un processus d'Ornstein-Uhlenbeck $X$ de variance stationnaire $v$ (le terme $-v/2$ garde $\E[\lambda(t)] = \lambda_0$), et les arrivées sont de Poisson conditionnellement à $\lambda$. L'\emph{indice de dispersion} des comptes $D = \Var(N)/\E[N]$ vaut 1 pour Poisson et, pour une intensité constante sur chaque minute,
+\begin{equation}
+    D = 1 + \lambda_0\bigl(e^{v} - 1\bigr).
+    \label{eq:dispersion_cox}
+\end{equation}
+Avec $\lambda_0 = 6$/min et $v = 0{,}16$, le notebook mesure $D = 2{,}03$ (théorie $2{,}04$), contre $1{,}00$ pour Poisson, à moyenne égale. Calculer $D$ sur un journal est un test simple à faire avant d'adopter des arrivées de Poisson (chapitre~\ref{chap:input_modeling}).
+
+%==============================================================================
+\section{Simulation hybride}
+\label{sec:hybride}
+%==============================================================================
+
+\subsection{États continus, modes discrets et événements d'état}
+
+Un modèle \emph{hybride} (ou \emph{combiné}) comporte un état continu $\bm{x}(t)$, qui suit une EDO, et un état discret $m(t)$ (un \emph{mode}), constant par morceaux. Le mode choisit l'EDO, $\dot{\bm{x}} = \bm{f}_{m}(t, \bm{x})$, et le passage d'un mode à l'autre est déclenché par deux sortes d'événements :
+\begin{itemize}
+    \item les \textbf{événements temporels}, dont la date est connue à l'avance ou tirée au hasard : arrivée d'une tâche, fin de service, panne. Ce sont les événements de la SED ;
+    \item les \textbf{événements d'état}, déclenchés quand l'état continu franchit un seuil, $g(\bm{x}(t)) = 0$ : la température atteint 80~°C, la batterie passe sous 5\,\%, le tampon déborde. Leur date n'est connue qu'en résolvant l'EDO.
+\end{itemize}
+Un événement peut aussi modifier l'état continu (une \emph{réinitialisation}) : un rechargement remet la batterie à 100\,\%.
+
+\subsection{Détecter un événement d'état}
+
+Trois techniques existent, de la plus simple à la plus précise.
+\begin{enumerate}
+    \item \textbf{Test à pas fixe.} On intègre avec un pas $h$ et on teste $g$ à chaque pas. L'événement est détecté avec un retard pouvant aller jusqu'à $h$, et un franchissement aller-retour à l'intérieur d'un pas passe inaperçu.
+    \item \textbf{Localisation par recherche de racine.} Quand $g$ change de signe entre $t_k$ et $t_{k+1}$, on localise la racine par bissection ou par la méthode de la sécante, sur l'interpolation de la solution dans le pas. C'est ce que font les solveurs de production (\texttt{ContinuousCallback} dans \texttt{DifferentialEquations.jl}).
+    \item \textbf{Forme close.} Quand l'EDO est linéaire par morceaux, comme~\eqref{eq:thermique} à $n$ fixé, la date du franchissement se calcule exactement, et l'événement d'état devient un événement ordinaire de l'échéancier.
+\end{enumerate}
+
+\begin{proposition}[Date de franchissement d'un seuil]
+\label{prop:franchissement}
+À $n$ fixé, la solution de~\eqref{eq:thermique} issue de $T(t)$ atteint le seuil $\theta$, strictement compris entre $T(t)$ et $T_\infty(n)$, à l'instant
+\begin{equation}
+    t^* = t + \tau \ln \frac{T(t) - T_\infty(n)}{\theta - T_\infty(n)}, \qquad \tau = RC.
+    \label{eq:franchissement}
+\end{equation}
+Si $\theta$ n'est pas entre $T(t)$ et $T_\infty(n)$, le seuil n'est jamais atteint tant que $n$ ne change pas.
+\end{proposition}
+\voirannexe{sec:annexe-continu}
+
+\subsection{Couplage avec un moteur de SED}
+
+Dans un modèle hybride, la date prévue d'un événement d'état dépend de l'état discret : si une tâche se termine avant que la température n'atteigne 80~°C, la pente change, et la date calculée n'est plus valable. Le couplage avec \texttt{ConcurrentSim.jl} suit donc un schéma de \textbf{prédiction et invalidation} :
+\begin{enumerate}
+    \item le processus « continu » avance l'état continu jusqu'à l'instant courant, calcule la date $t^*$ du prochain franchissement, puis attend \texttt{timeout(sim, t* - now(sim)) | changement} (opérateur de disjonction du chapitre~\ref{chap:concurrentsim_fondements}) ;
+    \item tout processus discret qui modifie le second membre de l'EDO avance d'abord l'état continu jusqu'à l'instant courant avec l'ancien mode, change le mode, puis déclenche l'événement \texttt{changement} ;
+    \item réveillé par l'une ou l'autre des branches, le processus continu traite le franchissement éventuel et recalcule sa prédiction.
+\end{enumerate}
+L'ordre de l'étape~2 est essentiel : intégrer \emph{avant} de changer le mode, sinon l'intervalle écoulé est intégré avec la mauvaise pente. C'est l'analogue continu de la mise à jour de l'aire d'un collecteur à temps continu \emph{avant} le changement de niveau (chapitre~\ref{chap:architecture_logicielle}).
+
+\subsection{Étude de cas : le bridage thermique d'un serveur}
+
+Un serveur à $c = 4$ cœurs reçoit des tâches selon un processus de Poisson de taux $\lambda = 3$/s ; leurs durées sont $\mathrm{Exp}(1)$~s (charge $\rho = 0{,}75$). Sa température suit~\eqref{eq:thermique} avec $T_a = 25$~°C, $R = 0{,}5$~K/W, $C = 60$~J/K ($\tau = 30$~s), $P_0 = 20$~W et $P_1 = 25$~W, d'où
+\[
+    T_\infty(n) = 35 + 12{,}5\,n \ \text{°C} : \quad 35,\ 47{,}5,\ 60,\ 72{,}5,\ 85 \text{ °C pour } n = 0, \dots, 4.
+\]
+À charge moyenne ($n = 3$), la température d'équilibre est de $72{,}5$~°C ; mais quand les quatre cœurs restent occupés assez longtemps, elle monte vers 85~°C. Le contrôleur \textbf{bride} le serveur à 2 cœurs dès que $T \ge T_{\max} = 80$~°C et le libère quand $T \le T_{\text{bas}} = 70$~°C. L'écart entre les deux seuils (l'\emph{hystérésis}) évite des basculements incessants. Le bridage n'interrompt pas les tâches en cours : il réutilise la technique des processus « fantômes » du chapitre~\ref{chap:projet_synthese}, qui réquisitionnent deux cœurs avec la priorité 0 dès qu'ils se libèrent, et les rendent au refroidissement. Le listing~\ref{lst:ch09_controleur} donne le contrôleur événementiel.
+
+\begin{lstlisting}[caption={Contrôleur thermique événementiel : la date du franchissement de seuil devient un événement de la SED, invalidé à chaque changement du nombre de cœurs occupés.}, label={lst:ch09_controleur}]
+# Solution exacte de l'EDO depuis t_maj, le nombre n de coeurs occupes etant constant
+function avancer_temperature!(e::EtatServeur, p, t)
+    Ti = T_inf(p, e.n)
+    e.T = Ti + (e.T - Ti) * exp(-(t - e.t_maj) / tau(p))
+    e.t_maj = t
+end
+signaler!(e) = state(e.changement) == ConcurrentSim.idle && succeed(e.changement)
+
+@resumable function tache(sim, coeurs, e::EtatServeur, p, duree)
+    @yield request(coeurs; priority = 1)
+    avancer_temperature!(e, p, now(sim))    # integrer AVANT de changer n
+    e.n += 1; signaler!(e)
+    @yield timeout(sim, duree)
+    avancer_temperature!(e, p, now(sim))
+    e.n -= 1; signaler!(e)
+    @yield release(coeurs)
+end
+
+@resumable function controleur(sim, coeurs, e::EtatServeur, p)
+    while true
+        avancer_temperature!(e, p, now(sim))
+        if !e.bride && e.T >= p.Tmax - 1e-9
+            brider!(sim, coeurs, e, p)        # lance c - c_bride fantomes
+        elseif e.bride && e.T <= p.Tbas + 1e-9
+            relacher!(sim, e)                 # succeed(e.refroidi)
+        end
+        Ti = T_inf(p, e.n)
+        seuil = e.bride ? p.Tbas : p.Tmax
+        atteignable = e.bride ? Ti < seuil : Ti > seuil
+        e.changement = Event(sim)
+        if atteignable
+            dt = tau(p) * log((e.T - Ti) / (seuil - Ti))   # evenement d'etat prevu
+            @yield timeout(sim, max(dt, 0.0)) | e.changement
+        else
+            @yield e.changement               # rien a prevoir tant que n est constant
+        end
+    end
+end
+\end{lstlisting}
+
+Le notebook compare ce contrôleur à un contrôleur \textbf{à pas fixe} : un processus se réveille toutes les $h$ secondes, avance $T$ d'un pas d'Euler avec la valeur courante de $n$, et teste les seuils. Les durées des tâches sont tirées à l'arrivée sur leur propre flux, ce qui synchronise les nombres aléatoires entre les deux versions : les écarts du tableau~\ref{tab:hybride} sont des \emph{différences appariées} (chapitre~\ref{chap:reduction_variance_2_crn}), mesurables avec 20 réplications d'une heure.
+
+\begin{table}[htbp]
+\centering
+\caption{Bridage thermique : contrôleur événementiel exact et contrôleurs à pas fixe. Écarts appariés par rapport au contrôleur exact, avec la demi-largeur de l'intervalle de confiance à 95\,\% ; 20 réplications d'une heure ; réveils du contrôleur par réplication. Notebook du chapitre~9.}
+\label{tab:hybride}
+\begin{tabular}{@{}lcccr@{}}
+\toprule
+Contrôleur & Temps bridé (\%) & Séjour moyen (s) & Réveils \\
+\midrule
+Événementiel (exact) & $4{,}92 \pm 1{,}18$ & $2{,}318 \pm 0{,}388$ & 21\,662 \\
+\midrule
+Pas fixe, $h = 5$~s & $+5{,}00 \pm 1{,}14$ & $+0{,}594 \pm 0{,}131$ & 719 \\
+Pas fixe, $h = 1$~s & $+0{,}32 \pm 0{,}32$ & $+0{,}036 \pm 0{,}047$ & 3\,599 \\
+Pas fixe, $h = 0{,}1$~s & $+0{,}04 \pm 0{,}08$ & $+0{,}004 \pm 0{,}009$ & 36\,000 \\
+Pas fixe, $h = 0{,}01$~s & $0{,}00 \pm 0{,}00$ & $0{,}000 \pm 0{,}001$ & 360\,000 \\
+\midrule
+Sans bridage & 0 & $1{,}504$ & --- \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+Le contrôleur événementiel est exact et ne se réveille qu'aux changements de $n$, deux fois par tâche. À pas fixe, le biais décroît avec $h$ : avec $h = 5$~s, le serveur est bridé deux fois plus longtemps qu'en réalité, parce que le franchissement est détecté en retard et que le pas d'Euler, trop grand devant $\tau = 30$~s, déforme la dynamique. Avec $h = 0{,}01$~s, l'écart disparaît, au prix de $360\,000$ réveils par heure simulée. La question de fond, enfin, est une question de dimensionnement : sans bridage, la température dépasse 82~°C, mais le bridage fait passer le temps de séjour moyen de $1{,}5$ à $2{,}3$~s.
+
+%==============================================================================
+\section{Choisir un paradigme de modélisation}
+%==============================================================================
+
+\begin{table}[htbp]
+\centering
+\caption{Paradigmes de simulation et domaines d'emploi.}
+\label{tab:paradigmes}
+\begin{tabularx}{\textwidth}{@{}lXX@{}}
+\toprule
+\textbf{Paradigme} & \textbf{Quand l'utiliser} & \textbf{Limites} \\
+\midrule
+Monte-Carlo statique (chap.~\ref{chap:intro_mc}) & le temps ne joue pas de rôle & aucune dynamique \\
+SED (chap.~\ref{chap:sed_evenements_processus} à~\ref{chap:architecture_logicielle}) & entités individuelles, files, ressources, règles métier & coût proportionnel au nombre d'événements \\
+EDO, modèle fluide & grandes populations, grandeurs physiques, dimensionnement grossier & ignore la variabilité, l'extinction, les petits effectifs \\
+Chaîne de Markov (Gillespie) & populations discrètes, taux exponentiels & coût proportionnel à la population \\
+EDS & bruit continu sur une grandeur physique ou un taux & erreur de discrétisation, ordre fort $1/2$ \\
+Hybride & grandeur continue couplée à des événements & détection des événements d'état \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+Le choix dépend de la question posée, comme le montrent les exemples du chapitre. Pour dimensionner une grappe en surcharge, le modèle fluide suffit, et il s'évalue en une fraction de milliseconde. Pour estimer le temps d'attente en sous-charge, il faut la SED. Pour estimer la probabilité qu'un ver s'éteigne de lui-même, il faut le modèle stochastique. Plus de détail n'est pas toujours plus réaliste : chaque composante ajoutée doit être alimentée en données et validée.
+
+%==============================================================================
+\section{Exercices}
+%==============================================================================
+
+\begin{exercice}[Ordre de convergence]
+\begin{enumerate}[label=\arabic*.]
+    \item Programmez la méthode du point milieu, $\bm{x}_{k+1} = \bm{x}_k + h\,\bm{f}\bigl(t_k + h/2, \bm{x}_k + \tfrac{h}{2}\bm{f}(t_k, \bm{x}_k)\bigr)$, et mesurez son ordre sur le modèle du ver.
+    \item Écrivez un test \texttt{@test} qui échoue si l'ordre observé de RK4 entre $h = 0{,}025$ et $h = 0{,}0125$ sort de $[3{,}8 ; 4{,}2]$. Vérifiez qu'il détecte l'erreur introduite dans le notebook.
+    \item Pourquoi faut-il choisir des pas assez petits pour ce test ? Que se passe-t-il si les pas sont si petits que l'erreur atteint $10^{-15}$ ?
+\end{enumerate}
+\end{exercice}
+
+\begin{exercice}[Stabilité]
+\begin{enumerate}[label=\arabic*.]
+    \item Pour l'équation test, déterminez la région de stabilité de la méthode de Heun, c'est-à-dire l'ensemble des $z = h\lambda$ tels que $|1 + z + z^2/2| \le 1$, sur l'axe réel négatif.
+    \item Vérifiez numériquement sur le modèle thermique à deux nœuds le pas limite de Heun et celui de RK4 (pour RK4, la limite sur l'axe réel est $|z| \le 2{,}785$).
+\end{enumerate}
+\end{exercice}
+
+\begin{exercice}[Modèle fluide d'un service avec abandons]
+Les clients d'un service web abandonnent après une patience exponentielle de moyenne $1/\theta$ s'ils attendent encore. Le modèle fluide devient $\dot q = \lambda(t) - \mu\min(q, c) - \theta\,(q - c)^+$.
+\begin{enumerate}[label=\arabic*.]
+    \item Justifiez ce modèle à la manière de la section sur les stocks et flux.
+    \item Avec la charge diurne du notebook, $c = 10$, $\mu = 1$ et $\theta = 0{,}5$/min, comparez $q(t)$ à la SED (motif \texttt{req | timeout} du chapitre~\ref{chap:concurrentsim_fondements}) et au taux d'abandon mesuré.
+\end{enumerate}
+\end{exercice}
+
+\begin{exercice}[Gillespie et réduction de l'état]
+\begin{enumerate}[label=\arabic*.]
+    \item Simulez le modèle SIR avec $I_0 = 5$ machines infectées au départ. Comparez la probabilité d'extinction rapide à $(1/R_0)^{I_0}$.
+    \item Combien de transitions l'algorithme de Gillespie effectue-t-il pour $N = 10^6$ ? Estimez le temps de calcul, et comparez-le à l'intégration de l'EDO.
+    \item Montrez que, dans le modèle SIR, le compartiment $R$ n'influence pas les taux : on peut ne simuler que $(S, I)$.
+\end{enumerate}
+\end{exercice}
+
+\begin{exercice}[Euler-Maruyama et ordre faible]
+Pour le mouvement brownien géométrique, $\E[X_h(T)] = X_0(1 + ah)^{T/h}$ exactement (le montrer).
+\begin{enumerate}[label=\arabic*.]
+    \item En déduire que l'erreur faible sur l'espérance est d'ordre 1.
+    \item Pourquoi est-il difficile de mesurer cet ordre par simulation ? Estimez le nombre de chemins nécessaire pour distinguer l'erreur faible de $h = 1/64$ du bruit de Monte-Carlo.
+\end{enumerate}
+\end{exercice}
+
+\begin{exercice}[Bridage thermique]
+\begin{enumerate}[label=\arabic*.]
+    \item Dans le contrôleur à pas fixe, remplacez le pas d'Euler par la solution exacte sur le pas, avec $n$ constant. Quelle part du biais de $h = 5$~s disparaît ? Que reste-t-il ?
+    \item Avec le contrôleur exact, tracez le temps bridé et le temps de séjour en fonction de $T_{\text{bas}} \in \{60, 65, 70, 75\}$. Combien de basculements par heure observez-vous ?
+    \item Proposez une politique qui garantit $T \le 80$~°C en tout temps sans brider à 2 cœurs.
+\end{enumerate}
+\end{exercice}
+
+%==============================================================================
+\section{Matériel supplémentaire}
+\label{sec:supp-continu}
+%==============================================================================
+\supplementaire
+
+\subsection{Résoudre une EDO avec \texttt{DifferentialEquations.jl}}
+
+Les paquets de \texttt{DifferentialEquations.jl} ne font pas partie de l'environnement du cours (leur précompilation est longue) ; on les ajoute au besoin avec \texttt{Pkg.add("OrdinaryDiffEq")}. Le modèle thermique à deux nœuds se résout avec une méthode de Rosenbrock adaptée aux problèmes raides, et un \texttt{ContinuousCallback} localise un événement d'état par recherche de racine :
+
+\begin{lstlisting}[caption={Problème raide et événement d'état avec \texttt{OrdinaryDiffEq.jl}.}, label={lst:ch09_diffeq}]
+using OrdinaryDiffEq
+f!(du, u, p, t) = (du .= A * u .+ b)                  # forme en place
+prob = ODEProblem(f!, [25.0, 25.0], (0.0, 600.0))
+sol = solve(prob, Rodas5(); reltol = 1e-8, abstol = 1e-8)
+sol(600.0)                                           # interpolation continue
+
+# Evenement d'etat : la puce atteint 60 degres -> on note l'instant et on arrete
+condition(u, t, integrateur) = u[1] - 60.0
+affect!(integrateur) = terminate!(integrateur)
+sol60 = solve(prob, Rodas5(); callback = ContinuousCallback(condition, affect!))
+sol60.t[end]                                         # instant du franchissement
+\end{lstlisting}
+
+\subsection{Exemple classique : le modèle proie-prédateur de Lotka-Volterra}
+
+Le modèle $\dot x = \alpha x - \beta x y$, $\dot y = \delta x y - \gamma y$ décrit une population de proies $x$ et de prédateurs $y$. La quantité $V(x, y) = \delta x - \gamma\ln x + \beta y - \alpha \ln y$ est constante le long des trajectoires exactes : sa dérive mesure l'erreur d'un intégrateur sans connaître la solution. C'est un test par invariant, comme la loi de Little pour une SED (chapitre~\ref{chap:verif_valid_metriques}). Dans le notebook, avec $(\alpha, \beta, \gamma, \delta) = (1 ; 0{,}1 ; 1{,}5 ; 0{,}075)$, Euler fait dériver l'invariant au point que les orbites s'écartent en spirale, alors que RK4 le conserve presque exactement.
+
+\subsection{Autres domaines}
+
+\begin{itemize}
+    \item \textbf{Santé publique.} Le modèle SIR et ses variantes (SEIR, avec vaccination) servent à planifier les capacités hospitalières ; les versions stochastiques estiment la probabilité qu'un foyer s'éteigne de lui-même.
+    \item \textbf{Finance.} Le mouvement brownien géométrique est le modèle de Black et Scholes. Le prix d'une option se calcule par Monte-Carlo avec la solution exacte (chapitre~\ref{chap:intro_mc}), ou avec Euler-Maruyama quand la volatilité dépend de l'état.
+    \item \textbf{Logistique.} Les modèles de dynamique des systèmes d'une chaîne d'approvisionnement (stocks, commandes en transit, délais) reproduisent l'\emph{effet coup de fouet} : la variabilité des commandes croît en remontant la chaîne.
+\end{itemize}
+
+%==============================================================================
+\section{Annexe : démonstrations}
+\label{sec:annexe-continu}
+%==============================================================================
+\annexepreuves
+
+\begin{proof}[Démonstration du théorème~\ref{thm:euler_ordre1}]
+Notons $\bm{e}_k = \bm{x}_k - \bm{x}(t_k)$. Par Taylor, $\bm{x}(t_{k+1}) = \bm{x}(t_k) + h\bm{f}(t_k, \bm{x}(t_k)) + \bm{r}_k$ avec $\|\bm{r}_k\| \le Mh^2/2$. En soustrayant au schéma~\eqref{eq:euler} et en utilisant la constante de Lipschitz,
+\[
+    \|\bm{e}_{k+1}\| \le \|\bm{e}_k\| + hL\|\bm{e}_k\| + \frac{Mh^2}{2} = (1 + hL)\|\bm{e}_k\| + \frac{Mh^2}{2}.
+\]
+Avec $\bm{e}_0 = 0$, par récurrence, $\|\bm{e}_k\| \le \frac{Mh^2}{2}\sum_{j=0}^{k-1}(1 + hL)^j = \frac{Mh}{2L}\bigl((1 + hL)^k - 1\bigr)$, et $(1 + hL)^k \le e^{khL} \le e^{L(T - t_0)}$.
+\end{proof}
+
+\paragraph{Stabilité d'Euler explicite et implicite.} Pour $\dot x = \lambda x$, Euler explicite donne $x_k = (1 + h\lambda)^k x_0$, borné si et seulement si $|1 + h\lambda| \le 1$ ; pour $\lambda < 0$ réel, c'est $h \le 2/|\lambda|$. Euler implicite donne $x_{k+1} = x_k + h\lambda x_{k+1}$, soit $x_k = (1 - h\lambda)^{-k}x_0$, qui tend vers 0 pour tout $h > 0$ dès que $\lambda < 0$. Pour $\dot{\bm{x}} = A\bm{x}$ avec $A$ diagonalisable, on applique ces résultats à chaque valeur propre.
+
+\begin{proof}[Démonstration de la proposition~\ref{prop:gillespie}]
+Pour $s \ge 0$, par indépendance, $\Prob(\min_j E_j > s) = \prod_j e^{-a_j s} = e^{-a_0 s}$. Ensuite,
+\[
+    \Prob\bigl(J = j,\ \min_i E_i > s\bigr) = \int_s^\infty a_j e^{-a_j u} \prod_{i \ne j} e^{-a_i u}\dd u = \frac{a_j}{a_0}\, e^{-a_0 s},
+\]
+qui se factorise en $\Prob(J = j)\,\Prob(\min_i E_i > s)$ avec $\Prob(J = j) = a_j/a_0$. Après la transition, la propriété d'absence de mémoire de la loi exponentielle et la propriété de Markov permettent de recommencer à partir du nouvel état avec des durées neuves.
+\end{proof}
+
+\paragraph{Extinction précoce.} Tant que $I \ll N$, on a $S/N \approx 1$, et $I$ se comporte comme un processus de naissance et de mort linéaire de taux $\beta I$ et $\gamma I$. La suite des sauts est une marche aléatoire qui monte avec probabilité $p = \beta/(\beta + \gamma)$ ; partant de 1, elle atteint 0 avec probabilité $q/p = \gamma/\beta$ si $p > 1/2$ (problème de la ruine du joueur avec une fortune adverse infinie). À partir de $I_0$ infectés indépendants, la probabilité d'extinction vaut $(\gamma/\beta)^{I_0}$.
+
+\begin{proof}[Démonstration de la proposition~\ref{prop:franchissement}]
+À $n$ fixé, \eqref{eq:thermique} s'écrit $\dot T = -(T - T_\infty)/\tau$, de solution $T(s) = T_\infty + (T(t) - T_\infty)e^{-(s - t)/\tau}$. Cette fonction est strictement monotone et tend vers $T_\infty$ ; elle prend la valeur $\theta$ si et seulement si $\theta$ est strictement entre $T(t)$ et $T_\infty$, et alors $e^{-(t^* - t)/\tau} = (\theta - T_\infty)/(T(t) - T_\infty)$, d'où~\eqref{eq:franchissement}.
+\end{proof}
+
+\paragraph{Variance stationnaire du schéma d'Euler-Maruyama pour Ornstein-Uhlenbeck.} Si $X_k$ a la variance stationnaire $v_h$ et est indépendant de $Z_k$, $v_h = (1 - \kappa h)^2 v_h + \sigma^2 h$, d'où $v_h = \sigma^2 h/(1 - (1 - \kappa h)^2) = \sigma^2/(\kappa(2 - \kappa h))$, qui existe si $0 < \kappa h < 2$ (la même condition de stabilité que~\eqref{eq:stabilite_euler}). Pour la discrétisation exacte, $X(t + h) = e^{-\kappa h}X(t) + \sigma\int_t^{t+h} e^{-\kappa(t + h - u)}\dd W(u)$, et l'intégrale stochastique est gaussienne, centrée, de variance $\sigma^2\int_0^h e^{-2\kappa u}\dd u = \sigma^2(1 - e^{-2\kappa h})/(2\kappa)$ (isométrie d'Itô).
+
+\paragraph{Indice de dispersion d'un processus de Cox.} Conditionnellement à $\lambda$, $N \sim \mathrm{Poisson}(\lambda)$. Par la variance totale, $\Var(N) = \E[\Var(N \mid \lambda)] + \Var(\E[N \mid \lambda]) = \E[\lambda] + \Var(\lambda)$. Avec $\lambda = \lambda_0 e^{X - v/2}$ et $X \sim \mathcal{N}(0, v)$, $\E[\lambda] = \lambda_0$ et $\E[\lambda^2] = \lambda_0^2 e^{v}$, donc $\Var(\lambda) = \lambda_0^2(e^v - 1)$ et $D = 1 + \lambda_0(e^v - 1)$.

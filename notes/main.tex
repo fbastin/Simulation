@@ -119,10 +119,10 @@
 \newcommand{\supplementaire}{\par\noindent\fbox{\parbox{\dimexpr\linewidth-2\fboxsep-2\fboxrule}{\small\textbf{Matériel supplémentaire.} Cette section n'est pas couverte en classe et n'est pas matière à examen ; elle est fournie pour approfondir ou pour être abordée si le temps le permet.}}\par\medskip}
 \newcommand{\annexepreuves}{\par\noindent\fbox{\parbox{\dimexpr\linewidth-2\fboxsep-2\fboxrule}{\small\textbf{Annexe.} Les démonstrations ci-dessous complètent les énoncés du chapitre. Elles ne sont pas matière à examen.}}\par\medskip}
 
-\title{\textbf{\textcolor{bleuUni}{Notes de cours : Simulation stochastique et à événements discrets}}\\
-\Large Modélisation, analyse statistique et optimisation avec Julia et \texttt{ConcurrentSim.jl}\\
-\large Cours de fin de baccalauréat}
-\author{Département d'informatique et de recherche opérationnelle}
+\title{\textbf{\textcolor{bleuUni}{IFT 3245 -- Simulation et modèles}}\\[0.3em]
+\Large Notes de cours\\[0.2em]
+\large Simulation continue, à événements discrets et stochastique avec Julia et \texttt{ConcurrentSim.jl}}
+\author{Fabian Bastin\\ \small Département d'informatique et de recherche opérationnelle\\ \small Université de Montréal}
 \date{\today}
 
 \begin{document}
@@ -130,7 +130,9 @@
 \frontmatter
 \maketitle
 \chapter*{Avant-propos}
-Ces notes accompagnent un cours de dernière année de baccalauréat en informatique.
+Ces notes accompagnent le cours IFT~3245 \emph{Simulation et modèles}, suivi en dernière année
+du baccalauréat en informatique. Le tableau~\ref{tab:description_officielle} relie chaque
+élément de la description officielle du cours aux chapitres qui le traitent.
 Elles privilégient l'algorithmique, la conception logicielle, la performance et la
 reproductibilité ; les résultats mathématiques sont énoncés, motivés et vérifiés
 empiriquement par le code. Deux conventions s'appliquent à chaque chapitre :
@@ -138,12 +140,32 @@ empiriquement par le code. Deux conventions s'appliquent à chaque chapitre :
   \item les \textbf{démonstrations} sont regroupées dans une annexe en fin de chapitre ;
   \item une section \textbf{Matériel supplémentaire} reprend des exemples d'autres
         domaines (finance, santé, logistique) et des sujets optionnels, comme le
-        quasi-Monte-Carlo au chapitre~11, abordés seulement si le temps le permet.
+        quasi-Monte-Carlo au chapitre~12, abordés seulement si le temps le permet.
 \end{itemize}
 Le fil rouge du cours est un \emph{service web en grappe} : des requêtes arrivent,
 sont réparties entre des serveurs, attendent, expirent, échouent et sont relancées.
 Les collecteurs statistiques utilisés à partir du chapitre~8 proviennent du paquet
 \texttt{SimCollectors.jl}.
+
+\begin{table}[htbp]
+\centering
+\caption{Description officielle d'IFT~3245 et chapitres correspondants.}
+\label{tab:description_officielle}
+\begin{tabularx}{\textwidth}{@{}lX@{}}
+\toprule
+\textbf{Élément de la description} & \textbf{Chapitres} \\
+\midrule
+Modèles de simulation & 1 (typologie, étapes d'une étude), 16 (cycle de vie, étude de cas) \\
+Simulations continues et à événements discrets & 9 (continu et hybride) ; 2 à 4 et 8 (événements discrets) \\
+Modélisation stochastique & 6 (variables et processus), 7 (modélisation des entrées), 9 (chaînes de Markov, EDS) \\
+Validation et réalisme & 10 (vérification, validation, confrontation au système réel) \\
+Analyse des résultats & 11 (analyse des sorties), 14 (comparaison de systèmes), 15 (optimisation) \\
+Techniques de réduction de la variance & 12 et 13 \\
+Génération de valeurs pseudoaléatoires & 5 (générateurs, flux), 6 (lois non uniformes) \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
 \tableofcontents
 
 \mainmatter
@@ -155,12 +177,13 @@ Les collecteurs statistiques utilisés à partir du chapitre~8 proviennent du pa
 \include{chap06_variables_processus_aleatoires}
 \include{chap07_modelisation_entrees}
 \include{chap08_architecture_logicielle_simulateur}
-\include{chap09_verification_validation_metriques}
-\include{chap10_analyse_sorties}
-\include{chap11_reduction_variance_1}
-\include{chap12_reduction_variance_2_crn}
-\include{chap13_comparaison_plans_experiences}
-\include{chap14_optimisation_simulation}
-\include{chap15_projet_synthese}
+\include{chap09_simulation_continue_hybride}
+\include{chap10_verification_validation_metriques}
+\include{chap11_analyse_sorties}
+\include{chap12_reduction_variance_1}
+\include{chap13_reduction_variance_2_crn}
+\include{chap14_comparaison_plans_experiences}
+\include{chap15_optimisation_simulation}
+\include{chap16_projet_synthese}
 
 \end{document}

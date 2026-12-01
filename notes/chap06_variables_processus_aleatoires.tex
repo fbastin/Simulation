@@ -9,7 +9,7 @@ Ce chapitre présente les grands \emph{algorithmes} de génération non uniforme
 \section{Méthode de l'inversion}
 %==============================================================================
 
-La méthode de la transformation inverse est, lorsqu'elle est applicable à coût raisonnable, la méthode de choix en simulation : elle consomme exactement \textbf{une seule} variable uniforme $U \sim \mathcal{U}(0,1)$ par réalisation générée et préserve la monotonie des tirages, propriété cruciale pour les techniques de réduction de variance (variables antithétiques et nombres aléatoires communs, chapitres 11 et 12).
+La méthode de la transformation inverse est, lorsqu'elle est applicable à coût raisonnable, la méthode de choix en simulation : elle consomme exactement \textbf{une seule} variable uniforme $U \sim \mathcal{U}(0,1)$ par réalisation générée et préserve la monotonie des tirages, propriété cruciale pour les techniques de réduction de variance (variables antithétiques et nombres aléatoires communs, chapitres 12 et 13).
 
 \subsection{Inverse généralisée et théorème fondamental}
 
@@ -33,7 +33,7 @@ Soit $F$ une fonction de répartition quelconque sur $\R$ et soit $U \sim \mathc
 \]
 \end{theoreme}
 
-\paragraph{Intuition et vérification.} L'événement $\{F^{-1}(U) \le x\}$ est exactement l'événement $\{U \le F(x)\}$, de probabilité $F(x)$. \voirannexe{sec:annexe-ch06} On le vérifie expérimentalement en appliquant un test de Kolmogorov-Smirnov (chapitre~7) à un échantillon produit par inversion : pour $10^5$ tirages d'une loi de Weibull$(2, 10)$, la valeur-$p$ vaut $0{,}35$ ; pour une loi de Pareto$(1{,}5;\ 10)$, $0{,}08$. Aucun écart n'est détecté (code dans le notebook de la semaine).
+\paragraph{Intuition et vérification.} L'événement $\{F^{-1}(U) \le x\}$ est exactement l'événement $\{U \le F(x)\}$, de probabilité $F(x)$. \voirannexe{sec:annexe-ch06} On le vérifie expérimentalement en appliquant un test de Kolmogorov-Smirnov (chapitre~7) à un échantillon produit par inversion : pour $10^5$ tirages d'une loi de Weibull$(2, 10)$, la valeur-$p$ vaut $0{,}35$ ; pour une loi de Pareto$(1{,}5;\ 10)$, $0{,}08$. Aucun écart n'est détecté (code dans le notebook du chapitre).
 
 \begin{remarque}[Préservation de la monotonie]
 Par définition de $F^{-1}$, si $u_1 \le u_2$, alors $\{x : F(x) \ge u_2\} \subseteq \{x : F(x) \ge u_1\}$, d'où $F^{-1}(u_1) \le F^{-1}(u_2)$. L'application $u \mapsto F^{-1}(u)$ est donc croissante sur $(0,1)$. C'est la transformation qui maximise la corrélation positive entre $U$ et $X = F^{-1}(U)$ (propriété de comonotonie de Fréchet-Hoeffding).
@@ -526,7 +526,7 @@ Reprendre le listing~\ref{lst:nhpp_concurrentsim}.
 
 \subsection{Arrivées non homogènes aux urgences hospitalières}
 
-Le même générateur s'applique aux arrivées d'un service d'urgences, dont l'intensité horaire $\lambda(t) = 10 + 8 \sin\bigl(2\pi(t - 8)/24\bigr)$ patients par heure ($t$ en heures) culmine en après-midi. Sur $200$ journées simulées avec $4$ médecins, le nombre moyen d'arrivées vaut $239{,}2$, pour $\Lambda(24) = 240$ (code dans le notebook de la semaine). Attention : seuls $233{,}3$ patients en moyenne sont pris en charge avant 24~h ; compter les patients servis au lieu des arrivées, ou moyenner les attentes des seuls patients servis, introduit un biais de censure (chapitre~10).
+Le même générateur s'applique aux arrivées d'un service d'urgences, dont l'intensité horaire $\lambda(t) = 10 + 8 \sin\bigl(2\pi(t - 8)/24\bigr)$ patients par heure ($t$ en heures) culmine en après-midi. Sur $200$ journées simulées avec $4$ médecins, le nombre moyen d'arrivées vaut $239{,}2$, pour $\Lambda(24) = 240$ (code dans le notebook du chapitre). Attention : seuls $233{,}3$ patients en moyenne sont pris en charge avant 24~h ; compter les patients servis au lieu des arrivées, ou moyenner les attentes des seuls patients servis, introduit un biais de censure (chapitre~11).
 
 \begin{lstlisting}[caption={Arrivées NHPP aux urgences, par amincissement, dans \texttt{ConcurrentSim.jl}.}, label={lst:supp_nhpp_urgences}]
 using ConcurrentSim, ResumableFunctions, Random, RandomDataStreams, Distributions, Printf

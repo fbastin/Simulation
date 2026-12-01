@@ -122,7 +122,7 @@ Les indicateurs les plus demandés pour un service web sont l'\emph{utilisation}
 Comme $X(t)$ ne change qu'aux instants d'événements $t_1 < t_2 < \dots$, l'intégrale est une somme d'aires de rectangles. L'algorithme est en $\mathcal{O}(1)$ par changement d'état : on mémorise la dernière valeur et la date de son dernier changement, et à chaque nouveau changement on ajoute l'aire du rectangle écoulé (listing~\ref{lst:moniteur_temps}).
 
 \begin{remarque}[Échantillonner aux événements est biaisé]
-Faire la moyenne de \texttt{length(res.put\_queue)} relevée à chaque arrivée ou à chaque départ ne donne pas $\bar{X}_T$ : les périodes longues et calmes pèsent autant que les rafales courtes. Seule la pondération par la durée est correcte. Le chapitre~9 reviendra sur ce piège ; à partir du chapitre~8, le collecteur \texttt{Accumulate} du paquet \texttt{SimCollectors.jl} fera ce calcul pour nous.
+Faire la moyenne de \texttt{length(res.put\_queue)} relevée à chaque arrivée ou à chaque départ ne donne pas $\bar{X}_T$ : les périodes longues et calmes pèsent autant que les rafales courtes. Seule la pondération par la durée est correcte. Le chapitre~10 reviendra sur ce piège ; à partir du chapitre~8, le collecteur \texttt{Accumulate} du paquet \texttt{SimCollectors.jl} fera ce calcul pour nous.
 \end{remarque}
 
 Une subtilité propre à \texttt{ConcurrentSim.jl} : l'entrée d'une requête en file ne déclenche aucun événement (seul l'octroi en déclenche un). Il faut donc enregistrer la longueur de file \emph{au moment où la requête est créée}, avant le \texttt{@yield}.

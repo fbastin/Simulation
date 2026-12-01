@@ -1,0 +1,308 @@
+\documentclass[usepdftitle=false,aspectratio=169,10pt]{beamer}
+\input{preamble_beamer.tex}
+
+\subtitle{Chapitre 11 : Analyse statistique des sorties (\emph{Output Analysis})}
+
+\begin{document}
+
+\begin{frame}
+    \titlepage
+\end{frame}
+
+\begin{frame}{Plan de la séance}
+    \begin{enumerate}
+        \item \textbf{Le piège :} les sorties d'une exécution ne sont pas i.i.d.
+        \item \textbf{Horizon fini :} réplications, arrêt séquentiel, parallélisme, ratios (méthode delta)
+        \item \textbf{Régime stationnaire :} réchauffement (Welch), moyennes par lots
+        \item \textbf{Mesurer} la couverture réelle d'un intervalle de confiance
+        \item Outils : \texttt{Tally}, \texttt{TallyStore}, \texttt{batchmeans}, \texttt{merge!} (\texttt{SimCollectors.jl})
+    \end{enumerate}
+    \vspace{0.3cm}
+    \begin{block}{Fil rouge}
+        Service web : requêtes poissonniennes, $c$ serveurs, file FIFO. Question typique : « quel est le temps d'attente moyen, et avec quelle précision le connaît-on ? »
+    \end{block}
+\end{frame}
+
+\begin{frame}{Pourquoi les sorties d'une exécution ne sont PAS i.i.d.}
+    Attente de la requête $i+1$ d'un serveur FIFO (\textbf{récurrence de Lindley}) :
+    \[
+        W_{q,i+1} = \max\big(0, \, W_{q,i} + S_i - A_{i+1}\big).
+    \]
+    \begin{columns}[T]
+        \begin{column}{0.48\textwidth}
+            \begin{alertblock}{Biais d'initialisation}
+                Système vide au départ : $W_{q,1} = 0$. La loi de $W_{q,i}$ change avec $i$.
+            \end{alertblock}
+        \end{column}
+        \begin{column}{0.48\textwidth}
+            \begin{alertblock}{Autocorrélation positive}
+                Une longue attente en annonce d'autres : la congestion persiste, d'autant plus que $\rho \to 1$.
+            \end{alertblock}
+        \end{column}
+    \end{columns}
+    \vspace{0.3cm}
+    \begin{block}{Variance de la moyenne d'une série corrélée}
+        \[
+            \Var(\bar{Y}_n) \approx \frac{\sigma^2}{n}\Big(1 + 2\sum_{j \ge 1} \rho_j\Big),
+        \]
+        le facteur entre parenthèses vaut souvent $20$ à $200$. L'estimateur naïf $S^2/n$ l'ignore.
+    \end{block}
+\end{frame}
+
+\begin{frame}{Vérification par simulation : l'IC naïf est faux}
+    \begin{itemize}
+        \item $500$ exécutions indépendantes d'un $M/M/1$ à $\rho = 0{,}8$ ($W_q = 4$ exactement)
+        \item Pour chacune : IC « i.i.d. » $\bar{W}_q \pm t\,S/\sqrt{n}$ à $95\,\%$
+        \item On compte la fraction des IC qui contiennent $4$
+    \end{itemize}
+    \vspace{0.3cm}
+    \begin{center}
+        \begin{tabular}{rc}
+            \toprule
+            Observations par exécution & Couverture réelle de l'IC naïf \\
+            \midrule
+            $1\,000$ & $16{,}8\,\%$ \\
+            $10\,000$ & $18{,}8\,\%$ \\
+            $400\,000$ & $19{,}0\,\%$ \\
+            \bottomrule
+        \end{tabular}
+    \end{center}
+    \vspace{0.2cm}
+    \begin{alertblock}{À retenir}
+        Plus de données ne corrige rien : l'IC rétrécit au même rythme que l'erreur. La colonne \texttt{±95\%} de \texttt{report} sur les attentes d'\emph{une} exécution n'a aucune valeur.
+    \end{alertblock}
+\end{frame}
+
+\begin{frame}{Deux types d'études}
+    \begin{columns}[T]
+        \begin{column}{0.48\textwidth}
+            \begin{block}{Horizon fini (\emph{terminating})}
+                L'horizon $[0, T]$ et l'état initial font partie de la question.
+                \begin{itemize}
+                    \item Fenêtre de pointe après un redéploiement
+                    \item Traitement par lots jusqu'au dernier travail
+                \end{itemize}
+                Le biais initial \textbf{est} la réalité : on le garde.
+            \end{block}
+        \end{column}
+        \begin{column}{0.48\textwidth}
+            \begin{block}{Régime stationnaire (\emph{steady-state})}
+                Comportement à long terme, paramètres constants.
+                \begin{itemize}
+                    \item Service exploité 24 h sur 24 à charge constante
+                \end{itemize}
+                Le biais initial est un \textbf{artefact} : on le supprime.
+            \end{block}
+        \end{column}
+    \end{columns}
+\end{frame}
+
+\begin{frame}{Horizon fini : $R$ réplications indépendantes}
+    \begin{itemize}
+        \item Même état initial, nombres aléatoires indépendants : la réplication $r$ lit le sous-flux $r$ (\texttt{next\_substream!})
+        \item \textbf{Un seul résumé} $Z_r$ par réplication (attente moyenne, utilisation, nombre d'expirations\dots)
+        \item Les $Z_r$ sont i.i.d. : Student s'applique
+        \[
+            \bar{Z}_R \pm t_{R-1,\,1-\alpha/2} \frac{S_Z}{\sqrt{R}}
+        \]
+    \end{itemize}
+    \begin{exampleblock}{Avec \texttt{SimCollectors}}
+        Un \texttt{Tally} \emph{entre} les réplications : \texttt{add!(z, mean(serveurs.wait))}, puis \texttt{confint(z)}.\\
+        Exemple ($c = 3$, $\rho = 0{,}8$, $T = 600$~s, $R = 30$) : attente $0{,}953 \pm 0{,}127$~s.
+    \end{exampleblock}
+\end{frame}
+
+\begin{frame}{Combien de réplications ?}
+    \begin{itemize}
+        \item \textbf{Erreur absolue $\varepsilon$} : après $R_0$ réplications pilotes,
+        \[
+            R^* \approx \left\lceil R_0 \left( \frac{d(R_0, \alpha)}{\varepsilon} \right)^2 \right\rceil
+        \]
+        \item \textbf{Erreur relative $\gamma$} : ajouter des réplications jusqu'à
+        \[
+            \frac{d(R, \alpha)}{|\bar{Z}_R|} \le \frac{\gamma}{1+\gamma}
+        \]
+    \end{itemize}
+    \vspace{0.2cm}
+    \begin{block}{En pratique}
+        Une boucle \texttt{while} autour d'un \texttt{Tally}. Pour $\gamma = 5\,\%$ : $R^* = 138$, attente $1{,}004 \pm 0{,}048$~s.
+    \end{block}
+\end{frame}
+
+\begin{frame}{Probabilités, quantiles et parallélisme}
+    \begin{itemize}
+        \item \textbf{Probabilité} de violer un objectif de service : \texttt{Tally} des indicatrices $\ind\{Z_r > \text{seuil}\}$
+        \item \textbf{Quantile} (95\textsuperscript{e} centile) : \texttt{TallyStore}, puis \texttt{quantile(ts, 0.95)}
+    \end{itemize}
+    \begin{block}{Réplications en parallèle, reproductibles}
+        \begin{enumerate}
+            \item Prendre les flux \textbf{en série}, avant \texttt{Threads.@threads}
+            \item Un \texttt{Tally} par tâche, fusionnés par \texttt{merge!} (formule de Chan, exacte)
+        \end{enumerate}
+        Résultat identique au dernier chiffre près à l'exécution en série, quel que soit le nombre de fils.
+    \end{block}
+\end{frame}
+
+\begin{frame}[fragile]{Réplications en parallèle avec \texttt{merge!}}
+\begin{lstlisting}
+R = 64
+gen = MRG32k3aGen(99)
+flux = [Flux(gen) for _ in 1:R]                   # AVANT les fils
+blocs = collect(Iterators.partition(1:R, cld(R, Threads.nthreads())))
+partiels = [Tally() for _ in blocs]
+Threads.@threads for i in eachindex(blocs)
+    for r in blocs[i]
+        s = pointe(lambda, mu, c, T, flux[r].arr, flux[r].srv)
+        add!(partiels[i], mean(s.wait))
+    end
+end
+total = foldl(merge!, partiels; init = Tally("attente"))
+confint(total)
+\end{lstlisting}
+    \begin{itemize}
+        \item 4 fils : moyenne $1{,}032657$, variance $0{,}084286$ ; en série : \textbf{identiques}
+    \end{itemize}
+\end{frame}
+
+\begin{frame}{Ratios et méthode delta}
+    \begin{itemize}
+        \item Attente moyenne \textbf{par requête} sur $R$ fenêtres : $\theta = \E[A]/\E[N]$
+        \begin{itemize}
+            \item $A_r$ = somme des attentes, $N_r$ = nombre de requêtes de la fenêtre $r$
+            \item $\hat{\theta} = \sum_r A_r / \sum_r N_r$ $\neq$ moyenne des moyennes $\frac{1}{R}\sum_r A_r/N_r$
+        \end{itemize}
+        \item Intuition : $\hat{\theta} - \theta \approx \bar{V}/\E[N]$ avec $V_r = A_r - \theta N_r$ i.i.d., de moyenne nulle
+    \end{itemize}
+    \begin{block}{Intervalle de la méthode delta}
+        \[
+            \hat{\theta} \pm t_{R-1,\,1-\alpha/2} \frac{S_V}{\bar{N}\sqrt{R}}, \qquad V_r = A_r - \hat{\theta} N_r
+        \]
+        Exemple : $1{,}049 \pm 0{,}109$~s par requête. Même idée pour un taux de succès de cache, un taux d'expiration\dots
+    \end{block}
+\end{frame}
+
+\begin{frame}{Régime stationnaire : réchauffement et procédure de Welch}
+    \begin{itemize}
+        \item Jeter les $l$ premières observations (ou $[0, T_0]$) ; \texttt{init!(serveurs)} à $T_0$
+        \item Compromis : $l$ trop petit $\Rightarrow$ biais ; trop grand $\Rightarrow$ données gaspillées
+    \end{itemize}
+    \begin{block}{Procédure de Welch}
+        \begin{enumerate}
+            \item $R$ réplications pilotes ; moyenne \emph{à travers} les réplications : $\bar{Y}_{\cdot i}$
+            \item Moyenne mobile centrée de demi-fenêtre $w$
+            \item Choisir $l$ au début du plateau
+        \end{enumerate}
+    \end{block}
+    \begin{exampleblock}{$M/M/1$, $\rho = 0{,}8$, $R = 50$, $w = 100$}
+        $3{,}15$ à $i = 50$, puis entre $3{,}8$ et $4{,}3$ dès $i \approx 200$ : on retient $l = 2\,000$.
+    \end{exampleblock}
+\end{frame}
+
+\begin{frame}{Visualisation de la courbe de Welch}
+    \begin{center}
+    \begin{tikzpicture}[scale=0.85]
+        \draw[-{Stealth[length=2.5mm]}, thick] (0,0) -- (10.5,0) node[right] {$i$};
+        \draw[-{Stealth[length=2.5mm]}, thick] (0,0) -- (0,3.8) node[above] {$\bar{Y}_{\cdot i}(w)$};
+        \fill[briqueChaine!10] (0,0) rectangle (3.5,3.5);
+        \fill[vertCode!8] (3.5,0) rectangle (10.0,3.5);
+        \draw[dashed, thick, gray!80!black] (0, 2.6) -- (10.2, 2.6) node[right, font=\footnotesize] {$\mu$};
+        \draw[very thick, briqueChaine, dashed] (3.5, 0) -- (3.5, 3.5);
+        \node[below, briqueChaine, font=\bfseries\small] at (3.5, 0) {$l$};
+        \draw[very thick, bleuUni] plot[smooth] coordinates {
+            (0.1,0.1) (0.6,0.8) (1.2,1.4) (1.8,1.85) (2.4,2.2) (3.0,2.45)
+            (3.5,2.56) (4.2,2.61) (5.0,2.59) (6.0,2.62) (7.0,2.58) (8.0,2.61) (9.0,2.60) (10.0,2.60)
+        };
+        \node[font=\footnotesize\bfseries, text=briqueChaine] at (1.75, 3.1) {jeté};
+        \node[font=\footnotesize\bfseries, text=vertCode!80!black] at (6.75, 3.1) {collecté};
+    \end{tikzpicture}
+    \end{center}
+    En pratique : \texttt{using Plots; plot(lisse)} dans le notebook.
+\end{frame}
+
+\begin{frame}{Moyennes par lots (\emph{batch means})}
+    \begin{itemize}
+        \item Une seule longue exécution : on ne paie le réchauffement qu'une fois
+        \item Couper les $m$ observations conservées en $k$ lots adjacents de taille $b$
+        \item Si $b$ est grand devant la mémoire du système, les moyennes de lots $B_j$ sont presque i.i.d.\ normales :
+        \[
+            \bar{Y} \pm t_{k-1,\,1-\alpha/2} \frac{S_B}{\sqrt{k}}
+        \]
+    \end{itemize}
+    \begin{center}
+    \begin{tikzpicture}[scale=0.75]
+        \fill[briqueChaine!20] (0,0) rectangle (2.4, 0.9);
+        \draw[thick] (0,0) rectangle (2.4, 0.9);
+        \node[font=\footnotesize] at (1.2, 0.45) {réchauffement};
+        \foreach \xstart/\labeltxt in {2.4/$B_1$, 4.4/$B_2$, 6.4/$\dots$, 8.4/$B_k$} {
+            \fill[bleuUni!15] (\xstart, 0) rectangle (\xstart+2.0, 0.9);
+            \draw[thick, bleuUni] (\xstart, 0) rectangle (\xstart+2.0, 0.9);
+            \node[font=\small\bfseries] at (\xstart+1.0, 0.45) {\labeltxt};
+        }
+    \end{tikzpicture}
+    \end{center}
+    \begin{exampleblock}{Avec \texttt{SimCollectors}}
+        \texttt{ts = TallyStore()} ; \texttt{bm = batchmeans(ts, 20)} ; \texttt{confint(bm)}\\
+        $200\,000$ requêtes : $W_q \in [3{,}91 ; 4{,}31]$ (exact : $4$). IC naïf : $\pm 0{,}02$ au lieu de $\pm 0{,}20$.
+    \end{exampleblock}
+\end{frame}
+
+\begin{frame}{Quelle taille de lot suffit ? On mesure !}
+    \begin{center}
+        \begin{tabular}{rrcc}
+            \toprule
+            $b$ & $kb$ & IC naïf & Moyennes par lots ($k = 20$) \\
+            \midrule
+            $50$ & $1\,000$ & $16{,}8\,\%$ & $74{,}8\,\%$ \\
+            $500$ & $10\,000$ & $18{,}8\,\%$ & $91{,}0\,\%$ \\
+            $5\,000$ & $100\,000$ & $16{,}8\,\%$ & $93{,}2\,\%$ \\
+            $20\,000$ & $400\,000$ & $19{,}0\,\%$ & $96{,}0\,\%$ \\
+            \bottomrule
+        \end{tabular}
+    \end{center}
+    \begin{itemize}
+        \item $500$ expériences, $M/M/1$ à $\rho = 0{,}8$, niveau nominal $95\,\%$
+        \item Astuce de performance : la récurrence de Lindley simule le même modèle $\approx 100$ fois plus vite que \texttt{ConcurrentSim.jl}
+    \end{itemize}
+    \begin{alertblock}{Règle pratique}
+        $k$ modéré ($10$ à $30$), lots aussi longs que possible. Plus $\rho \to 1$, plus il faut de données.
+    \end{alertblock}
+\end{frame}
+
+\begin{frame}{Autres méthodes (aperçu)}
+    \begin{itemize}
+        \item \textbf{Réplication/suppression} : $R$ réplications tronquées, Student sur les $R$ moyennes. Simple et parallèle, mais $R$ réchauffements.
+        \item \textbf{Méthode spectrale} : estime directement $\sigma^2(1 + 2\sum_j\rho_j)$ à partir des autocovariances.
+        \item \textbf{Méthode régénérative} : quand une requête arrive dans un système vide, tout recommence à zéro. Les cycles entre ces instants sont i.i.d. ; la moyenne est un \emph{ratio} (aire du cycle / durée du cycle) $\Rightarrow$ méthode delta. Limite : cycles très longs si le système est chargé.
+    \end{itemize}
+    \vspace{0.2cm}
+    Détails et démonstrations : annexe du chapitre~11 des notes.
+\end{frame}
+
+\begin{frame}{Résumé du chapitre 11}
+    \begin{itemize}
+        \item Jamais d'IC i.i.d.\ sur les observations d'une seule exécution
+        \item Horizon fini : un résumé par réplication, \texttt{Tally}, Student, arrêt séquentiel
+        \item Parallélisme reproductible : flux pris en série, \texttt{merge!}
+        \item Ratios : méthode delta avec $V_r = A_r - \hat{\theta}N_r$
+        \item Régime stationnaire : Welch pour $l$, puis moyennes par lots longs
+        \item \textbf{Vérifier} un IC en mesurant sa couverture sur un modèle de référence
+    \end{itemize}
+\end{frame}
+
+\appendix
+\section{Matériel supplémentaire}
+
+\begin{frame}
+    \suppframetitle{Exemple classique : clinique de vaccination}
+    \begin{itemize}
+        \item Ouverture de $0$ à $480$~min, $c = 3$ infirmiers, arrivées de Poisson à $0{,}55$/min
+        \item Vaccination $\mathrm{Gamma}(4; 1{,}25)$~min ; les patients présents à la fermeture sont servis
+        \item Horizon fini : un résumé (attente moyenne de la journée) par réplication
+    \end{itemize}
+    \begin{exampleblock}{Résultat (notebook)}
+        Pilote de $20$ journées : $7{,}53 \pm 2{,}16$~min. Pour $\pm 0{,}25$~min, la formule donne $R^* \approx 1\,491$ ; la boucle séquentielle s'arrête à $R = 1\,651$.
+    \end{exampleblock}
+    Le système est très chargé ($\rho \approx 0{,}92$) : la variabilité d'une journée à l'autre est énorme.
+\end{frame}
+
+\end{document}
