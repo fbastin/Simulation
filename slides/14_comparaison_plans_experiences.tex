@@ -706,7 +706,7 @@ YB_crn = [simuler_service(B, rejouer(flux_A[r])) for r in 1:R]   # CRN
 
     \textbf{Étape 3.} Pour la configuration 1, $S_1 = 1{,}130$~ms :
     \[
-        \left( \frac{h\, S_1}{\delta^*} \right)^2 = \left( \frac{3{,}477 \times 1{,}130}{0{,}25} \right)^2 = 247{,}2
+        \left( \frac{h\, S_1}{\delta^*} \right)^2 = \left( \frac{3{,}477 \times 1{,}130}{0{,}25} \right)^2 = 247{,}0
         \qquad \Longrightarrow \qquad {\red N_1 = 248}.
     \]
     \begin{center}
@@ -715,7 +715,7 @@ YB_crn = [simuler_service(B, rejouer(flux_A[r])) for r in 1:R]   # CRN
             Configuration $i$ & 1 & 2 & 3 & 4 & 5 \\
             \midrule
             $S_i$ (ms) & 1,130 & 0,735 & 0,294 & 0,351 & 0,366 \\
-            $(h S_i / \delta^*)^2$ & 247,2 & 104,4 & 16,7 & 23,8 & 25,9 \\
+            $(h S_i / \delta^*)^2$ & 247,0 & 104,5 & 16,7 & 23,8 & 25,9 \\
             $N_i$ & 248 & 105 & 17 & 24 & 26 \\
             \bottomrule
         \end{tabular}
@@ -928,15 +928,15 @@ res = rinott(configs, 15, 0.25, 3.477)      # h(5, 15, 0,95) lu dans la table
             \toprule
             Politique ($x_2$) & Cache ($x_3$) & Points & Effet du 4\textsuperscript{e} serveur (ms) \\
             \midrule
-            aléatoire & $0{,}3$ & $\bar{Y}_2 - \bar{Y}_1$ & $8{,}32 - 15{,}22 = -6{,}89$ \\
+            aléatoire & $0{,}3$ & $\bar{Y}_2 - \bar{Y}_1$ & $8{,}32 - 15{,}22 = -6{,}90$ \\
             JSQ & $0{,}3$ & $\bar{Y}_4 - \bar{Y}_3$ & $3{,}95 - 6{,}99 = -3{,}04$ \\
-            aléatoire & $0{,}6$ & $\bar{Y}_6 - \bar{Y}_5$ & $4{,}01 - 5{,}36 = -1{,}36$ \\
+            aléatoire & $0{,}6$ & $\bar{Y}_6 - \bar{Y}_5$ & $4{,}01 - 5{,}36 = -1{,}35$ \\
             JSQ & $0{,}6$ & $\bar{Y}_8 - \bar{Y}_7$ & $2{,}13 - 2{,}77 = -0{,}64$ \\
             \bottomrule
         \end{tabular}
     \end{center}
     \[
-        {\red \hat{e}_1 = \frac{-6{,}89 - 3{,}04 - 1{,}36 - 0{,}64}{4} = -2{,}98 \text{ ms}}.
+        {\red \hat{e}_1 = \frac{-6{,}90 - 3{,}04 - 1{,}35 - 0{,}64}{4} = -2{,}98 \text{ ms}}.
     \]
     En moyenne, le quatrième serveur fait gagner 3~ms. Mais cette moyenne cache des situations très différentes : de $-6{,}9$~ms à $-0{,}6$~ms.
 \end{frame}
@@ -945,7 +945,7 @@ res = rinott(configs, 15, 0.25, 3.477)      # h(5, 15, 0,95) lu dans la table
     \small
     L'interaction $\hat{e}_{12}$ compare l'effet de $x_1$ aux deux niveaux de $x_2$ (en moyenne sur $x_3$) :
     \[
-        \hat{e}_{12} = \frac{1}{2} \Bigl[ \underbrace{\tfrac{-3{,}04 - 0{,}64}{2}}_{\text{effet de } x_1 \text{ avec JSQ}} - \underbrace{\tfrac{-6{,}89 - 1{,}36}{2}}_{\text{effet de } x_1 \text{ avec aléatoire}} \Bigr] = \frac{-1{,}84 + 4{,}12}{2} = {\red +1{,}14 \text{ ms}}.
+        \hat{e}_{12} = \frac{1}{2} \Bigl[ \underbrace{\tfrac{-3{,}04 - 0{,}64}{2}}_{\text{effet de } x_1 \text{ avec JSQ}} - \underbrace{\tfrac{-6{,}90 - 1{,}35}{2}}_{\text{effet de } x_1 \text{ avec aléatoire}} \Bigr] = \frac{-1{,}84 + 4{,}12}{2} = {\red +1{,}14 \text{ ms}}.
     \]
     \vspace{-0.35cm}
     \begin{center}
@@ -1047,9 +1047,9 @@ res = rinott(configs, 15, 0.25, 3.477)      # h(5, 15, 0,95) lu dans la table
 
     Une étude OFAT autour du point de base $(3, \text{aléatoire}, 0{,}3)$ mesurerait trois gains séparés :
     \[
-        -6{,}89 \ (\text{serveur}) \; - 8{,}23 \ (\text{JSQ}) \; - 9{,}85 \ (\text{cache}) = -24{,}97 \text{ ms},
+        -6{,}90 \ (\text{serveur}) \; - 8{,}23 \ (\text{JSQ}) \; - 9{,}86 \ (\text{cache}) = -24{,}99 \text{ ms},
     \]
-    plus que le temps de réponse de départ ($15{,}22$~ms). Le gain réel des trois améliorations réunies est $2{,}13 - 15{,}22 = -13{,}08$~ms.
+    plus que le temps de réponse de départ ($15{,}22$~ms). Le gain réel des trois améliorations réunies est $2{,}13 - 15{,}22 = -13{,}09$~ms.
 \end{frame}
 
 \begin{frame}{Exécuter un plan en parallèle}

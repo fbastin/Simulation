@@ -344,7 +344,7 @@
 \end{frame}
 
 \begin{frame}[fragile]{Égalité de dates : un ordre déterministe}
-    Deux événements peuvent porter la même date. Si la structure les rend dans un ordre arbitraire, deux exécutions du même programme peuvent diverger.
+    Deux événements peuvent porter la même date. Si la structure les rend dans un ordre arbitraire, la trajectoire dépend de ses détails internes : changer d'échéancier change les résultats.
 
     \medskip
 
@@ -499,9 +499,9 @@ Base.isless(e1::Evenement, e2::Evenement) =
 
     \medskip
 
-    \textbf{1. Moyennes par observation} (temps discret). Une valeur par entité, par exemple le temps d'attente $W_j$ du $j$\ieme{} client. Pour les $K$ clients ayant commencé leur service :
+    \textbf{1. Moyennes par observation} (temps discret). Une valeur par entité, par exemple le temps d'attente en file $W_{q,j}$ du $j$\ieme{} client. Pour les $K$ clients ayant commencé leur service :
     \[
-        {\red \bar{W}_K = \frac{1}{K} \sum_{j=1}^{K} W_j.}
+        {\red \bar{W}_q = \frac{1}{K} \sum_{j=1}^{K} W_{q,j}.}
     \]
 
     \textbf{2. Moyennes temporelles} (temps continu). Une valeur à chaque instant, par exemple le nombre $N(t)$ de clients dans le système. Sur l'horizon $[0, T]$ :

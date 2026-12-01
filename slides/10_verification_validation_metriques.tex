@@ -1045,7 +1045,7 @@ jobs:
     \end{tikzpicture}
     \end{center}
 
-    À charge égale, l'attente est {\red proportionnelle à $1 + C_S^2$} : divisée par deux pour un service déterministe (M/D/1), multipliée par $2{,}5$ pour $C_S^2 = 4$.
+    À charge égale, l'attente est {\red proportionnelle à $1 + C_S^2$} : par rapport à la file M/M/1, elle est divisée par deux pour un service déterministe (M/D/1), multipliée par $2{,}5$ pour $C_S^2 = 4$.
 
     \smallskip
     La moyenne des durées de service ne suffit pas à prédire l'attente : il faut aussi leur variance.
@@ -1209,7 +1209,7 @@ jobs:
     \end{itemize}
 
     \medskip
-    La formule de Pollaczek-Khinchine explique l'écart : le facteur $(1 + C_S^2)/2$ passe de $1$ à $2{,}5$.
+    La formule de Pollaczek-Khinchine (exacte pour un serveur, seulement approchée ici, où $c = 4$) explique l'écart : le facteur $(1 + C_S^2)/2$ passe de $1$ à $2{,}5$.
 
     \medskip
     C'est bien l'ordre de grandeur observé : $1{,}757 / 0{,}734 \approx 2{,}4$.

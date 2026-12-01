@@ -1259,7 +1259,7 @@ end
     \vspace{-3mm}
     \begin{itemize}
         \item La température monte par à-coups, au gré du nombre de cœurs occupés.
-        \item À 80 °C, le serveur est bridé : avec au plus 2 cœurs, $T_\infty \le 60$ °C et la température redescend. Il faut au moins $30\ln\frac{80 - 60}{70 - 60} = 20{,}8$ s pour revenir à 70 °C.
+        \item À 80 °C, le serveur est bridé : avec au plus 2 cœurs, $T_\infty \le 60$ °C et la température redescend. Si deux cœurs restent occupés, il faut $30\ln\frac{80 - 60}{70 - 60} = 20{,}8$ s pour revenir à 70 °C.
     \end{itemize}
     {\footnotesize Trajectoire simulée avec le contrôleur événementiel : la température est exacte à chaque instant.}
 \end{frame}

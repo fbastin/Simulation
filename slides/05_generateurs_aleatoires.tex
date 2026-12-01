@@ -192,7 +192,7 @@
     \end{center}
 
     \medskip
-    À environ un nanoseconde par tirage, la période entière de Park-Miller est parcourue en deux secondes. On exige aujourd'hui $\rho \ge 2^{128}$, et souvent $\rho \ge 2^{190}$.
+    À environ une nanoseconde par tirage, la période entière de Park-Miller est parcourue en deux secondes. On exige aujourd'hui $\rho \ge 2^{128}$, et souvent $\rho \ge 2^{190}$.
 \end{frame}
 
 \begin{frame}{Critères de qualité : les quatre autres}
@@ -302,7 +302,7 @@
 \end{frame}
 
 \begin{frame}[fragile]{Vérifier le théorème par force brute}
-    Pour un petit module, l'ordinateur vérifie le théorème en quelques millisecondes : on calcule la période des $1023^2$ couples $(a, c)$ pour $m = 1024$, et on compare à la prédiction.
+    Pour un petit module, l'ordinateur vérifie le théorème en quelques dizaines de secondes : on calcule la période des $1023^2$ couples $(a, c)$ pour $m = 1024$, et on compare à la prédiction.
 \begin{lstlisting}
 function periode_lcg(a, c, m; x0=0)
     x = x0

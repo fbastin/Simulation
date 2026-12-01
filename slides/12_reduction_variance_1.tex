@@ -1225,7 +1225,7 @@ function inverse_radical(i::Integer, b::Integer)
 end
 const PREMIERS = (2, 3, 5, 7, 11, 13, 17, 19)
 halton(n, d) = [inverse_radical(i, PREMIERS[j]) for i in 1:n, j in 1:d]   # n x d
-
+f(u) = prod((pi / 2) * sin(pi * x) for x in u)   # intégrale exacte = 1 sur [0,1]^d
 function rqmc(n, d, M, rng)
     P = halton(n, d)
     est = map(1:M) do _
