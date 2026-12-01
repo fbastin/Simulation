@@ -31,7 +31,7 @@
         \item situer chaque chapitre du cours dans le {\blue cycle de vie} d'une étude de simulation ;
         \item suivre une étude complète, de la question posée à la recommandation, sur un système du fil rouge : une grappe de serveurs avec mise à l'échelle automatique ;
         \item reconnaître les erreurs qui invalident une étude sans faire planter le programme ;
-        \item organiser votre projet de session : livrables, grille d'évaluation, échéances.
+        \item revoir les exigences du projet de session, vues en semaine 3.
     \end{itemize}
 
     \mbox{}
@@ -741,6 +741,8 @@ end
 \section{Projet et évaluation}
 
 \begin{frame}{Le projet de session}
+    {\small\emph{Section présentée en semaine 3 (séance de travaux pratiques) et rappelée ici.}}
+
     En équipe de 2 ou 3, vous appliquez {\blue toute la démarche} à un système réaliste. Le projet compte pour 25\,\% de la note finale.
 
     \mbox{}
@@ -785,12 +787,13 @@ end
     \begin{tikzpicture}
         \draw[->, thick] (-0.6,0) -- (12.6,0);
         \foreach \s/\haut/\bas in {
-            0/{TP 1}/{sem.\ 5},
-            2/{\textbf{proposition}}/{sem.\ 6},
-            4.2/{intra}/{23 févr.},
-            6.4/{TP 2}/{sem.\ 11},
-            9.2/{TP 3, \textbf{présentation}}/{15 avril (sem.\ 14)},
-            11.6/{\textbf{rapport, code}}/{23 avril}} {
+            0/{consignes}/{sem.\ 3},
+            1.8/{TP 1}/{sem.\ 5},
+            3.6/{\textbf{proposition}}/{sem.\ 6},
+            5.5/{intra}/{23 févr.},
+            7.3/{TP 2}/{sem.\ 11},
+            9.6/{TP 3, \textbf{présentation}}/{15 avril (sem.\ 14)},
+            11.9/{\textbf{rapport, code}}/{23 avril}} {
             \node[jalon] at (\s,0) {};
             \node[above=3pt, font=\scriptsize] at (\s,0) {\haut};
             \node[below=3pt, font=\scriptsize] at (\s,0) {\bas};

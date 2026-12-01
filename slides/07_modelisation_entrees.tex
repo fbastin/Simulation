@@ -182,7 +182,7 @@ Deux conséquences.
 Or la log-vraisemblance des lois Gamma, Weibull et log-normale contient $\ln x_i$, et $\ln 0 = -\infty$ : {\red l'ajustement échoue} sur une seule valeur nulle.
 
 \medskip
-En pratique : on écarte les zéros lorsqu'ils sont rares (le notebook applique \texttt{filter(>(0), ech)}), et l'on garde en tête que l'effet des ex æquo grandit quand les durées sont courtes par rapport à l'unité d'arrondi.
+En pratique : on écarte les zéros lorsqu'ils sont rares (le notebook applique \texttt{filter(>(0), ech)}), et l'on garde en tête que l'arrondi gonfle la statistique KS : le bootstrap devra arrondir ses échantillons comme les données.
 \end{frame}
 
 \begin{frame}{Piège 3 : la non-stationnarité}
@@ -833,7 +833,7 @@ Idée : on ne connaît pas la loi de $D_n$ quand les paramètres sont estimés, 
 \begin{block}{Algorithme (valeur $p$ par bootstrap paramétrique)}
 \begin{enumerate}
     \item Ajuster $\hat{\bm{\theta}}$ sur les données et calculer la statistique observée $D_{\text{obs}}$.
-    \item Pour $b = 1, \dots, B$ : tirer un échantillon $\bm{x}^{(b)}$ de taille $n$ selon $F(\cdot\,; \hat{\bm{\theta}})$, {\red réajuster} $\hat{\bm{\theta}}^{(b)}$ sur $\bm{x}^{(b)}$, et calculer $D^{(b)}$ entre $\bm{x}^{(b)}$ et $F(\cdot\,; \hat{\bm{\theta}}^{(b)})$.
+    \item Pour $b = 1, \dots, B$ : tirer un échantillon $\bm{x}^{(b)}$ de taille $n$ selon $F(\cdot\,; \hat{\bm{\theta}})$, l'{\blue arrondir comme les données}, {\red réajuster} $\hat{\bm{\theta}}^{(b)}$ sur $\bm{x}^{(b)}$, et calculer $D^{(b)}$ entre $\bm{x}^{(b)}$ et $F(\cdot\,; \hat{\bm{\theta}}^{(b)})$.
     \item Valeur $p$ : $\displaystyle \frac{1 + \#\{ b : D^{(b)} \ge D_{\text{obs}} \}}{B + 1}$.
 \end{enumerate}
 \end{block}
@@ -850,19 +850,19 @@ function stat_ks(x, d)                            # D_n = sup |F_n - F|
     u = cdf.(d, sort(x)); n = length(u)
     return maximum(max(i / n - u[i], u[i] - (i - 1) / n) for i in 1:n)
 end
-
-function pvalue_bootstrap_ks(rng, x, Loi; B = 500)
+function pvalue_bootstrap_ks(rng, x, Loi; B = 500, pas = 0.0)
     d = fit_mle(Loi, x)
     D_obs = stat_ks(x, d)
     depasse = 0
     for _ in 1:B
         xb = rand(rng, d, length(x))
+        pas > 0 && (xb = filter(>(0), pas .* round.(xb ./ pas)))
         depasse += stat_ks(xb, fit_mle(Loi, xb)) >= D_obs   # réajustement !
     end
     return D_obs, (depasse + 1) / (B + 1)
 end
 \end{lstlisting}
-\texttt{stat\_ks} applique la formule de $D_n$ vue plus haut. Le flux \texttt{rng} est réservé au bootstrap : il est distinct de ceux qui ont produit le journal (chapitre~5).
+\texttt{stat\_ks} applique la formule de $D_n$ vue plus haut ; \texttt{pas = 1.0} arrondit les latences simulées à la ms, comme le journal. Le flux \texttt{rng} est réservé au bootstrap : il est distinct de ceux qui ont produit le journal (chapitre~5).
 \end{frame}
 
 \begin{frame}{Latences et loi Gamma : la loi de $D_n$, simulée}
@@ -874,10 +874,10 @@ end
     xtick={0,0.02,0.04,0.06,0.08}, scaled x ticks=false,
     xticklabel style={/pgf/number format/fixed, /pgf/number format/precision=2},
     legend pos=north east]
-    \addplot[ybar interval, fill=bleuUni!25, draw=bleuUni] coordinates {(0.0000,0.000) (0.0040,0.000) (0.0080,0.000) (0.0120,1.500) (0.0160,18.500) (0.0200,49.000) (0.0240,67.500) (0.0280,50.000) (0.0320,31.000) (0.0360,19.000) (0.0400,6.500) (0.0440,6.000) (0.0480,1.000) (0.0520,0.000) (0.0560,0.000) (0.0600,0.000)};
-    \addlegendentry{$D^{(b)}$, paramètres réestimés ($B = 500$)}
-    \addplot[black, thick, dashed, smooth] coordinates {(0.0120,0.0024) (0.0140,0.0796) (0.0160,0.7151) (0.0180,2.9625) (0.0200,7.5786) (0.0220,14.1765) (0.0240,21.4837) (0.0260,28.1379) (0.0280,33.2222) (0.0300,36.3751) (0.0320,37.6577) (0.0340,37.3661) (0.0360,35.8810) (0.0380,33.5745) (0.0400,30.7660) (0.0420,27.7074) (0.0440,24.5861) (0.0460,21.5344) (0.0480,18.6411) (0.0500,15.9617) (0.0520,13.5274) (0.0540,11.3516) (0.0560,9.4345) (0.0580,7.7678) (0.0600,6.3364) (0.0620,5.1217) (0.0640,4.1024) (0.0660,3.2564) (0.0680,2.5619) (0.0700,1.9976) (0.0720,1.5439) (0.0740,1.1828) (0.0760,0.8982) (0.0780,0.6762) (0.0800,0.5046) (0.0820,0.3733) (0.0840,0.2738) (0.0860,0.1991) (0.0880,0.1435) (0.0900,0.1026)};
-    \addlegendentry{loi de $D_{500}$, paramètres connus}
+    \addplot[ybar interval, fill=bleuUni!25, draw=bleuUni, area legend] coordinates {(0.0000,0.000) (0.0040,0.000) (0.0080,0.000) (0.0120,0.000) (0.0160,0.500) (0.0200,13.000) (0.0240,43.000) (0.0280,54.000) (0.0320,57.500) (0.0360,46.500) (0.0400,17.500) (0.0440,8.500) (0.0480,7.500) (0.0520,1.500) (0.0560,0.500) (0.0600,0.000)};
+    \addlegendentry{$D^{(b)}$, échantillons arrondis à la ms ($B = 500$)}
+    \addplot[const plot, black, thick, dashed] coordinates {(0.0080,0.000) (0.0120,1.500) (0.0160,18.500) (0.0200,49.000) (0.0240,67.500) (0.0280,50.000) (0.0320,31.000) (0.0360,19.000) (0.0400,6.500) (0.0440,6.000) (0.0480,1.000) (0.0520,0.000)};
+    \addlegendentry{$D^{(b)}$, échantillons non arrondis}
     \draw[red, very thick] (axis cs:0.0314,0) -- (axis cs:0.0314,72);
     \node[font=\scriptsize, red, anchor=north east] at (axis cs:0.0185,73) {$D_{\text{obs}} = 0{,}0314$};
     \draw[red, thin] (axis cs:0.0185,69) -- (axis cs:0.0314,69);
@@ -885,7 +885,7 @@ end
 \end{tikzpicture}
 
 \raggedright
-$142$ des $500$ valeurs simulées atteignent $D_{\text{obs}}$ : $p = 143/501 = {\red 0{,}29}$, contre $0{,}695$ pour la valeur naïve. La Gamma n'est pas rejetée, mais l'accord est moins éclatant qu'annoncé.
+$298$ des $500$ valeurs simulées atteignent $D_{\text{obs}}$ : $p = 299/501 = {\red 0{,}60}$, contre $0{,}695$ pour la valeur naïve : la Gamma n'est pas rejetée. Sans arrondir les échantillons simulés (tirets), on trouverait $p = 0{,}29$ : l'écart dû à l'arrondi passerait pour un défaut d'ajustement.
 \end{frame}
 
 \begin{frame}{Valeurs $p$ naïves et corrigées}
@@ -894,16 +894,16 @@ $142$ des $500$ valeurs simulées atteignent $D_{\text{obs}}$ : $p = 143/501 = {
 \toprule
 Données ($n = 500$) & Loi ajustée & $D_n$ & $p$ naïve & $p$ bootstrap \\
 \midrule
-Latences & Gamma & $0{,}031$ & $0{,}695$ & $0{,}29$ \\
+Latences & Gamma & $0{,}031$ & $0{,}695$ & $0{,}60$ \\
 Latences & Exponentielle & $0{,}208$ & $< 10^{-4}$ & $0{,}002$ \\
-Inter-arrivées, 14~h--15~h & Exponentielle & $0{,}033$ & $0{,}646$ & $0{,}43$ \\
+Inter-arrivées, 14~h--15~h & Exponentielle & $0{,}033$ & $0{,}646$ & $0{,}44$ \\
 Inter-arrivées, taux variable & Exponentielle & $0{,}058$ & $0{,}070$ & {\red $0{,}008$} \\
 \bottomrule
 \end{tabular}
 \end{center}
 
 \begin{itemize}
-    \item La valeur $p$ corrigée est plus petite que la valeur naïve. ($0{,}002 = 1/501$ est le minimum possible avec $B = 500$.)
+    \item La valeur $p$ corrigée est plus petite que la valeur naïve, sauf à la deuxième ligne : $0{,}002 = 1/501$ est le minimum possible avec $B = 500$.
     \item Dans une heure stable, l'exponentielle convient aux inter-arrivées.
     \item Dernière ligne : une inter-arrivée sur 20 parmi les $10\,000$ premières de la journée, période où le taux varie. Le test naïf ne rejette pas au seuil de $5\,\%$ ; {\red seul le test corrigé détecte le mélange de régimes} repéré lors de l'audit.
 \end{itemize}
@@ -959,7 +959,7 @@ Pour les temps de service, nous retenons
 parce que
 \begin{itemize}
     \item elle minimise l'AIC et le BIC ;
-    \item elle n'est pas rejetée par le test KS corrigé ($p = 0{,}29$) ;
+    \item elle n'est pas rejetée par le test KS corrigé ($p = 0{,}60$) ;
     \item son diagramme Q-Q est aligné, y compris dans la queue, à une observation près.
 \end{itemize}
 

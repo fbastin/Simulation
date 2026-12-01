@@ -45,7 +45,7 @@ La démarche s'articule en quatre étapes (figure~\ref{fig:flux_input_modeling})
 Avant même de tracer un histogramme, il faut auditer la manière dont les données $x_1, \dots, x_n$ ont été produites :
 \begin{itemize}
     \item \textbf{Censure} : un client HTTP qui abandonne après un délai d'expiration de 1~s ne laisse dans le journal qu'un code d'erreur, pas son temps de service. Ne garder que les requêtes terminées sous-estime la latence moyenne ; les traiter comme des durées de 1~s aussi. De même, le nombre de requêtes \emph{servies} n'est pas la \emph{demande} : les requêtes rejetées par un tampon plein ou un limiteur de débit manquent au journal.
-    \item \textbf{Arrondi} : les horodatages et latences sont arrondis (à la milliseconde, parfois à la seconde). Des valeurs nulles apparaissent alors ($x_i = 0$), qui font échouer l'ajustement des lois Gamma, Weibull ou log-normale ($\ln 0 = -\infty$) et créent des ex~æquo que les tests pour lois continues ne prévoient pas. Dans notre journal, une cinquantaine d'inter-arrivées valent exactement~0.
+    \item \textbf{Arrondi} : les horodatages et latences sont arrondis (à la milliseconde, parfois à la seconde). Des valeurs nulles apparaissent alors ($x_i = 0$), qui font échouer l'ajustement des lois Gamma, Weibull ou log-normale ($\ln 0 = -\infty$) et créent des ex~æquo que les tests pour lois continues ne prévoient pas. L'arrondi gonfle aussi la statistique de Kolmogorov-Smirnov : un bootstrap paramétrique doit arrondir ses échantillons simulés comme les données (algorithme~\ref{alg:bootstrap_gof}). Dans notre journal, une cinquantaine d'inter-arrivées valent exactement~0.
     \item \textbf{Non-stationnarité} : le trafic d'un service web suit un cycle quotidien. Regrouper toutes les inter-arrivées d'une journée produit un \emph{mélange} d'exponentielles de taux différents, dont le coefficient de variation dépasse~1 (1,54 dans notre journal, contre 1,00 dans une heure stable). On vérifie la stationnarité par un chronogramme (nombre de requêtes par tranche horaire) et l'indépendance par un corrélogramme. Les arrivées se modélisent alors par un processus de Poisson non homogène (chapitre~\ref{chap:variables_processus}).
 \end{itemize}
 
@@ -202,11 +202,11 @@ Pour le $\chi^2$, la correction classique consiste à retirer un degré de liber
 \label{alg:bootstrap_gof}
 \begin{enumerate}
     \item Ajuster $\hat{\bm{\theta}}$ sur les données et calculer la statistique observée $D_{\text{obs}}$.
-    \item Pour $b = 1, \dots, B$ : tirer un échantillon $\bm{x}^{(b)}$ de taille $n$ selon $F(\cdot\,; \hat{\bm{\theta}})$, \textbf{réajuster} $\hat{\bm{\theta}}^{(b)}$ sur $\bm{x}^{(b)}$ et calculer $D^{(b)}$.
+    \item Pour $b = 1, \dots, B$ : tirer un échantillon $\bm{x}^{(b)}$ de taille $n$ selon $F(\cdot\,; \hat{\bm{\theta}})$, lui appliquer le même traitement que les données (arrondi, retrait des zéros), \textbf{réajuster} $\hat{\bm{\theta}}^{(b)}$ sur $\bm{x}^{(b)}$ et calculer $D^{(b)}$.
     \item Valeur $p$ : $\bigl(1 + \#\{b : D^{(b)} \ge D_{\text{obs}}\}\bigr)/(B + 1)$.
 \end{enumerate}
 \end{algorithme}
-L'étape de réajustement est essentielle : c'est elle qui reproduit l'effet de l'estimation. Le coût est de $B$ ajustements, soit quelques secondes pour $B = 500$ et $n = 500$.
+L'étape de réajustement est essentielle : c'est elle qui reproduit l'effet de l'estimation. Le traitement des données l'est tout autant : des latences arrondies à la milliseconde s'écartent davantage d'une loi continue que des valeurs exactes, et les comparer à des échantillons non arrondis fait passer cet écart pour un défaut d'ajustement. Le coût est de $B$ ajustements, soit quelques secondes pour $B = 500$ et $n = 500$.
 
 \subsection{Échantillons massifs et critères d'information AIC/BIC}
 
@@ -289,17 +289,20 @@ function stat_ks(x, d)                            # D_n = sup |F_n - F|
     u = cdf.(d, sort(x)); n = length(u)
     return maximum(max(i / n - u[i], u[i] - (i - 1) / n) for i in 1:n)
 end
-function pvalue_bootstrap_ks(rng, x, Loi; B = 500)
+function pvalue_bootstrap_ks(rng, x, Loi; B = 500, pas = 0.0)
     d = fit_mle(Loi, x)
     D_obs = stat_ks(x, d)
     depasse = 0
     for _ in 1:B
         xb = rand(rng, d, length(x))
+        if pas > 0                                # même arrondi que les données
+            xb = filter(>(0), pas .* round.(xb ./ pas))
+        end
         depasse += stat_ks(xb, fit_mle(Loi, xb)) >= D_obs
     end
     return D_obs, (depasse + 1) / (B + 1)
 end
-D, p = pvalue_bootstrap_ks(flux_boot, x, Gamma)
+D, p = pvalue_bootstrap_ks(flux_boot, x, Gamma; pas = 1.0)   # latences à la ms
 @printf("Gamma : D_n = %.4f, valeur p bootstrap = %.3f\n", D, p)
 \end{lstlisting}
 
@@ -313,12 +316,12 @@ Le tableau~\ref{tab:resultats_journal} rassemble les résultats obtenus (noteboo
 \textbf{Famille} & \textbf{AIC} & \textbf{KS : $p$ naïve} & \textbf{AD : $p$ naïve} & \textbf{KS : $p$ bootstrap} \\
 \midrule
 Exponentielle & 4665,5 & $<10^{-4}$ & $<10^{-4}$ & 0,002 \\
-Gamma & \textbf{4470,0} & 0,695 & 0,956 & 0,29 \\
+Gamma & \textbf{4470,0} & 0,695 & 0,956 & 0,60 \\
 Weibull & 4487,2 & 0,190 & 0,167 & -- \\
 Log-normale & 4495,6 & 0,117 & 0,071 & -- \\
 \bottomrule
 \end{tabular}
-\caption{Ajustement de 500 latences (vraie loi : $\mathrm{Gamma}(2{,}5;\, 16)$, moyenne 40~ms). La loi Gamma minimise l'AIC et n'est pas rejetée ; la valeur $p$ correcte (bootstrap) est bien plus petite que la valeur naïve.}
+\caption{Ajustement de 500 latences (vraie loi : $\mathrm{Gamma}(2{,}5;\, 16)$, moyenne 40~ms). La loi Gamma minimise l'AIC et n'est pas rejetée. La valeur $p$ correcte (bootstrap, échantillons arrondis comme les données) est un peu plus petite que la valeur naïve ; sans cet arrondi, on obtiendrait $0{,}29$.}
 \label{tab:resultats_journal}
 \end{table}
 
