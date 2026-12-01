@@ -1,7 +1,208 @@
-\documentclass[usepdftitle=false,aspectratio=169,compress,10pt]{beamer}
+\documentclass[usepdftitle=false,aspectratio=169,compress]{beamer}
 \input{preamble_beamer.tex}
 
 \subtitle{Chapitre 15 : Optimisation par simulation (grille et SAA, différences finies, SPSA)}
+
+% --- Styles et données propres à cette présentation -------------------------
+\tikzset{
+    serveur/.style={draw, thick, minimum width=1.0cm, minimum height=0.6cm, fill=bleuUni!12},
+    fileatt/.style={draw, thick, minimum width=1.5cm, minimum height=0.6cm},
+    fleche/.style={-{Stealth[length=2.2mm]}, thick}
+}
+\pgfplotsset{
+    cours/.style={
+        width=9.5cm, height=5.4cm,
+        tick label style={font=\footnotesize},
+        label style={font=\footnotesize},
+        legend style={font=\footnotesize, draw=none, fill=none},
+        /pgf/number format/use comma,
+        /pgf/number format/1000 sep={\,}
+    }
+}
+
+% Réponse F(mu_1, 9, 9 ; omega) pour mu_1 = 8 ; 8,1 ; ... ; 10 :
+% crn = même scénario pour tous les points, ind = un scénario différent par
+% point, theo = formule de Jackson (valeurs produites par le code du notebook).
+\pgfplotstableread{
+m crn ind theo
+8.0 48.2103 47.1810 47.6667
+8.1 48.0356 48.8216 47.5016
+8.2 47.8706 48.5047 47.3500
+8.3 47.7251 46.7384 47.2106
+8.4 47.5903 46.6645 47.0824
+8.5 47.4625 48.4523 46.9643
+8.6 47.3395 46.9503 46.8556
+8.7 47.2254 46.9843 46.7554
+8.8 47.1233 46.3956 46.6632
+8.9 47.0268 47.0919 46.5782
+9.0 46.9357 45.0353 46.5000
+9.1 46.8500 46.7447 46.4280
+9.2 46.7705 46.2055 46.3619
+9.3 46.6948 48.0158 46.3012
+9.4 46.6292 44.9617 46.2455
+9.5 46.5701 45.1117 46.1944
+9.6 46.5148 45.6130 46.1478
+9.7 46.4650 47.0323 46.1053
+9.8 46.4194 47.3891 46.0667
+9.9 46.3769 45.0826 46.0316
+10.0 46.3367 46.4959 46.0000
+}\donneescontinuite
+
+% Trajectoire de SPSA (notebook, germe 2031) : itérés k = 0..150.
+\pgfplotstableread{
+k m1 m2 m3
+0 9 9 9
+1 9.7079 9.7079 8.2921
+2 9.8059 9.8059 8.3902
+3 9.9682 9.9682 8.5524
+4 9.9989 9.9989 8.5217
+5 9.7210 9.7210 8.2438
+6 9.3182 10.1238 8.6466
+7 9.4973 9.9447 8.8257
+8 9.4842 9.9578 8.8126
+9 9.4213 9.8949 8.7497
+10 9.7339 10.2075 8.4371
+11 9.7123 10.2290 8.4156
+12 9.8785 10.0629 8.5817
+13 10.1560 9.7853 8.3041
+14 10.1276 9.7569 8.2757
+15 10.3645 9.5201 8.0389
+16 10.4422 9.4424 8.1166
+17 10.5558 9.3288 8.0030
+18 10.3826 9.1556 8.1762
+19 10.6268 9.3998 7.9320
+20 10.6244 9.3975 7.9344
+21 10.8873 9.1347 8.1972
+22 10.9693 9.2167 8.1152
+23 11.1728 9.0132 8.3187
+24 11.2031 8.9828 8.2884
+25 11.2389 9.0186 8.3242
+26 11.2650 8.9925 8.2981
+27 11.1887 9.0689 8.3744
+28 10.9929 9.2647 8.1786
+29 10.9539 9.3037 8.1395
+30 10.9928 9.3427 8.1006
+31 10.9036 9.4318 8.0114
+32 11.4605 9.9888 8.5683
+33 11.5270 9.9223 8.5019
+34 11.4609 9.9885 8.4358
+35 11.3805 10.0689 8.3554
+36 11.1996 10.2497 8.1745
+37 11.1524 10.2025 8.2217
+38 11.0385 10.0886 8.1078
+39 11.1340 10.1841 8.2033
+40 11.3362 10.3863 8.4055
+41 11.3196 10.4029 8.3889
+42 11.4082 10.4915 8.3003
+43 11.3676 10.4509 8.2597
+44 11.2880 10.3713 8.3393
+45 11.3076 10.3517 8.3589
+46 11.4666 10.1928 8.5179
+47 11.4461 10.1722 8.4974
+48 11.4002 10.2181 8.4515
+49 11.3670 10.1850 8.4846
+50 11.5482 10.0039 8.3035
+51 11.5454 10.0011 8.3062
+52 11.5230 9.9788 8.2839
+53 11.5065 9.9623 8.3004
+54 11.4790 9.9897 8.3279
+55 11.4539 10.0149 8.3027
+56 11.5669 9.9019 8.1897
+57 11.4988 9.8338 8.2578
+58 11.4958 9.8368 8.2608
+59 11.6136 9.7189 8.1429
+60 11.7406 9.8459 8.0160
+61 11.9086 9.6778 8.1840
+62 11.8865 9.6557 8.2061
+63 11.8786 9.6636 8.2140
+64 11.8017 9.7405 8.1371
+65 11.7430 9.7992 8.0784
+66 11.7733 9.7689 8.1088
+67 11.8221 9.8176 8.0600
+68 11.9083 9.7315 8.1462
+69 11.8711 9.7686 8.1090
+70 11.8894 9.7503 8.1273
+71 11.6936 9.9461 8.3231
+72 11.6597 9.9123 8.2893
+73 11.5599 9.8124 8.1894
+74 11.6150 9.7572 8.1342
+75 11.6581 9.7141 8.0911
+76 11.5880 9.6441 8.0211
+77 11.6514 9.5807 7.9577
+78 11.7341 9.4980 7.8750
+79 11.7340 9.4982 7.8749
+80 11.7859 9.5501 7.9268
+81 11.7593 9.5235 7.9002
+82 11.7240 9.4882 7.9355
+83 11.5914 9.3556 8.0681
+84 11.5487 9.3983 8.0254
+85 11.5684 9.4180 8.0450
+86 11.6680 9.3184 7.9454
+87 11.6136 9.2640 7.9998
+88 11.6795 9.3298 8.0656
+89 11.6940 9.3444 8.0510
+90 11.6760 9.3263 8.0690
+91 11.7345 9.2678 8.0105
+92 11.7047 9.2976 8.0403
+93 11.5897 9.4126 7.9253
+94 11.5742 9.3971 7.9408
+95 11.4779 9.3008 8.0371
+96 11.4661 9.3126 8.0254
+97 11.4711 9.3076 8.0303
+98 11.4598 9.3189 8.0190
+99 11.5262 9.2525 7.9525
+100 11.4814 9.2076 7.9974
+101 11.4853 9.2115 7.9935
+102 11.5117 9.1850 7.9670
+103 11.4789 9.2178 7.9342
+104 11.5277 9.1691 7.9829
+105 11.5256 9.1712 7.9808
+106 11.5142 9.1826 7.9695
+107 11.4810 9.1494 8.0026
+108 11.4760 9.1445 8.0076
+109 11.5293 9.1978 8.0609
+110 11.5725 9.2409 8.0177
+111 11.6006 9.2691 7.9896
+112 11.5974 9.2658 7.9863
+113 11.5471 9.3161 7.9361
+114 11.5437 9.3126 7.9396
+115 11.2779 9.0468 8.2053
+116 11.2977 9.0666 8.1856
+117 11.2686 9.0375 8.1565
+118 11.2777 9.0466 8.1474
+119 11.1536 9.1707 8.0234
+120 11.1479 9.1650 8.0177
+121 11.2049 9.1080 8.0746
+122 11.2977 9.2008 8.1675
+123 11.2154 9.2832 8.2498
+124 11.1809 9.2487 8.2153
+125 11.1379 9.2057 8.1723
+126 11.0980 9.2456 8.1325
+127 11.1822 9.3298 8.0483
+128 11.3148 9.4624 8.1809
+129 11.2337 9.3814 8.0998
+130 11.2041 9.3517 8.0702
+131 11.2652 9.4128 8.1313
+132 11.2944 9.3836 8.1020
+133 11.3370 9.4261 8.1446
+134 11.3866 9.3766 8.1942
+135 11.3965 9.3865 8.1842
+136 11.4021 9.3809 8.1898
+137 11.3641 9.3428 8.1518
+138 11.3144 9.2932 8.1021
+139 11.3496 9.3284 8.0670
+140 11.3305 9.3474 8.0479
+141 11.2742 9.2911 7.9916
+142 11.1578 9.1748 8.1079
+143 11.1129 9.1299 8.0630
+144 11.0721 9.1707 8.0221
+145 11.0080 9.1067 8.0862
+146 10.9981 9.1166 8.0763
+147 10.9974 9.1159 8.0755
+148 11.0259 9.1444 8.1040
+149 11.0434 9.1269 8.0866
+150 11.0555 9.1148 8.0744
+}\donneesspsa
 
 \begin{document}
 
@@ -9,193 +210,669 @@
     \titlepage
 \end{frame}
 
+\begin{frame}{Objectifs de la séance}
+    Au chapitre~14, on comparait quelques configurations données. Ici, on \textbf{cherche} la meilleure décision, quand la fonction à minimiser n'est connue que par un simulateur.
+
+    \medskip
+    À la fin de la séance, vous saurez :
+    \begin{itemize}
+        \item formuler un problème d'optimisation par simulation et choisir une méthode selon la nature des décisions ;
+        \item optimiser une variable discrète par une grille avec nombres aléatoires communs (approche SAA), et mesurer son biais optimiste ;
+        \item estimer une dérivée par différences finies, et expliquer pourquoi les CRN y sont indispensables ;
+        \item optimiser des variables continues par recherche aléatoire et par SPSA.
+    \end{itemize}
+
+    \medskip
+    {\footnotesize Ce chapitre est un aperçu. Fil rouge : le dimensionnement du service web (notebook du chapitre~15).}
+\end{frame}
+
 \begin{frame}{Plan de la séance}
     \tableofcontents
 \end{frame}
 
+% ==============================================================================
 \section{Formulation}
 
-\begin{frame}{Optimiser une fonction qu'on ne connaît que par simulation}
-    \[
-        \min_{x \in \mathcal{X}} \; f(x) = \E\bigl[F(x, \bm{\omega})\bigr]
-    \]
+\begin{frame}{De la comparaison à l'optimisation}
+    Les procédures du chapitre~14 (différences appariées, Rinott) comparent les configurations \textbf{une à une}.
+
+    \medskip
+    Elles ne suffisent plus dans deux situations :
     \begin{itemize}
-        \item $x$ : décision (nombre de serveurs, capacités des microservices…) ;
-        \item $\bm{\omega}$ : scénario d'une réplication, c'est-à-dire les sous-flux utilisés ;
-        \item $F(x, \bm{\omega})$ : coût mesuré sur une réplication.
+        \item les candidats sont trop nombreux pour être tous simulés avec soin ;
+        \item les décisions sont continues : il y a une infinité de candidats.
     \end{itemize}
-    \begin{alertblock}{Ce qui change par rapport à l'optimisation classique}
-        Ni $f$ ni $\nabla f$ ne sont connus ; chaque évaluation est \textbf{bruitée} et \textbf{coûteuse}.
-    \end{alertblock}
-    \begin{table}
-        \centering
-        \small
+
+    \medskip
+    On cherche alors directement la meilleure décision $x^*$ : c'est l'{\blue optimisation par simulation}.
+
+    \medskip
+    La difficulté : la fonction à minimiser n'est connue qu'à travers un simulateur \textbf{bruité} et \textbf{coûteux}.
+\end{frame}
+
+\begin{frame}{Le problème}
+    On cherche
+    \[
+        {\red \min_{x \in \mathcal{X}} \; f(x) := \E\bigl[F(x, \bm{\omega})\bigr]},
+    \]
+    où
+    \begin{itemize}
+        \item $x$ est la {\blue décision} : nombre de serveurs, capacités des microservices ;
+        \item $\mathcal{X}$ est l'ensemble des décisions admissibles ;
+        \item $\bm{\omega}$ est le {\blue scénario} aléatoire d'une réplication : en pratique, les sous-flux que consomme le simulateur ;
+        \item $F(x, \bm{\omega})$ est la performance mesurée sur cette réplication.
+    \end{itemize}
+
+    \medskip
+    Le scénario $\bm{\omega}$ ne dépend pas de la décision : on peut rejouer le même scénario avec une autre valeur de $x$. Tout le chapitre repose sur cette possibilité.
+\end{frame}
+
+\begin{frame}{Ce qui change par rapport à l'optimisation classique}
+    On ne connaît ni $f$ ni son gradient. Chaque appel au simulateur renvoie
+    \[
+        {\red F(x, \bm{\omega}) = f(x) + \varepsilon},
+    \]
+    une valeur bruitée, au prix d'un temps de calcul non négligeable.
+
+    \medskip
+    Trois conséquences :
+    \begin{itemize}
+        \item comparer deux décisions est une question \textbf{statistique} : une différence observée peut n'être que du bruit ;
+        \item le gradient doit être \textbf{estimé}, lui aussi avec du bruit ;
+        \item le budget se compte en nombre de simulations.
+    \end{itemize}
+\end{frame}
+
+\begin{frame}{Choisir une méthode selon la nature de $\mathcal{X}$}
+    \begin{center}
+        \footnotesize
         \begin{tabular}{@{}lll@{}}
             \toprule
-            $\mathcal{X}$ & Exemple & Méthode \\
+            Ensemble $\mathcal{X}$ & Exemple & Méthode \\
             \midrule
-            Fini, petit & choix d'une politique & sélection (Rinott, chapitre 14) \\
-            Discret & nombre de serveurs & grille + CRN (SAA) \\
-            Continu & capacités des microservices & recherche aléatoire, SPSA \\
+            Fini et petit ($\lesssim 20$) & choix d'une politique & sélection (Rinott, chapitre 14) \\
+            Discret, de taille moyenne & nombre de serveurs & grille + CRN (SAA) \\
+            Continu, petite dimension & capacités des microservices & recherche aléatoire, SPSA \\
+            Continu, gradient calculable & paramètre d'une loi de service & Robbins-Monro + IPA (supplément) \\
             \bottomrule
         \end{tabular}
-    \end{table}
+    \end{center}
+
+    \medskip
+    Les deux lignes du milieu font l'objet de la séance, chacune sur un exemple :
+    \begin{itemize}
+        \item le nombre de serveurs d'une grappe (une variable discrète) ;
+        \item les capacités de trois microservices en série (trois variables continues).
+    \end{itemize}
 \end{frame}
 
-\section{Grille et SAA : combien de serveurs ?}
+\begin{frame}{Une règle de méthode}
+    Les deux exemples ont une \textbf{solution théorique connue} :
+    \begin{itemize}
+        \item la grappe est une file $M/M/c$ ;
+        \item les microservices forment un réseau de Jackson.
+    \end{itemize}
+
+    \medskip
+    Ce choix est délibéré. Un optimiseur stochastique renvoie toujours une réponse ; rien, dans cette réponse, ne dit si elle est bonne.
+
+    \medskip
+    {\blue Toujours vérifier l'optimiseur sur un modèle dont on connaît la solution}, avant de l'appliquer à un modèle qui n'en a pas.
+
+    \medskip
+    C'est la démarche de vérification du chapitre~10, appliquée à l'algorithme d'optimisation plutôt qu'au simulateur.
+\end{frame}
+
+% ==============================================================================
+\section{Grille et SAA}
 
 \begin{frame}{Fixer les scénarios : l'approche SAA}
-    On fixe $N$ scénarios (les $N$ premiers sous-flux) et on évalue \textbf{chaque} $x$ sur \textbf{les mêmes} :
-    \begin{block}{Problème SAA}
+    On fixe une fois pour toutes $N$ scénarios $\bm{\omega}_1, \dots, \bm{\omega}_N$ : les $N$ premiers sous-flux d'un jeu de flux MRG32k3a.
+
+    \medskip
+    On remplace $f$ par la moyenne empirique sur ces scénarios.
+    \begin{block}{Problème SAA (\emph{Sample Average Approximation})}
         \[
-            \min_{x \in \mathcal{X}} \; \hat{f}_N(x) = \frac{1}{N} \sum_{r=1}^N F(x, \bm{\omega}_r)
+            {\red \min_{x \in \mathcal{X}} \; \hat{f}_N(x) := \frac{1}{N} \sum_{r=1}^N F(x, \bm{\omega}_r)}
         \]
     \end{block}
+    \emph{Chaque} décision $x$ est évaluée sur les \emph{mêmes} scénarios : entre deux décisions, on rembobine les flux (\texttt{reset\_stream!}).
+
+    \medskip
+    Ce sont les nombres aléatoires communs (CRN) du chapitre~13, appliqués à toutes les décisions à la fois.
+\end{frame}
+
+\begin{frame}{Fixer les scénarios (suite) : un problème déterministe}
+    Une fois les scénarios fixés, $\hat f_N$ est une fonction {\blue déterministe} de $x$ : l'évaluer deux fois au même point donne deux fois la même valeur.
+
+    \medskip
+    On peut donc la minimiser avec n'importe quel algorithme classique :
     \begin{itemize}
-        \item À scénarios fixés, $\hat f_N$ est \textbf{déterministe} : énumération, recherche locale, Nelder-Mead…
-        \item Pour choisir entre $x$ et $y$, seule compte $\hat f_N(x) - \hat f_N(y)$ : les CRN font se compenser les bruits.
-        \item Quand $N \to \infty$, le minimiseur de $\hat f_N$ converge vers celui de $f$ ; sur un ensemble fini, l'erreur décroît exponentiellement et $N$ ne croît que comme $\ln |\mathcal{X}|$ (preuve en annexe des notes).
+        \item énumération d'une grille ;
+        \item recherche locale ;
+        \item Nelder-Mead…
+    \end{itemize}
+
+    \medskip
+    Le hasard n'a pas disparu : il est dans le choix des $N$ scénarios. Le minimiseur $\hat x_N$ de $\hat f_N$ est aléatoire, et diffère en général de $x^*$.
+
+    \medskip
+    Quand $N \to \infty$, $\hat f_N \to f$ et le minimiseur de $\hat f_N$ converge vers celui de $f$.
+\end{frame}
+
+\begin{frame}{Pourquoi les mêmes scénarios ?}
+    Pour choisir entre $x$ et $y$, seule compte la {\blue différence} $\hat f_N(x) - \hat f_N(y)$.
+
+    \medskip
+    Avec les mêmes scénarios, les bruits des deux évaluations sont fortement corrélés et se compensent dans la différence (chapitre~13) :
+    \[
+        \Var\bigl(\hat f_N(x) - \hat f_N(y)\bigr) = \frac{\sigma_x^2 + \sigma_y^2 - 2\,\Cov\bigl(F(x, \bm{\omega}), F(y, \bm{\omega})\bigr)}{N}.
+    \]
+
+    \begin{itemize}
+        \item Avec CRN : la covariance est positive et grande ; la différence est précise, même si chaque valeur ne l'est pas.
+        \item Sans CRN : la covariance est nulle ; chaque point a son propre bruit, qui peut déplacer le minimum.
     \end{itemize}
 \end{frame}
 
-\begin{frame}{Exemple : dimensionner une grappe}
+\begin{frame}{Exemple : combien de serveurs louer ?}
+    \begin{center}
+        \begin{tikzpicture}[font=\footnotesize]
+            \node (src) at (0,0) {$\lambda = 20$/s};
+            \node[fileatt, right=1.1cm of src] (q) {file commune};
+            \node[serveur, right=1.6cm of q, yshift=0.8cm] (s1) {1};
+            \node[serveur, right=1.6cm of q] (s2) {2};
+            \node[right=1.6cm of q, yshift=-0.62cm, minimum width=1.0cm, inner sep=0pt] (dots) {$\vdots$};
+            \node[serveur, right=1.6cm of q, yshift=-1.3cm] (s3) {$c$};
+            \node[right=4.3cm of q] (out) {réponse ($T$ secondes)};
+            \draw[fleche] (src) -- (q);
+            \draw[fleche] (q.east) -- (s1.west);
+            \draw[fleche] (q.east) -- (s2.west);
+            \draw[fleche] (q.east) -- (s3.west);
+            \draw[fleche] (s1.east) -- (out.west);
+            \draw[fleche] (s2.east) -- (out.west);
+            \draw[fleche] (s3.east) -- (out.west);
+            \node[below=0.1cm of s3, align=center] {service $\mathrm{Exp}$, moyenne $0{,}2$~s};
+        \end{tikzpicture}
+    \end{center}
     \begin{itemize}
-        \item $\lambda = 20$ requêtes/s, file commune, $c$ serveurs, service exponentiel de moyenne $0{,}2$~s.
-        \item SLA : réponse en moins de $\tau = 1$~s. Coût : $f(c) = c + 1000\,\Prob(T > \tau)$ \$/h.
-        \item Modèle $M/M/c$ : $\Prob(T > \tau)$ est connue exactement, ce qui \textbf{vérifie} le simulateur.
+        \item Engagement de service (SLA) : réponse en moins de $\tau = 1$~s.
+        \item Coût horaire : la location des serveurs, plus une pénalité par requête hors délai,
+        \[
+            {\red f(c) = 1 \cdot c + 1000 \cdot \Prob(T > \tau)} \quad (\$/\text{h}).
+        \]
+        \item Une réplication : 5 minutes de trafic, après 30~s de réchauffement.
     \end{itemize}
-    \begin{table}
-        \centering
+\end{frame}
+
+\begin{frame}{Exemple (suite) : ce que dit la théorie}
+    Le modèle est une file $M/M/c$ : on connaît $\Prob(T > \tau)$ exactement en régime stationnaire (formule d'Erlang~C, notebook). On peut donc calculer $f(c)$.
+    \begin{center}
         \begin{tabular}{@{}lcccccc@{}}
             \toprule
             $c$ & 5 & 6 & 7 & 8 & 9 & 10 \\
             \midrule
-            $\hat f_{20}$ avec CRN & 27,42 & 14,64 & \textbf{14,45} & 15,14 & 16,11 & 17,09 \\
-            $\hat f_{20}$ sans CRN & 29,76 & 15,29 & \textbf{14,63} & 14,98 & 15,97 & 16,54 \\
-            $f$ théorique & 30,41 & 14,64 & \textbf{14,19} & 14,87 & 15,78 & 16,75 \\
+            $\Prob(T > 1\ \text{s})$ & 2,54\,\% & 0,86\,\% & 0,72\,\% & 0,69\,\% & 0,68\,\% & 0,68\,\% \\
+            Pénalité (\$/h) & 25,41 & 8,64 & 7,19 & 6,87 & 6,78 & 6,75 \\
+            $f(c)$ (\$/h) & 30,41 & 14,64 & {\red 14,19} & 14,87 & 15,78 & 16,75 \\
             \bottomrule
         \end{tabular}
-    \end{table}
+    \end{center}
     \begin{itemize}
-        \item Avec CRN : la bonne forme de courbe, décalée d'un bruit commun.
-        \item $f(7) - f(6)$ : IC apparié $[-0{,}47;\ +0{,}08]$ : $N = 20$ ne suffit pas à trancher entre 6 et 7.
+        \item De 5 à 6 serveurs, la pénalité s'effondre ; au-delà de 7, elle ne baisse presque plus et chaque serveur ajouté coûte 1~\$/h.
+        \item L'optimum est $c^* = 7$, avec $v^* = 14{,}19$~\$/h. Le second, $c = 6$, n'est qu'à $0{,}45$~\$/h.
     \end{itemize}
+
+    \medskip
+    Le simulateur ne connaît pas ce tableau : retrouve-t-on $c^* = 7$ par simulation ?
+\end{frame}
+
+\begin{frame}[fragile]{La grille en Julia}
+\begin{lstlisting}[basicstyle=\ttfamily\fontsize{7}{8.1}\selectfont]
+# Moyenne de f(flux) sur les scénarios 1..N, rejoués depuis le début
+function moyenne_scenarios(f, flux, N::Int)
+    foreach(reset_stream!, flux)          # mêmes scénarios pour chaque x
+    s = 0.0
+    for _ in 1:N
+        s += f(flux)                      # une réplication
+        foreach(next_substream!, flux)    # scénario suivant
+    end
+    return s / N
+end
+
+grille = 5:10
+flux_crn = Tuple(next_stream!(MRG32k3aGen(2026), 2))   # arrivées, services
+f_crn = [moyenne_scenarios(f -> cout_grappe(c, fraction_hors_delai(c, f)),
+                           flux_crn, 20) for c in grille]
+\end{lstlisting}
+    {\footnotesize \texttt{fraction\_hors\_delai(c, flux)} simule une réplication avec $c$ serveurs ; \texttt{cout\_grappe(c, v)} calcule $c + 1000\,v$.}
+\end{frame}
+
+\begin{frame}{Résultats de la grille, $N = 20$ scénarios}
+    \begin{center}
+        \begin{tabular}{@{}lcccccc@{}}
+            \toprule
+            $c$ & 5 & 6 & 7 & 8 & 9 & 10 \\
+            \midrule
+            $\hat f_{20}(c)$ avec CRN & 27,42 & 14,64 & {\red 14,45} & 15,14 & 16,11 & 17,09 \\
+            $\hat f_{20}(c)$ sans CRN & 29,76 & 15,29 & {\red 14,63} & 14,98 & 15,97 & 16,54 \\
+            $f(c)$ théorique & 30,41 & 14,64 & {\red 14,19} & 14,87 & 15,78 & 16,75 \\
+            \bottomrule
+        \end{tabular}
+    \end{center}
+    \begin{itemize}
+        \item \emph{Avec CRN} : les six valeurs viennent des mêmes 20 scénarios.
+        \item \emph{Sans CRN} : chaque $c$ reçoit ses propres scénarios ($6 \times 20$ scénarios distincts).
+        \item Le coût de calcul est le même : 120 réplications dans les deux cas.
+    \end{itemize}
+
+    \medskip
+    Les trois lignes désignent $c = 7$. Mais elles ne racontent pas la même histoire sur les écarts entre voisins.
+\end{frame}
+
+\begin{frame}{Résultats de la grille (suite) : la forme de la courbe}
+    \begin{center}
+        \begin{tikzpicture}
+            \begin{axis}[cours, width=10.5cm, height=5.3cm,
+                    xlabel={nombre de serveurs $c$}, ylabel={coût (\$/h)},
+                    xmin=5.7, xmax=10.3, ymin=13.8, ymax=17.5, xtick={6,7,8,9,10},
+                    legend pos=north west, legend cell align=left]
+                \addplot[black, thick, dashed, mark=*, mark options={solid, scale=0.7}] coordinates
+                    {(6,14.644) (7,14.193) (8,14.871) (9,15.778) (10,16.750)};
+                \addlegendentry{$f$ théorique}
+                \addplot[blue, thick, mark=square*, mark options={scale=0.8}] coordinates
+                    {(6,14.639) (7,14.446) (8,15.137) (9,16.112) (10,17.088)};
+                \addlegendentry{$\hat f_{20}$ avec CRN}
+                \addplot[red, thick, mark=triangle*, mark options={scale=1.0}] coordinates
+                    {(6,15.292) (7,14.628) (8,14.981) (9,15.967) (10,16.541)};
+                \addlegendentry{$\hat f_{20}$ sans CRN}
+            \end{axis}
+        \end{tikzpicture}
+    \end{center}
+    \vspace{-2mm}
+    \begin{itemize}
+        \item Avec CRN : la forme de la vraie courbe, décalée d'un bruit commun.
+        \item Sans CRN : $c = 8$ paraît meilleur marché que la théorie, et la remontée de 9 à 10 est écrasée.
+    \end{itemize}
+    {\footnotesize Le point $c = 5$ (entre 27 et 30~\$/h) est hors du cadre.}
+\end{frame}
+
+\begin{frame}{Peut-on départager 6 et 7 serveurs ?}
+    Les deux meilleurs candidats sont proches. On applique la différence appariée du chapitre~14 : sur chaque scénario $r$,
+    \[
+        D_r = F(7, \bm{\omega}_r) - F(6, \bm{\omega}_r), \qquad r = 1, \dots, 20.
+    \]
+
+    \begin{itemize}
+        \item Moyenne : $\bar D = -0{,}19$~\$/h, soit exactement $\hat f_{20}(7) - \hat f_{20}(6)$.
+        \item Intervalle de confiance apparié à $95\,\%$ pour $f(7) - f(6)$ :
+        \[
+            {\red [-0{,}47;\ +0{,}08]}.
+        \]
+        \item L'intervalle contient 0 : $N = 20$ ne suffit pas à trancher avec $95\,\%$ de confiance. (La vraie différence vaut $-0{,}45$.)
+    \end{itemize}
+
+    \medskip
+    Deux issues : simuler plus de scénarios, ou admettre que 6 et 7 sont équivalents à $0{,}5$~\$/h près ({\blue zone d'indifférence}, chapitre~14).
+\end{frame}
+
+\begin{frame}{Combien de scénarios faut-il ?}
+    \small
+    Sur un ensemble fini, la probabilité de se tromper décroît exponentiellement vite avec $N$.
+    \begin{theoreme}[Convergence exponentielle de SAA]
+        Supposons $\mathcal{X}$ fini, l'optimum $x^*$ unique avec un écart $\delta^* = \min_{x \neq x^*} \bigl(f(x) - f(x^*)\bigr) > 0$, et les différences $F(x, \bm{\omega}) - F(x^*, \bm{\omega})$ sous-gaussiennes de paramètre de variance au plus $\sigma_{\max}^2$. Alors
+        \[
+            \Prob(\hat{x}_N \neq x^*) \le \bigl(|\mathcal{X}| - 1\bigr) \exp\!\left( -\frac{N (\delta^*)^2}{2 \sigma_{\max}^2} \right).
+        \]
+    \end{theoreme}
+    \begin{itemize}
+        \item Pour une erreur d'au plus $\alpha$, il suffit de $N \ge \dfrac{2 \sigma_{\max}^2}{(\delta^*)^2} \ln \dfrac{|\mathcal{X}| - 1}{\alpha}$ : $N$ ne croît que comme le \textbf{logarithme} du nombre de candidats.
+        \item $\sigma_{\max}^2$ porte sur des \emph{différences} : les CRN le réduisent directement.
+    \end{itemize}
+    {\footnotesize Démonstration (Boole et Hoeffding-Chernoff) : annexe du chapitre~15 des notes.}
 \end{frame}
 
 \begin{frame}{Le biais optimiste de SAA}
-    \begin{proposition}
-        $\E\bigl[\min_x \hat f_N(x)\bigr] \le \min_x f(x) = v^*$ : la valeur optimale SAA est trop optimiste.
+    Notons $\hat{v}_N = \min_x \hat{f}_N(x)$ la valeur optimale SAA et $v^* = \min_x f(x)$ la vraie valeur optimale.
+    \begin{proposition}[Biais optimiste]
+        \[
+            {\red \E[\hat{v}_N] \le v^*}.
+        \]
     \end{proposition}
-    \textbf{Pourquoi :} le minimum de valeurs bruitées favorise les points qui ont eu de la chance.
+    \emph{Idée de preuve.} Pour tout $y$, $\hat v_N \le \hat f_N(y)$, donc $\E[\hat v_N] \le \E[\hat f_N(y)] = f(y)$ ; on prend ensuite l'infimum sur $y$.
 
-    \vspace{0.2cm}
-    \textbf{Procédure de Mak, Morton et Wood :}
-    \begin{enumerate}
-        \item $M$ problèmes SAA indépendants : moyenne $\bar L$ des optima $\Rightarrow$ borne \textbf{inférieure} de $v^*$ ;
-        \item solution retenue $\hat x$ évaluée sur $N'$ nouveaux scénarios : $\bar U$ $\Rightarrow$ borne \textbf{supérieure} ;
-        \item $\bar U - \bar L$ majore (en moyenne) l'écart d'optimalité $f(\hat x) - v^*$.
-    \end{enumerate}
-    \begin{exampleblock}{Grappe : $M = 10$, $N = 5$, $N' = 40$}
-        $\bar L = 14{,}07 < v^* = 14{,}19 < \bar U(c = 7) = 14{,}31$ : écart d'optimalité $\lesssim 0{,}24$~\$/h.
-    \end{exampleblock}
+    \medskip
+    L'intuition : en prenant le minimum de valeurs bruitées, on choisit de préférence les points qui ont eu de la chance.
+
+    \medskip
+    Conséquence pratique : ne jamais annoncer $\hat v_N$ comme le coût qu'on obtiendra. Le coût de la décision retenue se mesure sur des scénarios \textbf{nouveaux}.
 \end{frame}
 
-\section{Variables continues}
+\begin{frame}{Mesurer l'écart d'optimalité : Mak, Morton et Wood}
+    La procédure transforme le biais optimiste en outil.
+    \begin{enumerate}
+        \item Résoudre $M$ problèmes SAA \textbf{indépendants} de taille $N$. La moyenne $\bar L$ de leurs valeurs optimales estime $\E[\hat v_N] \le v^*$ : c'est une {\blue borne inférieure} statistique de $v^*$.
+        \item Évaluer la solution retenue $\hat x$ sur $N'$ \textbf{nouveaux} scénarios indépendants. La moyenne $\bar U$ estime $f(\hat x) \ge v^*$ : c'est une {\blue borne supérieure} statistique.
+        \item La différence ${\red \bar U - \bar L}$ estime, par excès, l'écart d'optimalité $f(\hat x) - v^*$.
+    \end{enumerate}
 
-\begin{frame}{Trois microservices en série}
-    Passerelle d'API $\to$ service métier $\to$ base de données ; capacités réglables $\mu_j$ (requêtes/s).
-    \[
-        f(\mu) = c_w \, \E[T(\mu)] + \sum_{j=1}^3 c_j \mu_j, \qquad \lambda = 5, \quad c_w = 20, \quad c = (0{,}5;\ 1;\ 2).
-    \]
-    \begin{block}{Solution connue (réseau de Jackson)}
-        $\E[T] = \sum_j 1/(\mu_j - \lambda)$, d'où $\mu_j^* = \lambda + \sqrt{c_w/c_j} = (11{,}32;\ 9{,}47;\ 8{,}16)$ et $f^* = 45{,}42$.
+    \medskip
+    Un intervalle de Welch (chapitre~14) sur cette différence donne une borne supérieure de confiance.
 
-        Simulateur en $\mu^*$ : $45{,}15 \pm 0{,}52$ \quad (vérifié).
-    \end{block}
+    \medskip
+    On obtient ainsi une garantie de qualité sur $\hat x$ \textbf{sans connaître} $v^*$.
+\end{frame}
+
+\begin{frame}{Mak, Morton et Wood sur la grappe}
+    $M = 10$ problèmes SAA de taille $N = 5$, puis $N' = 40$ nouveaux scénarios pour la solution retenue, $c = 7$.
+    \begin{center}
+        \begin{tikzpicture}
+            \begin{axis}[cours, width=13cm, height=3.3cm,
+                    axis y line=none, axis x line=bottom,
+                    xmin=13.1, xmax=15.1, ymin=-0.6, ymax=1.5,
+                    xlabel={coût (\$/h)}, clip=false]
+                \addplot[only marks, mark=*, blue, mark options={scale=0.9}] coordinates
+                    {(13.267,0) (14.974,0) (13.885,0) (13.972,0) (14.802,0) (14.403,0) (13.556,0) (13.821,0) (13.694,0) (14.291,0)};
+                \draw[blue, very thick] (axis cs:14.067,-0.25) -- (axis cs:14.067,0.9)
+                    node[above left, font=\footnotesize, inner sep=1pt] {$\bar L = 14{,}07$};
+                \draw[black, very thick, dashed] (axis cs:14.193,-0.25) -- (axis cs:14.193,1.25)
+                    node[above, font=\footnotesize, inner sep=1pt] {$v^* = 14{,}19$};
+                \draw[red, very thick] (axis cs:14.309,-0.25) -- (axis cs:14.309,0.9)
+                    node[above right, font=\footnotesize, inner sep=1pt] {$\bar U = 14{,}31$};
+            \end{axis}
+        \end{tikzpicture}
+    \end{center}
+    \vspace{-2mm}
     \begin{itemize}
-        \item Travail $Z_j$ de chaque requête tiré \textbf{à l'arrivée}, sur le flux de l'étage $j$ ; durée $Z_j / \mu_j$.
-        \item À scénario fixé, $\mu \mapsto T(\mu, \bm{\omega})$ est \textbf{continue} : clé des différences finies avec CRN.
+        \item Chaque point est la valeur optimale $\hat v_5$ d'un des 10 problèmes : elles sont dispersées, mais leur moyenne $\bar L$ tombe sous $v^* = 14{,}19$, comme annoncé.
+        \item Écart d'optimalité estimé : $\bar U - \bar L \approx 0{,}24$~\$/h.
+        \item 2 des 10 petits problèmes ont choisi $c = 6$ : avec $N = 5$, la décision n'est pas stable.
     \end{itemize}
 \end{frame}
 
-\begin{frame}{Différences finies : avec ou sans CRN}
+% ==============================================================================
+\section{Différences finies}
+
+\begin{frame}{Trois microservices en série}
+    \begin{center}
+        \begin{tikzpicture}[font=\footnotesize]
+            \node (src) at (0,0) {$\lambda = 5$/s};
+            \node[fileatt, minimum width=0.9cm, right=0.6cm of src] (q1) {file};
+            \node[serveur, right=0cm of q1, align=center, minimum width=1.9cm] (s1) {passerelle\\$\mu_1$};
+            \node[fileatt, minimum width=0.9cm, right=0.7cm of s1] (q2) {file};
+            \node[serveur, right=0cm of q2, align=center, minimum width=1.9cm] (s2) {service métier\\$\mu_2$};
+            \node[fileatt, minimum width=0.9cm, right=0.7cm of s2] (q3) {file};
+            \node[serveur, right=0cm of q3, align=center, minimum width=1.9cm] (s3) {base de données\\$\mu_3$};
+            \node[right=0.6cm of s3] (out) {};
+            \draw[fleche] (src) -- (q1);
+            \draw[fleche] (s1) -- (q2);
+            \draw[fleche] (s2) -- (q3);
+            \draw[fleche] (s3) -- (out);
+        \end{tikzpicture}
+    \end{center}
+    \begin{itemize}
+        \item L'étage $j$ est un serveur de {\blue capacité réglable} $\mu_j$ (requêtes/s) : la taille de l'instance.
+        \item Une requête y apporte un travail $Z_j \sim \mathrm{Exp}(1)$, qui dure $Z_j / \mu_j$.
+        \item Les arrivées sont poissonniennes, de taux $\lambda = 5$/s.
+    \end{itemize}
+    Le coût par seconde arbitre entre la latence et la capacité :
     \[
-        \hat g_1 = \frac{F(\mu + h\bm{e}_1, \bm{\omega}_1) - F(\mu - h\bm{e}_1, \bm{\omega}_2)}{2h}, \qquad \text{biais } \mathcal{O}(h^2)
+        {\red f(\mu) = c_w \, \E[T(\mu)] + \sum_{j=1}^3 c_j \mu_j}, \qquad c_w = 20, \quad c = (0{,}5;\ 1;\ 2),
     \]
+    où $T$ est le temps de séjour. La capacité coûte plus cher à la base de données.
+\end{frame}
+
+\begin{frame}{Microservices (suite) : la solution connue}
+    C'est un réseau de Jackson : chaque étage se comporte comme une file $M/M/1$, et
+    \[
+        \E[T] = \sum_{j=1}^3 \frac{1}{\mu_j - \lambda}.
+    \]
+    On annule $\partial f / \partial \mu_j = -c_w/(\mu_j - \lambda)^2 + c_j$, ce qui donne
+    \[
+        {\red \mu_j^* = \lambda + \sqrt{c_w/c_j}}, \qquad \mu^* = (11{,}32;\ 9{,}47;\ 8{,}16), \qquad f^* = 45{,}42.
+    \]
+    \begin{itemize}
+        \item L'étage le moins cher reçoit le plus de capacité.
+        \item Vérification du simulateur en $\mu^*$, sur 20 réplications : $45{,}15 \pm 0{,}52$. L'intervalle contient $f^* = 45{,}42$.
+    \end{itemize}
+
+    \medskip
+    L'optimiseur, lui, ne voit que le simulateur. Pour suivre une pente, il lui faut un gradient.
+\end{frame}
+
+\begin{frame}[fragile]{Un détail de programmation décisif}
+    Les travaux $Z_j$ sont tirés \textbf{à l'arrivée} de la requête, chacun sur son propre flux.
+\begin{lstlisting}[basicstyle=\ttfamily\fontsize{7}{8.1}\selectfont]
+@resumable function source_pipeline(sim::Simulation, etages, lambda::Float64,
+                                    mus, horizon::Float64, t_ech::Float64,
+                                    flux, stats::Vector{Float64})
+    f_arr, f1, f2, f3 = flux
+    while true
+        @yield timeout(sim, randexp(f_arr) / lambda)
+        now(sim) > horizon && break
+        z = (randexp(f1), randexp(f2), randexp(f3))   # tirés à l'arrivée
+        @process requete_pipeline(sim, etages, z, mus, t_ech, stats)
+    end
+end
+\end{lstlisting}
+    \begin{itemize}
+        \item La $i$\ieme{} requête reçoit le même travail $(Z_1, Z_2, Z_3)$ quelles que soient les capacités.
+        \item Si l'on tirait $Z_j$ au début du service, l'ordre des tirages dépendrait de $\mu$ : la synchronisation serait perdue (chapitre~13).
+    \end{itemize}
+\end{frame}
+
+\begin{frame}{Régularité trajectorielle}
     \begin{columns}[T]
-        \begin{column}{0.45\textwidth}
-            \begin{itemize}
-                \item Sans CRN : variance $\approx \sigma^2/(2h^2)$, \textbf{explose} quand $h \to 0$.
-                \item Avec CRN et réponse continue : numérateur $\mathcal{O}(h)$, variance \textbf{bornée}.
-            \end{itemize}
+        \begin{column}{0.56\textwidth}
+            \begin{tikzpicture}
+                \begin{axis}[cours, width=7.7cm, height=5.6cm,
+                        xlabel={capacité $\mu_1$ \quad ($\mu_2 = \mu_3 = 9$)}, ylabel={coût d'une réplication},
+                        xmin=7.9, xmax=10.1,
+                        ymin=44.3, ymax=49.2, legend pos=south west, legend cell align=left]
+                    \addplot[only marks, mark=triangle*, red, mark options={scale=0.9}]
+                        table[x=m, y=ind] {\donneescontinuite};
+                    \addlegendentry{un scénario par point}
+                    \addplot[blue, thick, mark=*, mark options={scale=0.5}]
+                        table[x=m, y=crn] {\donneescontinuite};
+                    \addlegendentry{même scénario}
+                    \addplot[black, thick, dashed]
+                        table[x=m, y=theo] {\donneescontinuite};
+                    \addlegendentry{$f$ théorique}
+                \end{axis}
+            \end{tikzpicture}
         \end{column}
-        \begin{column}{0.53\textwidth}
+        \begin{column}{0.42\textwidth}
             \small
-            En $\mu = (9, 9, 9)$, dérivée théorique $-0{,}75$, 30 réplications :
+            À scénario fixé, $\mu \mapsto F(\mu, \bm{\omega})$ est une fonction {\blue continue} des capacités.
 
-            \begin{tabular}{@{}lcc@{}}
-                \toprule
-                $h$ & sans CRN & avec CRN \\
-                \midrule
-                0,5 & $-0{,}47 \pm 1{,}48$ & $-0{,}75 \pm 0{,}22$ \\
-                0,05 & $+2{,}11 \pm 14{,}6$ & $-0{,}73 \pm 0{,}22$ \\
-                0,005 & $+27{,}6 \pm 146$ & $-0{,}73 \pm 0{,}22$ \\
-                \bottomrule
-            \end{tabular}
+            \medskip
+            Une petite variation de $\mu_j$ décale un peu les instants de fin de service, sans changer quelle requête reçoit quel travail.
 
-            (moyenne $\pm$ écart-type)
+            \medskip
+            La courbe bleue n'est pas $f$ : elle en est décalée par le bruit du scénario. Mais sa \textbf{pente} est proche de celle de $f$.
+
+            \medskip
+            Les points rouges ont la bonne moyenne, mais aucune pente lisible.
         \end{column}
     \end{columns}
 \end{frame}
 
+\begin{frame}{Estimer une dérivée par différences finies}
+    Pour estimer $\partial f / \partial \mu_j$, on simule en deux points voisins.
+    \begin{block}{Différence centrée de pas $h$}
+        \[
+            {\red \hat g_j = \frac{F(\mu + h \bm{e}_j, \bm{\omega}_1) - F(\mu - h \bm{e}_j, \bm{\omega}_2)}{2h}}
+        \]
+    \end{block}
+    où $\bm{e}_j$ est le $j$\ieme{} vecteur de la base canonique.
+
+    \medskip
+    \begin{itemize}
+        \item Son espérance est $\bigl(f(\mu + h\bm{e}_j) - f(\mu - h\bm{e}_j)\bigr)/(2h)$ : le {\blue biais} est en $\mathcal{O}(h^2)$, par un développement de Taylor.
+        \item Pour réduire le biais, on voudrait $h$ petit.
+        \item Mais on divise du bruit par $2h$ : que devient la {\blue variance} ?
+    \end{itemize}
+
+    \medskip
+    La réponse dépend entièrement du couplage entre $\bm{\omega}_1$ et $\bm{\omega}_2$.
+\end{frame}
+
+\begin{frame}{Différences finies : avec ou sans CRN}
+    \textbf{Sans CRN} ($\bm{\omega}_1$ et $\bm{\omega}_2$ indépendants).
+    \begin{itemize}
+        \item Le numérateur est la différence de deux bruits indépendants : sa variance est d'ordre $2\sigma^2$, quel que soit $h$.
+        \item La variance de $\hat g_j$ vaut donc environ ${\red \sigma^2/(2h^2)}$ : elle \textbf{explose} quand $h \to 0$.
+    \end{itemize}
+
+    \medskip
+    \textbf{Avec CRN} ($\bm{\omega}_1 = \bm{\omega}_2$) et une réponse continue en $\mu$ sur chaque scénario.
+    \begin{itemize}
+        \item Le numérateur est d'ordre $h$ : les deux simulations sont presque identiques.
+        \item Si $F(\cdot, \bm{\omega})$ est lipschitzienne de constante $L(\bm{\omega})$ de carré intégrable, alors $|\hat g_j| \le L(\bm{\omega})$ et la variance est ${\red \text{bornée par } \E[L^2]}$, indépendamment de $h$.
+    \end{itemize}
+
+    \medskip
+    {\footnotesize Détails : annexe du chapitre~15 des notes.}
+\end{frame}
+
+\begin{frame}{Vérification par simulation}
+    Au point $\mu = (9, 9, 9)$, la dérivée théorique par rapport à $\mu_1$ vaut $-20/4^2 + 0{,}5 = -0{,}75$. Estimation sur 30 réplications :
+    \begin{columns}[c]
+        \begin{column}{0.50\textwidth}
+            \small
+            \begin{tabular}{@{}lcccc@{}}
+                \toprule
+                & \multicolumn{2}{c}{Sans CRN} & \multicolumn{2}{c}{Avec CRN} \\
+                $h$ & moy. & éc.-type & moy. & éc.-type \\
+                \midrule
+                0,5 & $-0{,}47$ & 1,48 & $-0{,}75$ & 0,22 \\
+                0,05 & $+2{,}11$ & 14,6 & $-0{,}73$ & 0,22 \\
+                0,005 & $+27{,}6$ & 146 & $-0{,}73$ & 0,22 \\
+                \bottomrule
+            \end{tabular}
+
+            \medskip
+            \normalsize
+            Sans CRN, l'écart-type est multiplié par 10 chaque fois que $h$ est divisé par 10 ; avec CRN, il ne bouge pas.
+        \end{column}
+        \begin{column}{0.48\textwidth}
+            \begin{tikzpicture}
+                \begin{loglogaxis}[cours, width=6.6cm, height=5.0cm,
+                        xlabel={pas $h$}, ylabel={écart-type de $\hat g_1$},
+                        xmin=0.003, xmax=0.9, ymin=0.08, ymax=400,
+                        legend pos=north east, legend cell align=left]
+                    \addplot[red, thick, mark=triangle*] coordinates {(0.5,1.48) (0.05,14.6) (0.005,146)};
+                    \addlegendentry{sans CRN}
+                    \addplot[blue, thick, mark=*] coordinates {(0.5,0.22) (0.05,0.22) (0.005,0.22)};
+                    \addlegendentry{avec CRN}
+                \end{loglogaxis}
+            \end{tikzpicture}
+        \end{column}
+    \end{columns}
+\end{frame}
+
+% ==============================================================================
+\section{Recherche aléatoire et SPSA}
+
 \begin{frame}{Recherche aléatoire avec CRN}
+    La méthode la plus simple en petite dimension.
     \begin{enumerate}
-        \item Tirer des points au hasard dans la boîte admissible (flux d'exploration séparé).
-        \item Évaluer chacun sur les \textbf{mêmes} $N$ scénarios.
+        \item Tirer des points au hasard dans la boîte admissible, ici $[\lambda + 0{,}5;\ 20]^3$.
+        \item Les évaluer tous sur les \textbf{mêmes} $N$ scénarios (SAA).
         \item Garder le meilleur.
     \end{enumerate}
-    \begin{exampleblock}{Microservices : 40 points $\times$ 5 scénarios = 200 simulations}
-        $\mu = (10{,}06;\ 8{,}95;\ 7{,}98)$, coût théorique $45{,}67$ (optimum $45{,}42$).
-    \end{exampleblock}
-    \begin{itemize}
-        \item Robuste, simple, convient aux variables discrètes et à l'exploration initiale.
-        \item N'exploite aucune régularité : converge lentement.
-    \end{itemize}
+
+    \medskip
+    Le hasard de l'exploration est tiré sur un {\blue flux séparé} de ceux du simulateur : changer le nombre de points ne doit pas changer les scénarios.
+
+    \medskip
+    Sur les microservices, 40 points et $N = 5$, soit 200 simulations :
+    \[
+        \mu = (10{,}06;\ 8{,}95;\ 7{,}98), \qquad f(\mu) = 45{,}67 \quad \text{(optimum : } 45{,}42\text{)}.
+    \]
+    La méthode est robuste et s'applique aussi aux variables discrètes. Mais elle n'exploite aucune régularité de $f$ : elle converge lentement.
 \end{frame}
 
-\begin{frame}{Approximation stochastique (Robbins-Monro), en bref}
-    \[
-        x_{k+1} = \Pi_{\mathcal{X}}\bigl(x_k - a_k \hat g_k\bigr) \qquad (\Pi_{\mathcal{X}} : \texttt{clamp} \text{ sur une boîte})
-    \]
-    \begin{itemize}
-        \item Le gradient est bruité même en $x^*$ : un pas constant oscille indéfiniment.
-        \item Conditions sur les pas :
+\begin{frame}{Approximation stochastique : suivre un gradient bruité}
+    L'{\blue approximation stochastique} (Robbins et Monro, 1951) avance pas à pas le long d'une estimation $\hat g_k$ du gradient.
+    \begin{block}{Itération de Robbins-Monro}
         \[
-            \sum_k a_k = \infty \ \ \text{(aller aussi loin que nécessaire)}, \qquad \sum_k a_k^2 < \infty \ \ \text{(éteindre le bruit)}.
+            {\red x_{k+1} = \Pi_{\mathcal{X}}\bigl( x_k - a_k \hat{g}_k \bigr)}
         \]
-        \item En pratique : $a_k = a/(k + A)^\gamma$, $\gamma \in (1/2, 1]$, et \textbf{moyenne des derniers itérés} (Polyak-Ruppert).
-        \item Gradient par différences finies coordonnée par coordonnée : $2d$ simulations par itération.
+    \end{block}
+    \begin{itemize}
+        \item $a_k > 0$ est le {\blue pas} (ou gain) de l'itération $k$.
+        \item $\Pi_{\mathcal{X}}$ ramène l'itéré dans l'ensemble admissible ; pour une boîte, c'est \texttt{clamp}.
+        \item Chaque itération utilise un \textbf{nouveau} scénario : contrairement à SAA, on ne fixe pas l'échantillon.
+    \end{itemize}
+
+    \medskip
+    C'est la descente de gradient stochastique de l'apprentissage automatique, où le « mini-lot » est une réplication du simulateur.
+\end{frame}
+
+\begin{frame}{Le choix des pas}
+    Le gradient est bruité \textbf{même à l'optimum} : avec un pas constant, l'algorithme oscillerait indéfiniment autour de $x^*$. Les pas doivent décroître, mais pas trop vite :
+    \[
+        {\red \sum_{k} a_k = +\infty} \ \ \text{(aller aussi loin que nécessaire)}, \quad {\red \sum_k a_k^2 < +\infty} \ \ \text{(éteindre le bruit)}.
+    \]
+    \begin{theoreme}[Convergence de Robbins-Monro]
+        Supposons $f$ fortement convexe sur le convexe compact $\mathcal{X}$, de minimiseur $x^*$, et les gradients estimés sans biais conditionnellement au passé et de second moment borné. Si les pas vérifient les deux conditions ci-dessus, alors $x_k \to x^*$ presque sûrement et en moyenne quadratique.
+    \end{theoreme}
+    {\footnotesize Esquisse de preuve : annexe du chapitre~15 des notes.}
+\end{frame}
+
+\begin{frame}{Le choix des pas (suite) : en pratique}
+    \begin{itemize}
+        \item On prend $a_k = \dfrac{a}{(k + A)^\gamma}$ avec $\gamma \in (1/2, 1]$ : les deux conditions sont satisfaites.
+        \item La constante $A$ tempère les premiers pas, quand le gradient est grand.
+        \item On renvoie la \textbf{moyenne des derniers itérés} plutôt que le dernier : c'est le {\blue moyennage de Polyak-Ruppert}, plus stable.
+    \end{itemize}
+
+    \bigskip
+    Reste à fournir $\hat g_k$. Avec des différences finies coordonnée par coordonnée, chaque itération coûte
+    \[
+        {\red 2d \text{ simulations}}
+    \]
+    en dimension $d$ : 6 pour nos trois microservices, 60 pour trente.
+\end{frame}
+
+\begin{frame}{SPSA : perturber toutes les coordonnées à la fois}
+    L'algorithme {\blue SPSA} (Spall, 1992) tire une direction aléatoire $\Delta \in \{-1, +1\}^d$ et simule en $x_k \pm c_k \Delta$ : une \emph{perturbation simultanée} de toutes les coordonnées.
+    \begin{block}{Estimateur du gradient}
+        \[
+            {\red \hat g_{k,j} = \frac{F(x_k + c_k \Delta, \bm{\omega}_k) - F(x_k - c_k \Delta, \bm{\omega}_k)}{2 c_k \Delta_j}}, \qquad j = 1, \dots, d.
+        \]
+    \end{block}
+    \begin{itemize}
+        \item Le numérateur est le même pour toutes les composantes : \textbf{deux simulations par itération, quelle que soit la dimension}.
+        \item Les deux évaluations utilisent le même scénario $\bm{\omega}_k$ (CRN).
+        \item Gains recommandés par Spall :
+        \[
+            a_k = \frac{a}{(k+A)^{0{,}602}}, \qquad c_k = \frac{c}{k^{0{,}101}}.
+        \]
     \end{itemize}
 \end{frame}
 
-\begin{frame}{SPSA : deux simulations par itération, quelle que soit la dimension}
-    Direction aléatoire $\Delta \in \{-1, +1\}^d$ ; mêmes scénarios pour $x_k \pm c_k\Delta$ (CRN) :
+\begin{frame}{SPSA : pourquoi deux simulations suffisent}
+    Au premier ordre, le numérateur mesure la pente de $f$ dans la direction $\Delta$ :
     \[
-        \hat g_{k,j} = \frac{F(x_k + c_k \Delta) - F(x_k - c_k \Delta)}{2 c_k \Delta_j}, \qquad a_k = \frac{a}{(k+A)^{0{,}602}}, \quad c_k = \frac{c}{k^{0{,}101}}.
+        F(x + c\Delta, \bm{\omega}) - F(x - c\Delta, \bm{\omega}) \approx 2c \sum_{i=1}^d \frac{\partial F}{\partial x_i}\, \Delta_i .
     \]
-    \begin{exampleblock}{Microservices : 150 itérations = 300 simulations, départ $(9, 9, 9)$}
-        $\bar\mu = (11{,}41;\ 9{,}29;\ 8{,}05)$, coût théorique $45{,}435$ pour un optimum de $45{,}418$.
-    \end{exampleblock}
+    En divisant par $2c\Delta_j$ :
+    \[
+        \hat g_{j} \approx \frac{\partial F}{\partial x_j} + \sum_{i \neq j} \frac{\partial F}{\partial x_i}\, \frac{\Delta_i}{\Delta_j}.
+    \]
     \begin{itemize}
-        \item À budget comparable, bien plus précis que la recherche aléatoire : SPSA exploite la régularité de $f$.
-        \item Le biais d'une composante dû aux autres s'annule en moyenne sur les directions.
+        \item Chaque composante est polluée par les dérivées selon les \emph{autres} coordonnées.
+        \item Mais les $\Delta_i$ sont indépendants, de loi symétrique sur $\{-1, +1\}$ : $\E[\Delta_i/\Delta_j] = 0$ pour $i \neq j$. Ce biais est donc {\blue nul en moyenne} sur les directions.
+        \item Le prix à payer est un surcroît de variance, que les pas décroissants absorbent.
     \end{itemize}
 \end{frame}
 
 \begin{frame}[fragile]{SPSA en Julia}
-\begin{lstlisting}
+\begin{lstlisting}[basicstyle=\ttfamily\fontsize{7}{8.1}\selectfont]
 function spsa(; K = 150, x0 = [9.0, 9.0, 9.0], a = 2.0, A = 10.0, c = 0.5)
-    flux = Tuple(next_stream!(MRG32k3aGen(2031), 4))   # scenarios
+    flux = Tuple(next_stream!(MRG32k3aGen(2031), 4))   # scénarios
     f_dir = next_stream!(MRG32k3aGen(2032))            # directions
     projeter(x) = clamp.(x, BORNES...)
     x = copy(x0); traj = zeros(K, 3)
@@ -205,66 +882,197 @@ function spsa(; K = 150, x0 = [9.0, 9.0, 9.0], a = 2.0, A = 10.0, c = 0.5)
         f_plus = F(projeter(x .+ ck .* D), flux)
         foreach(reset_substream!, flux)            # CRN entre x+ et x-
         f_moins = F(projeter(x .- ck .* D), flux)
-        foreach(next_substream!, flux)             # iteration suivante
+        foreach(next_substream!, flux)             # itération suivante
         x = projeter(x .- ak .* (f_plus - f_moins) / (2ck) ./ D)
         traj[k, :] = x
     end
-    return vec(mean(traj[div(K, 2):end, :], dims = 1))   # Polyak-Ruppert
+    return vec(mean(traj[div(K, 2):end, :], dims = 1))  # Polyak-Ruppert
 end
 \end{lstlisting}
+    {\footnotesize \texttt{F(mus, flux)} simule une réplication et renvoie le coût ; \texttt{BORNES = (5.5, 20.0)} garantit la stabilité ($\mu_j > \lambda$).}
 \end{frame}
 
-\begin{frame}{Synthèse du chapitre 15}
+\begin{frame}{SPSA sur les microservices}
+    \begin{columns}[T]
+        \begin{column}{0.60\textwidth}
+            \begin{tikzpicture}
+                \begin{axis}[cours, width=8.6cm, height=6.2cm,
+                        xlabel={itération $k$}, ylabel={capacité},
+                        xmin=0, xmax=150, ymin=7, ymax=13,
+                        legend pos=north east, legend columns=3]
+                    \fill[gray!15] (axis cs:75,7) rectangle (axis cs:150,13);
+                    \addplot[blue, thick] table[x=k, y=m1] {\donneesspsa};
+                    \addlegendentry{$\mu_1$}
+                    \addplot[vertCode, thick] table[x=k, y=m2] {\donneesspsa};
+                    \addlegendentry{$\mu_2$}
+                    \addplot[red, thick] table[x=k, y=m3] {\donneesspsa};
+                    \addlegendentry{$\mu_3$}
+                    \addplot[blue, dashed, domain=0:150, samples=2] {11.3246};
+                    \addplot[vertCode, dashed, domain=0:150, samples=2] {9.4721};
+                    \addplot[red, dashed, domain=0:150, samples=2] {8.1623};
+                \end{axis}
+            \end{tikzpicture}
+        \end{column}
+        \begin{column}{0.38\textwidth}
+            Départ en $(9, 9, 9)$ ; 150 itérations, soit 300 simulations.
+
+            \medskip
+            Les trois capacités se séparent et rejoignent leurs cibles $\mu_j^*$ (tirets).
+
+            \medskip
+            Moyenne des itérés 75 à 150 (zone grisée) :
+            \[
+                \bar\mu = (11{,}41;\ 9{,}29;\ 8{,}05).
+            \]
+            Coût théorique en ce point : $45{,}435$, pour un optimum de $45{,}418$.
+        \end{column}
+    \end{columns}
+\end{frame}
+
+\begin{frame}{Bilan sur les microservices}
+    \begin{center}
+        \begin{tabular}{@{}lccc@{}}
+            \toprule
+            Méthode & Simulations & Solution $\mu$ & $f(\mu) - f^*$ \\
+            \midrule
+            Point de départ & & $(9;\ 9;\ 9)$ & $1{,}08$ \\
+            Recherche aléatoire + CRN & 200 & $(10{,}06;\ 8{,}95;\ 7{,}98)$ & $0{,}25$ \\
+            SPSA + CRN & 300 & $(11{,}41;\ 9{,}29;\ 8{,}05)$ & $0{,}017$ \\
+            Optimum théorique & & $(11{,}32;\ 9{,}47;\ 8{,}16)$ & $0$ \\
+            \bottomrule
+        \end{tabular}
+    \end{center}
     \begin{itemize}
-        \item \textbf{Toujours vérifier} l'optimiseur sur un modèle dont on connaît la solution.
-        \item \textbf{Variables discrètes :} grille avec CRN = SAA ; $\hat f_N$ déterministe ; IC apparié pour départager les meilleurs ; valeur optimale SAA \textbf{optimiste}, écart d'optimalité par Mak-Morton-Wood.
-        \item \textbf{Différences finies :} les CRN font passer la variance de $\mathcal{O}(h^{-2})$ à $\mathcal{O}(1)$, à condition que la réponse soit continue sur chaque scénario (tirages à l'arrivée, un flux par source).
-        \item \textbf{Variables continues :} recherche aléatoire pour explorer, SPSA pour converger (2 simulations/itération), pas décroissants et moyennage.
+        \item À budget comparable, SPSA va bien plus près de l'optimum : il exploite la régularité de $f$.
+        \item La recherche aléatoire reste utile pour explorer un domaine mal connu ou des variables discrètes ; elle peut fournir le point de départ de SPSA.
+        \item Ce sont les résultats d'\emph{une} exécution de chaque méthode : pour conclure solidement, on répète l'expérience (exercice~4 des notes).
     \end{itemize}
 \end{frame}
 
+\begin{frame}{À retenir}
+    \begin{itemize}
+        \item \textbf{Toujours vérifier} l'optimiseur sur un modèle dont on connaît la solution.
+        \item \textbf{Variables discrètes} : une grille avec CRN est un problème SAA ; $\hat f_N$ est déterministe ; un intervalle apparié départage les meilleurs candidats.
+        \item La valeur optimale SAA est \textbf{optimiste} : $\E[\hat v_N] \le v^*$. L'écart d'optimalité se mesure par la procédure de Mak, Morton et Wood.
+        \item \textbf{Différences finies} : les CRN font passer la variance de $\mathcal{O}(h^{-2})$ à $\mathcal{O}(1)$, à condition que la réponse soit continue sur chaque scénario (tirages à l'arrivée, un flux par source).
+        \item \textbf{Variables continues} : recherche aléatoire pour explorer, SPSA pour converger (2 simulations par itération), avec des pas décroissants et un moyennage des itérés.
+    \end{itemize}
+
+    \medskip
+    {\footnotesize Suite : le chapitre~16 rassemble les outils du cours dans le projet de synthèse.}
+\end{frame}
+
+\begin{frame}{Pour aller plus loin}
+    \begin{itemize}
+        \item Notes de cours, chapitre~15 : exercices, démonstrations en annexe, matériel supplémentaire (IPA, fonction de score, Kiefer-Wolfowitz).
+        \item Notebook du chapitre~15 : tout le code de la séance.
+    \end{itemize}
+
+    \medskip
+    Articles d'origine :
+    \begin{itemize}
+        \footnotesize
+        \item H. Robbins et S. Monro, \emph{A stochastic approximation method}, Annals of Mathematical Statistics, 1951.
+        \item J. Kiefer et J. Wolfowitz, \emph{Stochastic estimation of the maximum of a regression function}, Annals of Mathematical Statistics, 1952.
+        \item J. C. Spall, \emph{Multivariate stochastic approximation using a simultaneous perturbation gradient approximation}, IEEE Transactions on Automatic Control, 1992.
+        \item W.-K. Mak, D. P. Morton et R. K. Wood, \emph{Monte Carlo bounding techniques for determining solution quality in stochastic programs}, Operations Research Letters, 1999.
+        \item A. J. Kleywegt, A. Shapiro et T. Homem-de-Mello, \emph{The sample average approximation method for stochastic discrete optimization}, SIAM Journal on Optimization, 2002.
+    \end{itemize}
+\end{frame}
+
+% ==============================================================================
 \appendix
 \section{Matériel supplémentaire}
 
 \begin{frame}
     \suppframetitle{IPA : le gradient en une seule simulation}
-    Service $S_i(\theta) = \theta Z_i$ ; récurrence de Lindley $W_{i+1} = \max(0, W_i + S_i - A_{i+1})$ :
+    Les différences finies avec CRN, poussées à la limite $h \to 0$, donnent la {\blue dérivée trajectorielle} $\partial F(\theta, \bm{\omega})/\partial\theta$. On peut la calculer \emph{pendant} une seule simulation : c'est l'analyse de perturbation infinitésimale (IPA).
+
+    \medskip
+    File $G/G/1$ : le service du client $i$ est $S_i(\theta) = \theta Z_i$, donc $\dd S_i/\dd\theta = S_i/\theta$. L'attente suit la récurrence de Lindley
     \[
-        \frac{\dd W_{i+1}}{\dd \theta} =
-        \begin{cases}
-            \dfrac{\dd W_i}{\dd \theta} + \dfrac{S_i}{\theta} & \text{si } W_{i+1} > 0 \text{ (même période d'occupation)}, \\[1.5ex]
-            0 & \text{si } W_{i+1} = 0 \text{ (serveur vide : remise à zéro)}.
-        \end{cases}
+        W_1 = 0, \qquad W_{i+1}(\theta) = \max\bigl(0, \; W_i(\theta) + S_i(\theta) - A_{i+1}\bigr),
     \]
+    d'où, en dérivant le long de la trajectoire,
+    \[
+        {\red \frac{\dd W_{i+1}}{\dd \theta} =
+        \begin{cases}
+            \dfrac{\dd W_i}{\dd \theta} + \dfrac{S_i}{\theta} & \text{si } W_{i+1} > 0, \\[1.5ex]
+            0 & \text{si } W_{i+1} = 0.
+        \end{cases}}
+    \]
+\end{frame}
+
+\begin{frame}
+    \suppframetitle{IPA (suite) : périodes d'occupation}
+    \begin{center}
+        \begin{tikzpicture}[scale=0.92, >=Stealth, font=\footnotesize]
+            \draw[->, thick] (0,0) -- (10.2,0) node[right] {temps $t$};
+            \draw[->, thick] (0,0) -- (0,2.6) node[above] {travail restant};
+            \draw[thick, bleuUni] (0.5, 0) -- (0.5, 1.5) -- (1.2, 0.8) -- (1.2, 2.2) -- (2.5, 0.9) -- (2.5, 2.0) -- (4.5, 0);
+            \draw[very thick, vertCode] (4.5, 0) -- (6.2, 0);
+            \node[above, vertCode, align=center] at (5.35, 0.05) {oisiveté\\$\frac{\dd W}{\dd \theta} \leftarrow 0$};
+            \draw[thick, bleuUni] (6.2, 0) -- (6.2, 1.6) -- (7.0, 0.8) -- (7.0, 2.1) -- (9.1, 0);
+            \draw[<->, dashed, briqueChaine] (0.5, -0.35) -- (4.5, -0.35) node[midway, below] {période d'occupation 1};
+            \draw[<->, dashed, briqueChaine] (6.2, -0.35) -- (9.1, -0.35) node[midway, below] {période d'occupation 2};
+        \end{tikzpicture}
+    \end{center}
     \begin{itemize}
-        \item Sans biais si $F(\cdot, \bm{\omega})$ est continue et lipschitzienne en $\theta$ (preuve en annexe des notes).
-        \item C'est la limite $h \to 0$ des différences finies avec CRN (notebook, section S1).
+        \item Pendant une période d'occupation, la perturbation d'un service se répercute sur tous les clients suivants ($\dd W_i/\dd\theta$ s'accumule) ; dès que le serveur se vide, la dérivée revient à zéro.
+        \item L'IPA est sans biais si, pour presque tout $\bm{\omega}$, $F(\cdot, \bm{\omega})$ est dérivable et lipschitzienne de constante intégrable (annexe des notes ; notebook, section S1).
     \end{itemize}
 \end{frame}
 
 \begin{frame}
-    \suppframetitle{Fonction de score et Kiefer-Wolfowitz}
-    \begin{block}{Rapport de vraisemblance (REINFORCE)}
-        Réponse discontinue ($\ind\{W > \tau\}$) : l'IPA est nulle presque partout, donc biaisée. On dérive la densité des entrées :
+    \suppframetitle{Fonction de score (rapport de vraisemblance)}
+    Si la réponse est discontinue, par exemple $\ind\{W > \tau\}$, sa dérivée trajectorielle est nulle presque partout : l'IPA est biaisée.
+
+    \medskip
+    On fait alors porter la dépendance en $\theta$ sur la densité $f_\theta$ des entrées $\bm{Z} = (Z_1, \dots, Z_m)$ :
+    \[
+        {\red \nabla_\theta \E_\theta[H(\bm{Z})] = \E_\theta\Bigl[ H(\bm{Z}) \sum_{i=1}^m \nabla_\theta \ln f_{\theta,i}(Z_i) \Bigr]}.
+    \]
+    \begin{itemize}
+        \item Pour des services exponentiels de moyenne $\theta$, le score individuel vaut $(S_i - \theta)/\theta^2$.
+        \item L'estimateur est sans biais même pour une réponse discontinue : c'est l'algorithme REINFORCE de l'apprentissage par renforcement.
+        \item Sa variance croît avec le nombre $m$ de variables générées.
+    \end{itemize}
+\end{frame}
+
+\begin{frame}
+    \suppframetitle{Algorithme de Kiefer-Wolfowitz}
+    Kiefer et Wolfowitz (1952) utilisent, dans l'itération de Robbins-Monro, une différence finie centrée de pas $c_k \to 0$, coordonnée par coordonnée.
+
+    \medskip
+    \begin{itemize}
+        \item Avec des évaluations indépendantes, la variance en $\mathcal{O}(c_k^{-2})$ impose des conditions sévères :
         \[
-            \nabla_\theta \E_\theta[H(\bm{Z})] = \E_\theta\Bigl[H(\bm{Z}) \sum_i \nabla_\theta \ln f_\theta(Z_i)\Bigr].
+            \sum_k a_k = \infty, \qquad \sum_k a_k c_k^2 < \infty, \qquad \sum_k \frac{a_k^2}{c_k^2} < \infty,
         \]
-        Sans biais, mais variance croissant avec le nombre de variables générées.
-    \end{block}
-    \begin{block}{Kiefer-Wolfowitz}
-        Robbins-Monro avec différences centrées de pas $c_k \to 0$ : lent sans CRN (variance $\mathcal{O}(c_k^{-2})$), bien meilleur avec CRN. SPSA en est la version à perturbation simultanée.
-    \end{block}
+        et la convergence est lente, en $\mathcal{O}(k^{-1/3})$.
+        \item Avec CRN et une réponse continue, la variance reste bornée et la convergence s'accélère.
+        \item SPSA en est la version à perturbation simultanée.
+    \end{itemize}
+
+    \medskip
+    Le notebook (section S2) compare Robbins-Monro guidé par l'IPA et Kiefer-Wolfowitz avec CRN sur un serveur unique : les deux convergent vers $\theta^* \approx 0{,}50$.
 \end{frame}
 
 \begin{frame}
     \suppframetitle{Exemple classique : stock de type \emph{newsvendor}}
+    Chaque matin, on recomplète un stock au niveau $x$ ; la demande $D$ a une densité continue.
     \begin{itemize}
-        \item Coût journalier $F(x, D) = h_{\text{st}} (x - D)^+ + p (D - x)^+$.
-        \item Dérivée IPA : $h_{\text{st}} \ind\{D < x\} - p \ind\{D > x\}$.
-        \item En annulant son espérance : $\Prob(D \le x^*) = p / (p + h_{\text{st}})$.
-        \item Robbins-Monro sur les demandes observées : $x_{k+1} = x_k - a_k\,(h_{\text{st}} \ind\{D_k < x_k\} - p\, \ind\{D_k > x_k\})$.
-        \item Notebook (section S3), demande Gamma : $x^* = 137{,}9$, estimation $138{,}5$.
+        \item Coût journalier : $F(x, D) = h_{\text{st}} (x - D)^+ + p\, (D - x)^+$.
+        \item Dérivée IPA : $h_{\text{st}}\, \ind\{D < x\} - p\, \ind\{D > x\}$.
+        \item En annulant son espérance : ${\red \Prob(D \le x^*) = p / (p + h_{\text{st}})}$.
+        \item Robbins-Monro apprend $x^*$ à partir des demandes observées :
+        \[
+            x_{k+1} = x_k - a_k\,\bigl(h_{\text{st}}\, \ind\{D_k < x_k\} - p\, \ind\{D_k > x_k\}\bigr).
+        \]
     \end{itemize}
+
+    \medskip
+    Notebook (section S3), demande Gamma de moyenne 100, $h_{\text{st}} = 2$, $p = 8$ : $x^* = 137{,}9$ ; estimation après 2000 pas : $138{,}5$.
 \end{frame}
 
 \end{document}

@@ -1,20 +1,37 @@
-\documentclass[usepdftitle=false,aspectratio=169,compress,10pt]{beamer}
+\documentclass[usepdftitle=false,aspectratio=169,compress]{beamer}
 \input{preamble_beamer.tex}
 
 \subtitle{Chapitre 5 : Génération de nombres pseudo-aléatoires (RNG) et gestion des flux}
 
+% Styles TikZ propres à cette présentation
+\usetikzlibrary{babel}
+\tikzset{
+    etatRNG/.style={circle, draw=bleuUni, thick, fill=grisFond, minimum size=0.85cm, inner sep=0pt, font=\footnotesize},
+    sortieRNG/.style={rectangle, rounded corners=2pt, draw=violetMotCle, thick, fill=white, minimum size=0.6cm, font=\footnotesize},
+    caseU/.style={rectangle, draw=bleuUni, thick, minimum width=1.25cm, minimum height=0.62cm, font=\footnotesize},
+    boiteFlux/.style={rectangle, rounded corners=2pt, draw=bleuUni, thick, fill=grisFond, minimum height=0.6cm, align=center, font=\footnotesize}
+}
+
 \begin{document}
 
-%------------------------------------------------------------------------------
-% Diapositive 1 : Page de titre
-%------------------------------------------------------------------------------
 \begin{frame}
     \titlepage
 \end{frame}
 
-%------------------------------------------------------------------------------
-% Diapositive 2 : Plan de la séance
-%------------------------------------------------------------------------------
+\begin{frame}{Objectifs de la séance}
+    Toute simulation stochastique consomme des nombres « aléatoires » produits par un programme déterministe. Ce chapitre traite les générateurs comme des {\blue algorithmes}.
+
+    \medskip
+    À la fin de la séance, vous saurez :
+    \begin{itemize}
+        \item décrire un générateur comme un automate fini et expliquer pourquoi sa suite est périodique ;
+        \item analyser un générateur congruent linéaire (période, théorème de Hull-Dobell) et reconnaître ses défauts de structure (\texttt{RANDU}) ;
+        \item expliquer le principe des générateurs modernes (\texttt{MRG32k3a}, \texttt{Xoshiro256++}, Philox) et du saut rapide ;
+        \item appliquer et interpréter les tests statistiques d'uniformité et d'indépendance ;
+        \item organiser des flux et des sous-flux disjoints avec \texttt{RandomDataStreams.jl} dans un modèle \texttt{ConcurrentSim.jl}.
+    \end{itemize}
+\end{frame}
+
 \begin{frame}{Plan de la séance}
     \tableofcontents
 \end{frame}
@@ -23,144 +40,269 @@
 \section[Loi uniforme]{Rôle de la loi $\mathcal{U}(0,1)$ et générateurs déterministes}
 %==============================================================================
 
-%------------------------------------------------------------------------------
-% Diapositive 3 : Pourquoi la loi U(0,1) ?
-%------------------------------------------------------------------------------
 \begin{frame}{Pourquoi tout ramener à la loi uniforme $\mathcal{U}(0,1)$ ?}
-    \begin{block}{La brique élémentaire universelle de la simulation}
-        Tous les algorithmes de génération de variables et de processus aléatoires (inversion $X = F^{-1}(U)$, acceptation-rejet, Box-Muller, amincissement NHPP) supposent l'existence d'une suite :
-        \[
-        U_1, U_2, \dots \stackrel{\text{i.i.d.}}{\sim} \mathcal{U}(0,1).
-        \]
-    \end{block}
+    Un modèle de simulation utilise des lois variées : exponentielle, normale, gamma, Poisson, lois empiriques. Toutes se simulent à partir d'une seule source, une suite
+    \[
+    {\red U_1, U_2, \dots \ \text{i.i.d.} \sim \mathcal{U}(0,1)}.
+    \]
 
-    \vspace{0.2cm}
-    \begin{columns}[T]
-        \begin{column}{0.32\textwidth}
-            \textbf{1. Hasard physique (TRNG)}
-            \small
-            \begin{itemize}
-                \item Bruit thermique, quantique
-                \item Utile en cryptographie
-                \item \textcolor{briqueChaine}{\textbf{Non reproductible}} : impossible de déboguer ou d'utiliser des nombres communs (CRN)
-            \end{itemize}
-        \end{column}
-        \begin{column}{0.32\textwidth}
-            \textbf{2. Suites quasi-aléatoires}
-            \small
-            \begin{itemize}
-                \item Suites de Sobol, Halton
-                \item Faible discrépance en dimension fixe $d$
-                \item \textcolor{briqueChaine}{\textbf{Corrélées}} : inadaptées aux SED à horizon dynamique
-            \end{itemize}
-        \end{column}
-        \begin{column}{0.32\textwidth}
-            \textbf{3. Générateurs PRNG}
-            \small
-            \begin{itemize}
-                \item Algorithmes déterministes rapides
-                \item \textcolor{vertCode}{\textbf{100\,\% reproductibles}} via le germe (\emph{seed})
-                \item Imitent statistiquement $\mathcal{U}(0,1)$ i.i.d.
-            \end{itemize}
-        \end{column}
-    \end{columns}
+    \begin{itemize}
+        \item {\blue Inversion} (chapitre 6) : toute variable aléatoire réelle $X$ de fonction de répartition $F_X$ s'obtient par
+        \[
+        X = F_X^{-1}(U) = \inf\{x \in \R : F_X(x) \ge U\}, \qquad U \sim \mathcal{U}(0,1).
+        \]
+        \item L'acceptation-rejet, la composition et l'amincissement des processus ponctuels consomment eux aussi une suite $U_1, U_2, \dots$ supposée i.i.d.\ $\mathcal{U}(0,1)$.
+    \end{itemize}
+
+    \medskip
+    La qualité de toute la simulation repose donc sur celle de cette suite. Comment la produire sur une machine déterministe ?
 \end{frame}
 
-%------------------------------------------------------------------------------
-% Diapositive 4 : Définition formelle d'un PRNG
-%------------------------------------------------------------------------------
-\begin{frame}{Définition formelle d'un générateur déterministe (PRNG)}
+\begin{frame}{Trois façons de produire des nombres dans $(0,1)$}
+    {\blue Générateurs physiques} (TRNG) : bruit thermique, désintégration radioactive, optique quantique.
+    \begin{itemize}
+        \item Utiles en cryptographie, mais lents, coûteux et surtout {\red non reproductibles}.
+        \item Or déboguer un simulateur, ou comparer deux systèmes avec des nombres aléatoires communs (chapitre 13), exige de rejouer exactement la même suite.
+    \end{itemize}
+
+    \medskip
+    {\blue Suites quasi-aléatoires} (Halton, Sobol, Faure) : elles remplissent $[0,1]^d$ très régulièrement.
+    \begin{itemize}
+        \item Efficaces pour l'intégration en dimension modérée ; mais leurs termes successifs sont fortement corrélés : impropres à la simulation de processus de longueur aléatoire.
+    \end{itemize}
+
+    \medskip
+    {\blue Générateurs pseudo-aléatoires} (PRNG) : des algorithmes déterministes qui, à partir d'un état initial appelé {\blue germe} (\emph{seed}), produisent une suite qui \emph{imite} les propriétés statistiques d'une suite i.i.d.\ $\mathcal{U}(0,1)$. Ce sont eux que nous étudions.
+\end{frame}
+
+\begin{frame}{Un générateur est un automate fini}
     \begin{block}{Définition (L'Écuyer, 1994)}
-        Un générateur de nombres pseudo-aléatoires est un quintuplet $(S, s_0, f, U, g)$ où :
+        Un générateur de nombres pseudo-aléatoires est un quintuplet $(S, s_0, f, U, g)$ où
         \begin{itemize}
-            \item $S$ est un ensemble \textbf{fini} d'états internes ($|S| < \infty$) et $s_0 \in S$ est le \textbf{germe} (\emph{seed}) ;
-            \item $f : S \to S$ est la \textbf{fonction de transition} : $s_i = f(s_{i-1})$ pour $i = 1, 2, \dots$ ;
-            \item $U = (0,1)$ (ou $[0,1)$) est l'espace de sortie et $g : S \to U$ est la \textbf{fonction de sortie} : $u_i = g(s_i)$.
+            \item $S$ est un ensemble \textbf{fini} d'états internes ;
+            \item $s_0 \in S$ est l'état initial, ou germe ;
+            \item $f : S \to S$ est la fonction de transition : $s_i = f(s_{i-1})$, $i = 1, 2, \dots$ ;
+            \item $U = (0,1)$ (ou $[0,1)$) est l'espace de sortie ;
+            \item $g : S \to U$ est la fonction de sortie : $u_i = g(s_i)$, $i = 1, 2, \dots$
         \end{itemize}
     \end{block}
 
-    \vspace{0.15cm}
-    \centering
-    \begin{tikzpicture}[
-        >=Stealth, node distance=1.6cm,
-        stateNode/.style={circle, draw=bleuUni, thick, fill=grisFond, minimum size=0.8cm, font=\footnotesize},
-        outNode/.style={rectangle, rounded corners=2pt, draw=violetMotCle, thick, fill=white, minimum size=0.6cm, font=\footnotesize}
-    ]
-        \node[stateNode] (s0) {$s_0$};
-        \node[stateNode, right=of s0] (s1) {$s_1$};
-        \node[stateNode, right=of s1] (s2) {$s_2$};
-        \node[right=0.8cm of s2] (dots) {$\cdots$};
-        \node[stateNode, right=0.8cm of dots] (si) {$s_i$};
+    \medskip
+    Rien n'est aléatoire dans cette définition : {\red le germe $s_0$ détermine toute la suite}. C'est ce qui rend une simulation reproductible.
+\end{frame}
 
+\begin{frame}{Un générateur est un automate fini (suite)}
+    \centering
+    \begin{tikzpicture}[>=Stealth, node distance=1.7cm]
+        \node[etatRNG] (s0) {$s_0$};
+        \node[etatRNG, right=of s0] (s1) {$s_1$};
+        \node[etatRNG, right=of s1] (s2) {$s_2$};
+        \node[right=0.9cm of s2] (dots) {$\cdots$};
+        \node[etatRNG, right=0.9cm of dots] (si) {$s_i$};
         \draw[->, thick, bleuUni] (s0) -- node[above, font=\scriptsize] {$f$} (s1);
         \draw[->, thick, bleuUni] (s1) -- node[above, font=\scriptsize] {$f$} (s2);
         \draw[->, thick, bleuUni] (s2) -- node[above, font=\scriptsize] {$f$} (dots);
         \draw[->, thick, bleuUni] (dots) -- node[above, font=\scriptsize] {$f$} (si);
-
-        \node[outNode, below=0.65cm of s1] (u1) {$u_1$};
-        \node[outNode, below=0.65cm of s2] (u2) {$u_2$};
-        \node[outNode, below=0.65cm of si] (ui) {$u_i$};
-
+        \node[sortieRNG, below=0.8cm of s1] (u1) {$u_1 \in (0,1)$};
+        \node[sortieRNG, below=0.8cm of s2] (u2) {$u_2 \in (0,1)$};
+        \node[sortieRNG, below=0.8cm of si] (ui) {$u_i \in (0,1)$};
         \draw[->, thick, violetMotCle] (s1) -- node[right, font=\scriptsize] {$g$} (u1);
         \draw[->, thick, violetMotCle] (s2) -- node[right, font=\scriptsize] {$g$} (u2);
         \draw[->, thick, violetMotCle] (si) -- node[right, font=\scriptsize] {$g$} (ui);
-        \draw[->, dashed, thick, briqueChaine] (si.north) to[out=150, in=30] node[above, font=\scriptsize] {Cycle périodique : $s_{i+\rho} = s_i$ ($\rho \le |S|$)} (s1.north);
+        \draw[->, dashed, thick, briqueChaine] (si.north) to[out=145, in=35] node[above, font=\scriptsize] {retour inévitable : $s_{i+\rho} = s_i$} (s1.north);
     \end{tikzpicture}
+
+    \medskip
+    \raggedright
+    \begin{itemize}
+        \item L'état $s_i$ est la mémoire du générateur : quelques mots de 32 ou de 64 bits.
+        \item La transition $f$ fait avancer l'état ; la sortie $g$ le convertit en un nombre de $(0,1)$.
+        \item L'ensemble $S$ est fini : l'état finit par repasser par une valeur déjà visitée, et la suite se répète alors à l'identique.
+    \end{itemize}
 \end{frame}
 
-%------------------------------------------------------------------------------
-% Diapositive 5 : Critères de qualité d'un bon PRNG
-%------------------------------------------------------------------------------
-\begin{frame}{Les 5 critères de qualité d'un générateur pour la simulation}
-    \begin{enumerate}
-        \item \textbf{Période $\rho$ colossale} : pour consommer $N$ nombres sans effets de collision (paradoxe des anniversaires), il faut $\rho \gg N^2$. Standard actuel : $\rho \ge 2^{128}$ (voire $\rho \ge 2^{191}$).
-        \vspace{0.15cm}
-        \item \textbf{Uniformité multidimensionnelle ($k$-équidistribution)} : les $k$-uplets $(u_i, u_{i+1}, \dots, u_{i+k-1}) \in (0,1)^k$ doivent remplir l'hypercube uniformément sans laisser de tranches vides.
-        \vspace{0.15cm}
-        \item \textbf{Succès aux batteries de tests empiriques} : réussir les 106 tests statistiques sévères de la batterie \texttt{BigCrush} (\texttt{TestU01} de L'Écuyer et Simard).
-        \vspace{0.15cm}
-        \item \textbf{Vitesse et compacité mémoire} : état tenant dans quelques mots de 64 bits (ex.\ 32 octets pour \texttt{Xoshiro256++}) afin d'instancier des centaines de générateurs sans saturer le cache CPU.
-        \vspace{0.15cm}
-        \item \textbf{Flux multiples et saut rapide (\emph{jump-ahead})} : capacité à calculer $s_{i+\nu}$ en $\mathcal{O}(\log \nu)$ pour partitionner le cycle en flux (\emph{streams}) et sous-flux (\emph{substreams}) disjoints.
-    \end{enumerate}
+\begin{frame}{Tout générateur est ultimement périodique}
+    \begin{block}{Proposition (ultime périodicité et période maximale)}
+        Soit $(S, s_0, f, U, g)$ un générateur avec $|S| < \infty$. Il existe deux entiers $t \ge 0$ et $\rho \ge 1$ tels que
+        \[
+        s_{i+\rho} = s_i \quad \text{et} \quad u_{i+\rho} = u_i \qquad \text{pour tout } i \ge t.
+        \]
+        De plus $t + \rho \le |S|$, d'où $\rho \le |S|$. Si $f$ est une bijection de $S$, alors $t = 0$.
+    \end{block}
+
+    \medskip
+    \begin{itemize}
+        \item $t$ est la longueur du {\blue transitoire} (pré-période) et $\rho$ la {\blue période}.
+        \item Idée de la preuve : parmi les $|S| + 1$ états $s_0, \dots, s_{|S|}$, deux coïncident (principe des tiroirs), et le déterminisme impose ensuite de répéter la même suite. Démonstration : annexe du chapitre 5 des notes.
+        \item {\red Un générateur est un cycle.} Toute la question est de le rendre immense et bien mélangé.
+    \end{itemize}
+\end{frame}
+
+\begin{frame}{Exemple : un transitoire puis un cycle}
+    Prenons $S = \{0, 1, \dots, 19\}$, $f(s) = (6s + 1) \bmod 20$ et $s_0 = 0$.
+
+    \begin{center}
+    \begin{tikzpicture}[>=Stealth]
+        \node[etatRNG] (a) at (0,0) {$0$};
+        \node[etatRNG] (b) at (1.7,0) {$1$};
+        \node[etatRNG, draw=briqueChaine] (c) at (3.4,0) {$7$};
+        \node[etatRNG, draw=briqueChaine] (d) at (4.9,1.15) {$3$};
+        \node[etatRNG, draw=briqueChaine] (e) at (6.8,0.75) {$19$};
+        \node[etatRNG, draw=briqueChaine] (f) at (6.8,-0.75) {$15$};
+        \node[etatRNG, draw=briqueChaine] (g) at (4.9,-1.15) {$11$};
+        \draw[->, thick, bleuUni] (a) -- (b);
+        \draw[->, thick, bleuUni] (b) -- (c);
+        \draw[->, thick, briqueChaine] (c) -- (d);
+        \draw[->, thick, briqueChaine] (d) -- (e);
+        \draw[->, thick, briqueChaine] (e) -- (f);
+        \draw[->, thick, briqueChaine] (f) -- (g);
+        \draw[->, thick, briqueChaine] (g) -- (c);
+        \node[font=\footnotesize, bleuUni] at (0.85,-0.85) {transitoire, $t = 2$};
+        \node[font=\footnotesize, briqueChaine] at (5.3,0) {cycle, $\rho = 5$};
+        \node[font=\footnotesize, anchor=west, align=left] at (8.1,0) {$s_0, s_1, \dots$ :\\[2pt] $0,\ 1,\ {\color{briqueChaine}7,\ 3,\ 19,\ 15,\ 11},$\\[2pt] ${\color{briqueChaine}7,\ 3,\ 19,\ 15,\ 11},\ \dots$};
+    \end{tikzpicture}
+    \end{center}
+
+    \begin{itemize}
+        \item $6 \cdot 11 + 1 = 67 \equiv 7 \pmod{20}$ : l'état $7$ est revisité, donc $t = 2$ et $\rho = 5$.
+        \item On a bien $t + \rho = 7 \le |S| = 20$, mais 13 états ne sont jamais visités : ce générateur gaspille son espace d'états.
+        \item Ici $f$ n'est pas bijective ($f(1) = f(11) = 7$), d'où le transitoire. Les bons générateurs utilisent une transition bijective et un cycle qui couvre (presque) tout $S$.
+    \end{itemize}
+\end{frame}
+
+\begin{frame}{Critères de qualité : la période}
+    Un générateur utilisable en simulation doit satisfaire cinq critères. Le premier :
+
+    \medskip
+    \textbf{1. Une période $\rho$ gigantesque.}
+
+    \smallskip
+    Si une simulation consomme $N$ nombres, des corrélations globales apparaissent dès que $N$ dépasse une fraction de {\red $\sqrt{\rho}$} (paradoxe des anniversaires), donc bien avant d'avoir épuisé la période.
+
+    \medskip
+    \begin{center}
+    \begin{tabular}{lcc}
+        \toprule
+        Générateur & Période $\rho$ & $\sqrt{\rho}$ \\
+        \midrule
+        Park-Miller (1988) & $2^{31} - 2 \approx 2{,}1 \times 10^{9}$ & $\approx 46\,000$ \\
+        \texttt{MRG32k3a} (1999) & $\approx 2^{191} \approx 3{,}1 \times 10^{57}$ & $\approx 5{,}6 \times 10^{28}$ \\
+        \bottomrule
+    \end{tabular}
+    \end{center}
+
+    \medskip
+    À environ un nanoseconde par tirage, la période entière de Park-Miller est parcourue en deux secondes. On exige aujourd'hui $\rho \ge 2^{128}$, et souvent $\rho \ge 2^{190}$.
+\end{frame}
+
+\begin{frame}{Critères de qualité : les quatre autres}
+    \textbf{2. Uniformité multidimensionnelle} ({\blue $k$-équidistribution}). Les vecteurs de sorties consécutives $(u_i, u_{i+1}, \dots, u_{i+k-1})$ doivent recouvrir uniformément $(0,1)^k$, sans grands espaces vides, jusqu'à une dimension $k$ élevée.
+
+    \medskip
+    \textbf{3. Réussite aux tests statistiques.} Aucune déviation significative par rapport à l'hypothèse d'indépendance et d'uniformité, même pour les batteries les plus sévères (\texttt{BigCrush} de \texttt{TestU01}).
+
+    \medskip
+    \textbf{4. Vitesse et petite empreinte mémoire.} Le générateur est appelé des milliards de fois ; son état doit tenir dans quelques registres (par exemple 256 bits) pour que l'on puisse créer des milliers de flux.
+
+    \medskip
+    \textbf{5. Reproductibilité, portabilité et saut rapide} (\emph{jump-ahead}). Même germe, même suite au bit près sur toute machine ; et calcul direct de $s_{i+\nu}$ en $\mathcal{O}(\log \nu)$ opérations, pour découper le cycle en flux et en sous-flux disjoints.
 \end{frame}
 
 %==============================================================================
 \section[LCG]{Générateurs congruents linéaires (LCG)}
 %==============================================================================
 
-%------------------------------------------------------------------------------
-% Diapositive 6 : Générateurs congruents linéaires (LCG) et Hull-Dobell
-%------------------------------------------------------------------------------
-\begin{frame}{Générateurs congruents linéaires (LCG) et théorème de Hull-Dobell}
-    \begin{block}{Récurrence de Lehmer (1951)}
+\begin{frame}{Le générateur congruent linéaire}
+    Introduit par Lehmer en 1951, c'est le générateur le plus simple : une ligne de code, un état de quelques octets, et des pièges instructifs.
+
+    \begin{block}{Définition (LCG)}
+        Soient un {\blue module} $m \ge 2$, un {\blue multiplicateur} $a \in \{1, \dots, m-1\}$, un {\blue incrément} $c \in \{0, \dots, m-1\}$ et un germe $x_0 \in \{0, \dots, m-1\}$. L'état évolue dans $S = \{0, \dots, m-1\}$ selon
         \[
-        x_i = (a x_{i-1} + c) \bmod m, \qquad u_i = \frac{x_i}{m} \in [0, 1),
+        {\red x_i = (a\, x_{i-1} + c) \bmod m}, \qquad i = 1, 2, \dots,
         \]
-        où $m \ge 2$ est le \textbf{module}, $a$ le \textbf{multiplicateur}, $c$ l'\textbf{incrément} et $x_0$ le \textbf{germe}.
+        et la sortie est $u_i = x_i / m \in [0,1)$.
     \end{block}
 
-    \begin{alertblock}{Théorème de Hull et Dobell (1962) --- Cas $c \ne 0$}
-        Le LCG atteint sa période maximale $\rho = m$ si et seulement si :
-        \begin{enumerate}
-            \item $\gcd(c, m) = 1$ ($c$ et $m$ sont premiers entre eux) ;
-            \item Tout nombre premier $p$ qui divise $m$ divise aussi $a - 1$ ;
-            \item Si $4 \mid m$, alors $4 \mid (a - 1)$.
-        \end{enumerate}
-    \end{alertblock}
-
-    \small
     \begin{itemize}
-        \item \textbf{Cas multiplicatif ($c = 0$, MLCG)} : l'état $0$ est absorbant, donc $\rho \le m - 1$. On atteint $\rho = m - 1$ si $m$ est premier et $a$ est une \emph{racine primitive modulo $m$} (ex.\ Park-Miller : $m = 2^{31}-1$, $a = 16\,807$).
-        \item \textbf{Attention aux modules $m = 2^e$} : les $r$ bits de poids faible de $x_i$ ont une période d'au plus $2^r$ !
+        \item Pour éviter la valeur $0$ exacte, on peut prendre $u_i = (x_i + 1/2)/m \in (0,1)$.
+        \item Si $c = 0$, on parle de générateur {\blue multiplicatif} (MLCG).
+        \item Comme $|S| = m$, la période vérifie $\rho \le m$. Quand atteint-on $\rho = m$ ?
     \end{itemize}
 \end{frame}
 
-%------------------------------------------------------------------------------
-% Diapositive 7 : Hull-Dobell vérifié par force brute
-%------------------------------------------------------------------------------
-\begin{frame}[fragile]{Vérifier un théorème par force brute}
-    Pour $m = 2^{10}$, Hull-Dobell prédit : $c$ impair et $a \equiv 1 \pmod 4$. Calculons la période des $1023^2$ couples $(a, c)$ :
+\begin{frame}[fragile]{Exemple : deux LCG de module $m = 16$}
+    \small
+    Même incrément $c = 3$, même germe $x_0 = 0$ ; seul le multiplicateur change.
+
+    \begin{center}
+    \begin{tikzpicture}
+        \begin{axis}[width=6.8cm, height=3.7cm, xmin=0, xmax=32.5, ymin=-1, ymax=16,
+            xlabel={$i$}, ylabel={$x_i$}, ytick={0,4,8,12,15}, xtick={0,8,16,24,32},
+            title={$a = 5$ : période $16$}, title style={font=\footnotesize, yshift=-4pt},
+            tick label style={font=\scriptsize}, label style={font=\footnotesize}]
+            \addplot[bleuUni, thin, mark=*, mark size=1.1pt] coordinates {(0,0) (1,3) (2,2) (3,13) (4,4) (5,7) (6,6) (7,1) (8,8) (9,11) (10,10) (11,5) (12,12) (13,15) (14,14) (15,9) (16,0) (17,3) (18,2) (19,13) (20,4) (21,7) (22,6) (23,1) (24,8) (25,11) (26,10) (27,5) (28,12) (29,15) (30,14) (31,9) (32,0)};
+            \draw[dashed, gray] (axis cs:16,-1) -- (axis cs:16,16);
+        \end{axis}
+    \end{tikzpicture}
+    \hfill
+    \begin{tikzpicture}
+        \begin{axis}[width=6.8cm, height=3.7cm, xmin=0, xmax=32.5, ymin=-1, ymax=16,
+            xlabel={$i$}, ylabel={$x_i$}, ytick={0,4,8,12,15}, xtick={0,8,16,24,32},
+            title={$a = 3$ : période $8$}, title style={font=\footnotesize, yshift=-4pt},
+            tick label style={font=\scriptsize}, label style={font=\footnotesize}]
+            \addplot[briqueChaine, thin, mark=*, mark size=1.1pt] coordinates {(0,0) (1,3) (2,12) (3,7) (4,8) (5,11) (6,4) (7,15) (8,0) (9,3) (10,12) (11,7) (12,8) (13,11) (14,4) (15,15) (16,0) (17,3) (18,12) (19,7) (20,8) (21,11) (22,4) (23,15) (24,0) (25,3) (26,12) (27,7) (28,8) (29,11) (30,4) (31,15) (32,0)};
+            \draw[dashed, gray] (axis cs:8,-1) -- (axis cs:8,16);
+            \draw[dashed, gray] (axis cs:16,-1) -- (axis cs:16,16);
+            \draw[dashed, gray] (axis cs:24,-1) -- (axis cs:24,16);
+        \end{axis}
+    \end{tikzpicture}
+    \end{center}
+
+    \begin{itemize}
+        \item $a = 5$ : $0, 3, 2, 13, 4, 7, 6, 1, 8, 11, 10, 5, 12, 15, 14, 9$, puis retour à $0$. Les 16 états sont visités.
+        \item $a = 3$ : $0, 3, 12, 7, 8, 11, 4, 15$, puis retour à $0$. La moitié des états n'est jamais atteinte.
+    \end{itemize}
+\end{frame}
+
+\begin{frame}{Quand la période est-elle maximale ? Le théorème de Hull-Dobell}
+    \small
+    Par récurrence, l'état s'exprime directement en fonction du germe :
+    \[
+    x_i = \Bigl( a^i x_0 + c \sum_{j=0}^{i-1} a^j \Bigr) \bmod m.
+    \]
+
+    \begin{block}{Théorème (Hull et Dobell, 1962)}
+        Un LCG d'incrément $c \ne 0$ a la période maximale $\rho = m$, quel que soit le germe $x_0$, si et seulement si
+        \begin{enumerate}
+            \item[(i)] $c$ et $m$ sont premiers entre eux : $\gcd(c, m) = 1$ ;
+            \item[(ii)] tout nombre premier $p$ qui divise $m$ divise aussi $a - 1$ ;
+            \item[(iii)] si $4$ divise $m$, alors $4$ divise $a - 1$.
+        \end{enumerate}
+    \end{block}
+
+    \medskip
+    Idée de la preuve : le théorème des restes chinois ramène au cas $m = p^e$. Démonstration : annexe du chapitre 5 des notes.
+\end{frame}
+
+\begin{frame}{Le théorème de Hull-Dobell en pratique}
+    \textbf{Module $m = 16$, $c = 3$.} Le seul facteur premier de $16$ est $2$, et $4$ divise $16$ : les conditions deviennent {\red $c$ impair et $a \equiv 1 \pmod 4$}.
+    \begin{itemize}
+        \item $a = 5$ : $a - 1 = 4$, période $16$. \quad $a = 3$ : $a - 1 = 2$, la condition (iii) échoue, période $8$.
+    \end{itemize}
+
+    \medskip
+    \textbf{Module $m = 2^{10} = 1024$.} Mêmes conditions : $512$ incréments impairs et $256$ multiplicateurs $a \equiv 1 \pmod 4$, soit $512 \times 256 = 131\,072$ couples $(a, c)$ de période maximale.
+
+    \medskip
+    \textbf{Module $m = 10$.} Il faut $2 \mid (a-1)$ et $5 \mid (a-1)$, donc $a = 1$ : le générateur $x_i = (x_{i-1} + c) \bmod 10$ avec $c \in \{1, 3, 7, 9\}$.
+    \begin{itemize}
+        \item Pour $c = 1$, la suite est $0, 1, 2, \dots, 9, 0, 1, \dots$ : période maximale, et pourtant rien d'aléatoire.
+        \item {\red Une période maximale est nécessaire ; elle ne dit rien de la qualité de la suite.}
+    \end{itemize}
+\end{frame}
+
+\begin{frame}[fragile]{Vérifier le théorème par force brute}
+    Pour un petit module, l'ordinateur vérifie le théorème en quelques millisecondes : on calcule la période des $1023^2$ couples $(a, c)$ pour $m = 1024$, et on compare à la prédiction.
 \begin{lstlisting}
 function periode_lcg(a, c, m; x0=0)
     x = x0
@@ -176,33 +318,168 @@ hd = [(a, c) for a in 1:m-1, c in 1:m-1 if isodd(c) && mod(a - 1, 4) == 0]
 println(length(complets), " ", length(hd), " ", sort(complets) == sort(hd))
 # 131072 131072 true
 \end{lstlisting}
+    Les deux listes coïncident : $131\,072$ couples, exactement ceux que prédit le théorème.
+\end{frame}
+
+\begin{frame}{Le cas multiplicatif $c = 0$}
+    Si $c = 0$, l'état $0$ est absorbant ($a \cdot 0 \bmod m = 0$) : la période ne peut pas dépasser $m - 1$.
+
+    \medskip
+    Cette borne $\rho = m - 1$ est atteinte sur $S = \{1, \dots, m-1\}$ si et seulement si
     \begin{itemize}
-        \item Démonstration : annexe du chapitre 5 des notes.
-        \item Une \emph{période} maximale ne dit rien des \emph{vecteurs} $(u_i, u_{i+1}, u_{i+2})$ : pour un LCG, ils tombent sur un nombre limité de plans (Marsaglia ; théorie en supplément).
+        \item $m$ est un nombre premier, et
+        \item $a$ est une {\blue racine primitive modulo $m$} : $a^{(m-1)/q} \not\equiv 1 \pmod m$ pour tout facteur premier $q$ de $m - 1$.
+    \end{itemize}
+
+    \medskip
+    \textbf{Exemple : le « standard minimal » de Park et Miller (1988).}
+    \[
+    m = 2^{31} - 1 = 2\,147\,483\,647 \ \text{(premier de Mersenne)}, \qquad a = 16\,807 = 7^5.
+    \]
+    \begin{itemize}
+        \item Sa période est $2^{31} - 2 \approx 2{,}15 \times 10^9$ : épuisée en quelques secondes aujourd'hui.
+        \item Avec $m = 2^e$ et $c = 0$, c'est pire : la période est au plus $2^{e-2}$ (exercice 1 des notes).
     \end{itemize}
 \end{frame}
 
-%------------------------------------------------------------------------------
-% Diapositive 8 : L'exemple pathologique de RANDU
-%------------------------------------------------------------------------------
-\begin{frame}{L'exemple pathologique historique : le générateur \texttt{RANDU}}
-    \begin{alertblock}{Définition de \texttt{RANDU} (IBM System/360, années 1960--1970)}
-        \[
-        x_i = 65\,539\, x_{i-1} \bmod 2^{31}, \qquad \text{avec } a = 65\,539 = 2^{16} + 3 \quad \text{et } x_0 \text{ impair}.
-        \]
-    \end{alertblock}
+\begin{frame}[fragile]{Au-delà de la période : les vecteurs de sorties}
+    Regardons les couples de sorties successives $(u_i, u_{i+1})$ de deux LCG multiplicatifs de module $m = 101$. Tous deux ont la période maximale $100$.
 
-    \textbf{Le calcul qui révèle le désastre en dimension $k = 3$ :}
-    \begin{align*}
-        a^2 &= (2^{16} + 3)^2 = 2^{32} + 6 \cdot 2^{16} + 9 = 2 \cdot 2^{31} + 6(a - 3) + 9 \equiv 6a - 9 \pmod{2^{31}} \\
-        \implies x_{i+2} &\equiv a^2 x_i \equiv (6a - 9) x_i \equiv 6 x_{i+1} - 9 x_i \pmod{2^{31}}.
-    \end{align*}
-    En divisant par $m = 2^{31}$, tout triplet de sorties consécutives $(u_i, u_{i+1}, u_{i+2}) \in (0,1)^3$ vérifie :
-    \[
-    u_{i+2} - 6 u_{i+1} + 9 u_i \in \Z \cap (-6, 10) = \{-5, -4, \dots, 8, 9\}.
-    \]
+    \begin{center}
+    \begin{tikzpicture}
+        \begin{axis}[width=4.7cm, height=4.7cm, xmin=0, xmax=1, ymin=0, ymax=1,
+            xlabel={$u_i$}, ylabel={$u_{i+1}$}, xtick={0,1}, ytick={0,1},
+            title={$a = 3$ : 3 droites}, title style={font=\footnotesize, yshift=-4pt},
+            tick label style={font=\scriptsize}, label style={font=\footnotesize},
+            xlabel style={yshift=8pt}, ylabel style={yshift=-10pt}]
+            \addplot[gray, thin] coordinates {(0,0) (0.3333,1)};
+            \addplot[gray, thin] coordinates {(0.3333,0) (0.6667,1)};
+            \addplot[gray, thin] coordinates {(0.6667,0) (1,1)};
+            \addplot[only marks, mark=*, mark size=0.9pt, briqueChaine] coordinates {(0.0099,0.0297) (0.0297,0.0891) (0.0891,0.2673) (0.2673,0.8020) (0.8020,0.4059) (0.4059,0.2178) (0.2178,0.6535) (0.6535,0.9604) (0.9604,0.8812) (0.8812,0.6436) (0.6436,0.9307) (0.9307,0.7921) (0.7921,0.3762) (0.3762,0.1287) (0.1287,0.3861) (0.3861,0.1584) (0.1584,0.4752) (0.4752,0.4257) (0.4257,0.2772) (0.2772,0.8317) (0.8317,0.4950) (0.4950,0.4851) (0.4851,0.4554) (0.4554,0.3663) (0.3663,0.0990) (0.0990,0.2970) (0.2970,0.8911) (0.8911,0.6733) (0.6733,0.0198) (0.0198,0.0594) (0.0594,0.1782) (0.1782,0.5347) (0.5347,0.6040) (0.6040,0.8119) (0.8119,0.4356) (0.4356,0.3069) (0.3069,0.9208) (0.9208,0.7624) (0.7624,0.2871) (0.2871,0.8614) (0.8614,0.5842) (0.5842,0.7525) (0.7525,0.2574) (0.2574,0.7723) (0.7723,0.3168) (0.3168,0.9505) (0.9505,0.8515) (0.8515,0.5545) (0.5545,0.6634) (0.6634,0.9901) (0.9901,0.9703) (0.9703,0.9109) (0.9109,0.7327) (0.7327,0.1980) (0.1980,0.5941) (0.5941,0.7822) (0.7822,0.3465) (0.3465,0.0396) (0.0396,0.1188) (0.1188,0.3564) (0.3564,0.0693) (0.0693,0.2079) (0.2079,0.6238) (0.6238,0.8713) (0.8713,0.6139) (0.6139,0.8416) (0.8416,0.5248) (0.5248,0.5743) (0.5743,0.7228) (0.7228,0.1683) (0.1683,0.5050) (0.5050,0.5149) (0.5149,0.5446) (0.5446,0.6337) (0.6337,0.9010) (0.9010,0.7030) (0.7030,0.1089) (0.1089,0.3267) (0.3267,0.9802) (0.9802,0.9406) (0.9406,0.8218) (0.8218,0.4653) (0.4653,0.3960) (0.3960,0.1881) (0.1881,0.5644) (0.5644,0.6931) (0.6931,0.0792) (0.0792,0.2376) (0.2376,0.7129) (0.7129,0.1386) (0.1386,0.4158) (0.4158,0.2475) (0.2475,0.7426) (0.7426,0.2277) (0.2277,0.6832) (0.6832,0.0495) (0.0495,0.1485) (0.1485,0.4455) (0.4455,0.3366) (0.3366,0.0099)};
+        \end{axis}
+    \end{tikzpicture}
+    \hspace{0.1cm}
+    \begin{tikzpicture}
+        \begin{axis}[width=4.7cm, height=4.7cm, xmin=0, xmax=1, ymin=0, ymax=1,
+            xlabel={$u_i$}, ylabel={$u_{i+1}$}, xtick={0,1}, ytick={0,1},
+            title={$a = 12$ : 12 droites}, title style={font=\footnotesize, yshift=-4pt},
+            tick label style={font=\scriptsize}, label style={font=\footnotesize},
+            xlabel style={yshift=8pt}, ylabel style={yshift=-10pt}]
+            \addplot[gray,thin] coordinates {(0.0000,0.1250) (0.2000,0.0000)};
+            \addplot[gray,thin] coordinates {(0.0000,0.2500) (0.4000,0.0000)};
+            \addplot[gray,thin] coordinates {(0.0000,0.3750) (0.6000,0.0000)};
+            \addplot[gray,thin] coordinates {(0.0000,0.5000) (0.8000,0.0000)};
+            \addplot[gray,thin] coordinates {(0.0000,0.6250) (1.0000,0.0000)};
+            \addplot[gray,thin] coordinates {(0.0000,0.7500) (1.0000,0.1250)};
+            \addplot[gray,thin] coordinates {(0.0000,0.8750) (1.0000,0.2500)};
+            \addplot[gray,thin] coordinates {(0.0000,1.0000) (1.0000,0.3750)};
+            \addplot[gray,thin] coordinates {(0.2000,1.0000) (1.0000,0.5000)};
+            \addplot[gray,thin] coordinates {(0.4000,1.0000) (1.0000,0.6250)};
+            \addplot[gray,thin] coordinates {(0.6000,1.0000) (1.0000,0.7500)};
+            \addplot[gray,thin] coordinates {(0.8000,1.0000) (1.0000,0.8750)};
+            \addplot[only marks, mark=*, mark size=0.9pt, bleuUni] coordinates {(0.0099,0.1188) (0.1188,0.4257) (0.4257,0.1089) (0.1089,0.3069) (0.3069,0.6832) (0.6832,0.1980) (0.1980,0.3762) (0.3762,0.5149) (0.5149,0.1782) (0.1782,0.1386) (0.1386,0.6634) (0.6634,0.9604) (0.9604,0.5248) (0.5248,0.2970) (0.2970,0.5644) (0.5644,0.7723) (0.7723,0.2673) (0.2673,0.2079) (0.2079,0.4950) (0.4950,0.9406) (0.9406,0.2871) (0.2871,0.4455) (0.4455,0.3465) (0.3465,0.1584) (0.1584,0.9010) (0.9010,0.8119) (0.8119,0.7426) (0.7426,0.9109) (0.9109,0.9307) (0.9307,0.1683) (0.1683,0.0198) (0.0198,0.2376) (0.2376,0.8515) (0.8515,0.2178) (0.2178,0.6139) (0.6139,0.3663) (0.3663,0.3960) (0.3960,0.7525) (0.7525,0.0297) (0.0297,0.3564) (0.3564,0.2772) (0.2772,0.3267) (0.3267,0.9208) (0.9208,0.0495) (0.0495,0.5941) (0.5941,0.1287) (0.1287,0.5446) (0.5446,0.5347) (0.5347,0.4158) (0.4158,0.9901) (0.9901,0.8812) (0.8812,0.5743) (0.5743,0.8911) (0.8911,0.6931) (0.6931,0.3168) (0.3168,0.8020) (0.8020,0.6238) (0.6238,0.4851) (0.4851,0.8218) (0.8218,0.8614) (0.8614,0.3366) (0.3366,0.0396) (0.0396,0.4752) (0.4752,0.7030) (0.7030,0.4356) (0.4356,0.2277) (0.2277,0.7327) (0.7327,0.7921) (0.7921,0.5050) (0.5050,0.0594) (0.0594,0.7129) (0.7129,0.5545) (0.5545,0.6535) (0.6535,0.8416) (0.8416,0.0990) (0.0990,0.1881) (0.1881,0.2574) (0.2574,0.0891) (0.0891,0.0693) (0.0693,0.8317) (0.8317,0.9802) (0.9802,0.7624) (0.7624,0.1485) (0.1485,0.7822) (0.7822,0.3861) (0.3861,0.6337) (0.6337,0.6040) (0.6040,0.2475) (0.2475,0.9703) (0.9703,0.6436) (0.6436,0.7228) (0.7228,0.6733) (0.6733,0.0792) (0.0792,0.9505) (0.9505,0.4059) (0.4059,0.8713) (0.8713,0.4554) (0.4554,0.4653) (0.4653,0.5842) (0.5842,0.0099)};
+        \end{axis}
+    \end{tikzpicture}
+    \hspace{0.1cm}
+    \begin{minipage}[b]{4.3cm}
+        \footnotesize\raggedright
+        $a = 3$ : $u_{i+1} = 3u_i \bmod 1$ ; les points sont sur 3 droites espacées de $1/\sqrt{10} \approx 0{,}32$.
+
+        \medskip
+        $a = 12$ : $5u_i + 8u_{i+1} \in \Z$ ; 12 droites espacées de $1/\sqrt{89} \approx 0{,}11$.
+
+        \medskip
+        Même période, qualités très différentes.
+        \vspace{0.6cm}
+    \end{minipage}
+    \end{center}
+\end{frame}
+
+\begin{frame}{Les nombres pseudo-aléatoires tombent dans des plans}
+    Ce que montre la figure précédente est général.
+
+    \medskip
+    Pour tout LCG, les vecteurs de $k$ sorties successives $(u_i, u_{i+1}, \dots, u_{i+k-1})$ se rangent sur un nombre limité d'{\blue hyperplans parallèles} équidistants (Marsaglia, 1968 : « \emph{Random numbers fall mainly in the planes} »).
+
+    \medskip
     \begin{itemize}
-        \item \textbf{Conséquence} : tous les triplets générés par \texttt{RANDU} tombent sur \textbf{seulement 15 plans parallèles} dans le cube $[0,1]^3$, invalidant des milliers d'études Monte-Carlo en physique et en ingénierie !
+        \item Leur nombre ne dépasse jamais $(k!\, m)^{1/k}$. Pour $m = 2^{31}$ et $k = 3$ : au plus $(6 \times 2^{31})^{1/3} \approx 2\,344$ plans, quel que soit le multiplicateur.
+        \item Si le multiplicateur est mal choisi, il y en a beaucoup moins, et de larges tranches de $(0,1)^k$ ne contiennent aucun point.
+        \item Le {\blue test spectral} mesure la plus grande distance entre hyperplans voisins, sans même générer la suite (voir le supplément et l'annexe du chapitre 5 des notes).
+    \end{itemize}
+
+    \medskip
+    L'exemple historique qui suit montre l'enjeu.
+\end{frame}
+
+\begin{frame}{La catastrophe \texttt{RANDU}}
+    Distribué par IBM dans les années 1960 sur les System/360, puis copié sur de nombreuses machines :
+    \[
+    {\red x_i = 65\,539\, x_{i-1} \bmod 2^{31}}, \qquad a = 65\,539 = 2^{16} + 3, \quad c = 0, \quad x_0 \text{ impair}.
+    \]
+    Le multiplicateur avait été choisi pour la rapidité du calcul binaire : un décalage de 16 bits et trois additions.
+
+    \medskip
+    Calculons $a^2$ modulo $2^{31}$ :
+    \[
+    a^2 = (2^{16} + 3)^2 = 2^{32} + 6 \cdot 2^{16} + 9 = 2 \cdot 2^{31} + 6(a - 3) + 9 \equiv 6a - 9 \pmod{2^{31}}.
+    \]
+    Trois états consécutifs vérifient donc l'identité exacte
+    \[
+    x_{i+2} \equiv a^2 x_i \equiv (6a - 9)\, x_i \equiv {\red 6\, x_{i+1} - 9\, x_i} \pmod{2^{31}}.
+    \]
+\end{frame}
+
+\begin{frame}{La catastrophe \texttt{RANDU} : quinze plans}
+    En divisant par $m = 2^{31}$, tout triplet de sorties consécutives vérifie
+    \[
+    {\red u_{i+2} - 6\, u_{i+1} + 9\, u_i = k \in \Z}.
+    \]
+
+    \begin{itemize}
+        \item Comme $(u_i, u_{i+1}, u_{i+2}) \in (0,1)^3$, on a $-6 < k < 10$, donc $k \in \{-5, -4, \dots, 9\}$.
+        \item Tous les triplets de \texttt{RANDU} sont confinés sur {\red seulement 15 plans parallèles}, alors que la borne de Marsaglia en autorise $2\,344$.
+        \item Deux plans voisins sont distants de
+        \[
+        \frac{1}{\sqrt{1^2 + (-6)^2 + 9^2}} = \frac{1}{\sqrt{118}} \approx 0{,}092 :
+        \]
+        d'immenses tranches du cube ne contiennent aucun point.
+        \item Sa période n'est par ailleurs que de $2^{29}$.
+    \end{itemize}
+
+    \medskip
+    Vérification numérique : sur $50\,000$ triplets, $u_{i+2} - 6u_{i+1} + 9u_i$ prend exactement les 15 valeurs entières de $-5$ à $9$ (notebook du chapitre).
+\end{frame}
+
+\begin{frame}[fragile]{La catastrophe \texttt{RANDU} : vue de profil}
+    \small
+    $1\,000$ triplets disjoints $(u_i, u_{i+1}, u_{i+2})$, projetés sur la direction normale aux plans.
+
+    \begin{center}
+    \begin{tikzpicture}
+        \begin{axis}[width=6.9cm, height=4.0cm, xmin=-6, xmax=10, ymin=0, ymax=1,
+            xlabel={$9u_i - 6u_{i+1} + u_{i+2}$}, ylabel={$u_{i+2}$},
+            xtick={-5,-3,...,9}, ytick={0,0.5,1},
+            title={\texttt{RANDU}}, title style={font=\footnotesize, yshift=-4pt},
+            tick label style={font=\scriptsize}, label style={font=\footnotesize}]
+            \addplot[only marks, mark=*, mark size=0.5pt, briqueChaine] coordinates {(2.0000,0.1721) (3.0000,0.2904) (2.0000,0.2040) (9.0000,0.3257) (3.0000,0.8697) (5.0000,0.5548) (5.0000,0.9311) (7.0000,0.8425) (-2.0000,0.7527) (-2.0000,0.4581) (0.0000,0.9938) (2.0000,0.7434) (1.0000,0.6540) (3.0000,0.3630) (5.0000,0.8118) (2.0000,0.2308) (-5.0000,0.6644) (1.0000,0.5957) (3.0000,0.8166) (-2.0000,0.8327) (2.0000,0.6623) (2.0000,0.7500) (-4.0000,0.6652) (1.0000,0.1635) (3.0000,0.8672) (-2.0000,0.6243) (-4.0000,0.5395) (-3.0000,0.0062) (0.0000,0.0409) (6.0000,0.6665) (3.0000,0.1561) (4.0000,0.5888) (-1.0000,0.9632) (9.0000,0.8013) (-4.0000,0.1132) (3.0000,0.9313) (3.0000,0.8048) (0.0000,0.5164) (1.0000,0.1968) (6.0000,0.1389) (1.0000,0.0248) (-2.0000,0.0800) (5.0000,0.2748) (8.0000,0.5140) (5.0000,0.4157) (2.0000,0.7671) (7.0000,0.4002) (4.0000,0.3647) (3.0000,0.9226) (4.0000,0.9687) (9.0000,0.7515) (6.0000,0.3833) (3.0000,0.8602) (-4.0000,0.0581) (-3.0000,0.0332) (5.0000,0.4697) (5.0000,0.1538) (8.0000,0.8904) (2.0000,0.9631) (7.0000,0.8759) (4.0000,0.2281) (0.0000,0.8104) (0.0000,0.4695) (5.0000,0.5448) (4.0000,0.1702) (7.0000,0.0420) (5.0000,0.2254) (4.0000,0.5203) (8.0000,0.7902) (-2.0000,0.3366) (0.0000,0.1428) (1.0000,0.3023) (1.0000,0.2061) (6.0000,0.7537) (-1.0000,0.4535) (0.0000,0.0215) (3.0000,0.5765) (6.0000,0.4495) (0.0000,0.0002) (7.0000,0.3106) (-1.0000,0.6069) (-4.0000,0.3483) (-5.0000,0.3646) (1.0000,0.7448) (1.0000,0.4546) (6.0000,0.5718) (-5.0000,0.4550) (3.0000,0.7284) (5.0000,0.6569) (4.0000,0.5008) (2.0000,0.1813) (-1.0000,0.7008) (8.0000,0.7076) (8.0000,0.3454) (0.0000,0.8398) (-3.0000,0.5390) (5.0000,0.9073) (-1.0000,0.0975) (6.0000,0.8347) (2.0000,0.0292) (4.0000,0.1120) (1.0000,0.7409) (3.0000,0.3599) (2.0000,0.2849) (-2.0000,0.0048) (-2.0000,0.5954) (2.0000,0.6675) (3.0000,0.9838) (5.0000,0.5164) (3.0000,0.6669) (5.0000,0.5463) (1.0000,0.3020) (4.0000,0.0192) (7.0000,0.8820) (0.0000,0.6373) (3.0000,0.4164) (5.0000,0.9192) (2.0000,0.0793) (3.0000,0.2088) (5.0000,0.4541) (-4.0000,0.2719) (5.0000,0.6341) (-1.0000,0.0193) (6.0000,0.7612) (3.0000,0.0467) (4.0000,0.5907) (0.0000,0.8891) (2.0000,0.3672) (2.0000,0.6639) (4.0000,0.1775) (7.0000,0.6099) (4.0000,0.5195) (0.0000,0.4314) (5.0000,0.5800) (2.0000,0.8139) (4.0000,0.1637) (3.0000,0.5038) (6.0000,0.8463) (7.0000,0.4296) (6.0000,0.2437) (4.0000,0.9903) (2.0000,0.8012) (1.0000,0.3482) (5.0000,0.6973) (4.0000,0.8362) (2.0000,0.8422) (7.0000,0.9260) (6.0000,0.0220) (-1.0000,0.1025) (2.0000,0.4937) (-2.0000,0.9482) (3.0000,0.2866) (1.0000,0.2694) (0.0000,0.5941) (0.0000,0.6773) (1.0000,0.4625) (4.0000,0.1878) (-2.0000,0.9907) (6.0000,0.6146) (3.0000,0.9504) (-2.0000,0.3042) (2.0000,0.6172) (-3.0000,0.5951) (1.0000,0.1777) (5.0000,0.7845) (-2.0000,0.8292) (0.0000,0.8456) (7.0000,0.1411) (6.0000,0.1612) (5.0000,0.8726) (-4.0000,0.6274) (9.0000,0.7689) (-4.0000,0.1280) (5.0000,0.3593) (5.0000,0.0903) (6.0000,0.9798) (4.0000,0.1096) (4.0000,0.6264) (2.0000,0.9623) (3.0000,0.3107) (-2.0000,0.2282) (5.0000,0.8531) (-2.0000,0.7012) (6.0000,0.9906) (-1.0000,0.2949) (-1.0000,0.8095) (1.0000,0.7306) (-4.0000,0.3348) (2.0000,0.4483) (4.0000,0.1147) (3.0000,0.3882) (3.0000,0.3344) (7.0000,0.0674) (-2.0000,0.8765) (5.0000,0.2091) (1.0000,0.3153) (1.0000,0.5825) (4.0000,0.5894) (3.0000,0.1709) (7.0000,0.5440) (3.0000,0.8099) (5.0000,0.1655) (6.0000,0.5237) (6.0000,0.6522) (-1.0000,0.4344) (-3.0000,0.9728) (1.0000,0.8322) (-4.0000,0.7580) (2.0000,0.2662) (5.0000,0.7570) (7.0000,0.8526) (8.0000,0.1564) (5.0000,0.8950) (3.0000,0.3204) (-3.0000,0.8714) (7.0000,0.4555) (-1.0000,0.3689) (-2.0000,0.8340) (-1.0000,0.1293) (-5.0000,0.0335) (3.0000,0.5206) (0.0000,0.6571) (3.0000,0.9571) (-4.0000,0.6902) (7.0000,0.5678) (2.0000,0.5403) (7.0000,0.2460) (3.0000,0.3689) (4.0000,0.6115) (2.0000,0.0860) (7.0000,0.8805) (1.0000,0.8247) (1.0000,0.6580) (2.0000,0.3412) (3.0000,0.7561) (7.0000,0.1114) (0.0000,0.7895) (-3.0000,0.3988) (2.0000,0.0085) (0.0000,0.7653) (7.0000,0.1077) (4.0000,0.8816) (1.0000,0.0783) (3.0000,0.5582) (-3.0000,0.0764) (-2.0000,0.1839) (4.0000,0.2369) (5.0000,0.6962) (4.0000,0.8868) (4.0000,0.3462) (1.0000,0.1987) (-1.0000,0.3389) (4.0000,0.4721) (6.0000,0.4371) (0.0000,0.4433) (4.0000,0.3136) (-2.0000,0.7947) (6.0000,0.3187) (8.0000,0.8746) (6.0000,0.9000) (4.0000,0.0325) (4.0000,0.6697) (3.0000,0.4403) (6.0000,0.5603) (3.0000,0.2884) (-3.0000,0.1409) (5.0000,0.3374) (4.0000,0.4893) (4.0000,0.4480) (3.0000,0.5189) (8.0000,0.4289) (5.0000,0.8601) (6.0000,0.8110) (-4.0000,0.7725) (1.0000,0.4958) (0.0000,0.6402) (0.0000,0.1211) (2.0000,0.8567) (1.0000,0.9512) (4.0000,0.8523) (3.0000,0.6193) (3.0000,0.1500) (3.0000,0.6388) (3.0000,0.1562) (-1.0000,0.7451) (2.0000,0.3991) (3.0000,0.3439) (3.0000,0.6255) (-2.0000,0.1123) (3.0000,0.0465) (-1.0000,0.6389) (3.0000,0.5951) (-1.0000,0.3819) (3.0000,0.8160) (7.0000,0.6911) (6.0000,0.4529) (-3.0000,0.6593) (1.0000,0.4309) (5.0000,0.6552) (9.0000,0.2535) (-1.0000,0.0399) (0.0000,0.3402) (-1.0000,0.2777) (8.0000,0.0257) (4.0000,0.9278) (-4.0000,0.3272) (-1.0000,0.3366) (5.0000,0.6513) (4.0000,0.7528) (0.0000,0.8767) (1.0000,0.5425) (4.0000,0.1883) (-4.0000,0.7118) (6.0000,0.1740) (3.0000,0.5249) (0.0000,0.5156) (4.0000,0.1571) (2.0000,0.6125) (-2.0000,0.5309) (1.0000,0.1719) (0.0000,0.2599) (4.0000,0.6838) (6.0000,0.4579) (3.0000,0.2657) (2.0000,0.5705) (-2.0000,0.1255) (-1.0000,0.8487) (-2.0000,0.3297) (1.0000,0.1035) (4.0000,0.2023) (-1.0000,0.4722) (3.0000,0.9970) (0.0000,0.5701) (4.0000,0.9943) (2.0000,0.1147) (2.0000,0.3707) (-2.0000,0.3847) (1.0000,0.5682) (7.0000,0.2072) (5.0000,0.9655) (-3.0000,0.0701) (-1.0000,0.9071) (6.0000,0.9141) (-3.0000,0.0940) (5.0000,0.6847) (2.0000,0.4719) (3.0000,0.3073) (4.0000,0.5725) (5.0000,0.9004) (-3.0000,0.2715) (6.0000,0.2515) (2.0000,0.6237) (3.0000,0.3517) (4.0000,0.3154) (3.0000,0.6254) (8.0000,0.8484) (3.0000,0.8848) (1.0000,0.3238) (1.0000,0.5040) (2.0000,0.1429) (6.0000,0.3291) (0.0000,0.5714) (3.0000,0.9262) (1.0000,0.4374) (4.0000,0.4184) (6.0000,0.7381) (5.0000,0.8744) (2.0000,0.1282) (7.0000,0.4837) (2.0000,0.6430) (3.0000,0.0890) (8.0000,0.0820) (4.0000,0.5465) (4.0000,0.7360) (-1.0000,0.3444) (-1.0000,0.0840) (-2.0000,0.4337) (-1.0000,0.2225) (2.0000,0.8110) (2.0000,0.6071) (1.0000,0.5424) (3.0000,0.6956) (-2.0000,0.1277) (6.0000,0.7767) (1.0000,0.8770) (3.0000,0.1514) (8.0000,0.8105) (-2.0000,0.4046) (3.0000,0.9856) (-1.0000,0.2615) (3.0000,0.6227) (-1.0000,0.9696) (-3.0000,0.4191) (4.0000,0.7794) (3.0000,0.5298) (-3.0000,0.4175) (1.0000,0.3397) (-1.0000,0.9535) (5.0000,0.8664) (4.0000,0.6569) (0.0000,0.9014) (8.0000,0.8239) (7.0000,0.3384) (-2.0000,0.6247) (0.0000,0.0308) (1.0000,0.2764) (2.0000,0.4868) (2.0000,0.7979) (0.0000,0.2293) (3.0000,0.7294) (2.0000,0.2364) (0.0000,0.0248) (6.0000,0.0255) (2.0000,0.3291) (1.0000,0.1565) (7.0000,0.5518) (4.0000,0.7001) (8.0000,0.5267) (-1.0000,0.0571) (-3.0000,0.1210) (6.0000,0.9092) (4.0000,0.9142) (-1.0000,0.5457) (4.0000,0.0120) (-1.0000,0.8316) (-3.0000,0.1925) (2.0000,0.1707) (3.0000,0.9052) (-5.0000,0.4639) (2.0000,0.1473) (1.0000,0.7751) (-3.0000,0.4400) (8.0000,0.6897) (8.0000,0.5086) (-1.0000,0.6869) (-5.0000,0.3426) (3.0000,0.7465) (3.0000,0.5665) (-2.0000,0.3694) (-3.0000,0.0004) (0.0000,0.7169) (4.0000,0.4214) (2.0000,0.1585) (2.0000,0.3557) (-2.0000,0.6671) (-1.0000,0.7412) (9.0000,0.7101) (5.0000,0.9950) (2.0000,0.0602) (0.0000,0.9013) (5.0000,0.7841) (3.0000,0.3089) (-3.0000,0.0668) (3.0000,0.3824) (2.0000,0.9888) (1.0000,0.5971) (2.0000,0.3994) (3.0000,0.3018) (-1.0000,0.1116) (-1.0000,0.9932) (4.0000,0.2959) (1.0000,0.9514) (6.0000,0.6603) (4.0000,0.0859) (3.0000,0.2752) (6.0000,0.2193) (0.0000,0.2409) (0.0000,0.1098) (5.0000,0.2924) (-1.0000,0.7693) (1.0000,0.3957) (6.0000,0.5812) (3.0000,0.9170) (6.0000,0.8522) (5.0000,0.5276) (-4.0000,0.2551) (5.0000,0.1595) (7.0000,0.6264) (-1.0000,0.5355) (-1.0000,0.2771) (4.0000,0.5715) (4.0000,0.8601) (-1.0000,0.7855) (6.0000,0.4051) (-1.0000,0.2443) (1.0000,0.8918) (4.0000,0.0428) (0.0000,0.1771) (1.0000,0.3307) (4.0000,0.7237) (8.0000,0.9902) (1.0000,0.8992) (8.0000,0.7156) (5.0000,0.1225) (-3.0000,0.9565) (2.0000,0.3281) (-1.0000,0.4597) (5.0000,0.6037) (-3.0000,0.4819) (4.0000,0.9252) (2.0000,0.6420) (1.0000,0.1729) (0.0000,0.3439) (6.0000,0.5548) (5.0000,0.2252) (6.0000,0.7004) (7.0000,0.6689) (4.0000,0.5034) (8.0000,0.5702) (7.0000,0.8039) (4.0000,0.7548) (3.0000,0.6940) (3.0000,0.2234) (-4.0000,0.1131) (1.0000,0.2302) (8.0000,0.9709) (5.0000,0.6031) (-2.0000,0.7929) (7.0000,0.1736) (2.0000,0.3293) (1.0000,0.2084) (4.0000,0.1993) (1.0000,0.8192) (9.0000,0.9661) (3.0000,0.9778) (7.0000,0.5426) (3.0000,0.4732) (1.0000,0.0250) (-1.0000,0.4200) (-1.0000,0.4341) (1.0000,0.2663) (0.0000,0.9130) (1.0000,0.1439) (7.0000,0.1904) (5.0000,0.3675) (-1.0000,0.0610) (1.0000,0.4119) (-1.0000,0.7699) (4.0000,0.2825) (0.0000,0.0058) (2.0000,0.3414) (1.0000,0.2182) (1.0000,0.8651) (2.0000,0.6667) (-2.0000,0.3801) (1.0000,0.4953) (2.0000,0.6622) (-1.0000,0.6929) (8.0000,0.6791) (-5.0000,0.5614) (6.0000,0.2220) (5.0000,0.7557) (-1.0000,0.9906) (3.0000,0.5948) (4.0000,0.9863) (6.0000,0.6615) (0.0000,0.7125) (6.0000,0.2183) (1.0000,0.3950) (3.0000,0.1600) (7.0000,0.7078) (1.0000,0.6080) (1.0000,0.8256) (3.0000,0.3221) (9.0000,0.5219) (0.0000,0.3599) (-1.0000,0.9946) (-1.0000,0.3644) (4.0000,0.6227) (5.0000,0.9893) (-4.0000,0.4438) (-1.0000,0.7925) (-4.0000,0.2907) (2.0000,0.9384) (3.0000,0.7383) (6.0000,0.7410) (-2.0000,0.7808) (-2.0000,0.9666) (7.0000,0.0004) (6.0000,0.3826) (1.0000,0.3836) (-2.0000,0.7977) (3.0000,0.4037) (-4.0000,0.2835) (-3.0000,0.0102) (3.0000,0.9014) (-2.0000,0.2542) (2.0000,0.5784) (2.0000,0.9245) (0.0000,0.2817) (-1.0000,0.2815) (2.0000,0.8414) (7.0000,0.2500) (0.0000,0.1479) (4.0000,0.7662) (-2.0000,0.5266) (0.0000,0.8744) (-2.0000,0.3444) (4.0000,0.1286) (2.0000,0.8546) (3.0000,0.3781) (3.0000,0.4122) (-1.0000,0.6028) (1.0000,0.0189) (4.0000,0.6104) (8.0000,0.1591) (-1.0000,0.6217) (-1.0000,0.5878) (5.0000,0.5398) (-2.0000,0.6120) (4.0000,0.5387) (1.0000,0.9766) (1.0000,0.0027) (1.0000,0.2275) (2.0000,0.3096) (-3.0000,0.8648) (-3.0000,0.9752) (2.0000,0.2354) (3.0000,0.7606) (5.0000,0.4344) (1.0000,0.9936) (0.0000,0.9895) (-4.0000,0.0672) (1.0000,0.3026) (0.0000,0.3481) (1.0000,0.2013) (0.0000,0.0695) (5.0000,0.0254) (2.0000,0.6753) (1.0000,0.9322) (1.0000,0.0479) (-4.0000,0.0463) (3.0000,0.5736) (0.0000,0.2176) (2.0000,0.5847) (2.0000,0.9652) (-3.0000,0.8678) (0.0000,0.1995) (1.0000,0.1372) (-3.0000,0.0031) (-2.0000,0.1463) (1.0000,0.6414) (1.0000,0.9462) (3.0000,0.5363) (1.0000,0.1975) (3.0000,0.7014) (2.0000,0.9056) (1.0000,0.5768) (3.0000,0.9688) (3.0000,0.8380) (-2.0000,0.0181) (1.0000,0.0723) (7.0000,0.6749) (5.0000,0.7235) (3.0000,0.0618) (3.0000,0.9021) (6.0000,0.6791) (3.0000,0.0405) (4.0000,0.0921) (-2.0000,0.4427) (-1.0000,0.7730) (-4.0000,0.0361) (1.0000,0.4058) (5.0000,0.5791) (-2.0000,0.4797) (1.0000,0.7089) (3.0000,0.5898) (-4.0000,0.0367) (2.0000,0.0054) (0.0000,0.5039) (4.0000,0.2820) (2.0000,0.9077) (-5.0000,0.4647) (-2.0000,0.3898) (-3.0000,0.2667) (0.0000,0.2483) (4.0000,0.0041) (-2.0000,0.1950) (5.0000,0.5324) (6.0000,0.6216) (1.0000,0.4488) (0.0000,0.0753) (0.0000,0.9146) (3.0000,0.4600) (-3.0000,0.0981) (4.0000,0.9906) (-2.0000,0.9497) (-4.0000,0.1233) (2.0000,0.2947) (5.0000,0.0631) (2.0000,0.5653) (4.0000,0.5273) (6.0000,0.3913) (1.0000,0.6944) (2.0000,0.2305) (-4.0000,0.2178) (1.0000,0.7419) (-4.0000,0.3151) (-1.0000,0.1933) (-2.0000,0.7637) (7.0000,0.3405) (5.0000,0.6417) (1.0000,0.4280) (1.0000,0.3475) (3.0000,0.7342) (1.0000,0.3172) (0.0000,0.9192) (-1.0000,0.4242) (6.0000,0.8337) (4.0000,0.8088) (7.0000,0.9059) (4.0000,0.3264) (7.0000,0.2483) (-3.0000,0.4387) (-1.0000,0.7126) (-3.0000,0.6901) (0.0000,0.7682) (0.0000,0.4227) (4.0000,0.7907) (5.0000,0.5745) (6.0000,0.6216) (8.0000,0.7915) (3.0000,0.5956) (-4.0000,0.1535) (0.0000,0.1288) (3.0000,0.0701) (7.0000,0.9254) (5.0000,0.8518) (-1.0000,0.3807) (1.0000,0.5896) (0.0000,0.3453) (1.0000,0.8014) (8.0000,0.5655) (2.0000,0.3072) (3.0000,0.3225) (9.0000,0.4934) (2.0000,0.5689) (5.0000,0.0085) (1.0000,0.6976) (5.0000,0.5003) (-1.0000,0.4724) (4.0000,0.7684) (-3.0000,0.1168) (5.0000,0.1434) (3.0000,0.5752) (2.0000,0.5442) (0.0000,0.0499) (2.0000,0.9804) (2.0000,0.5650) (4.0000,0.7765) (7.0000,0.0191) (-1.0000,0.9891) (0.0000,0.4616) (-2.0000,0.8732) (-1.0000,0.6644) (-2.0000,0.3201) (3.0000,0.9590) (-1.0000,0.4513) (6.0000,0.2688) (3.0000,0.4959) (2.0000,0.7916) (4.0000,0.2114) (-1.0000,0.3710) (6.0000,0.9301) (2.0000,0.7478) (5.0000,0.3197) (-3.0000,0.0873) (4.0000,0.6414) (0.0000,0.9583) (2.0000,0.1736) (6.0000,0.7709) (1.0000,0.0384) (-1.0000,0.0813) (3.0000,0.4245) (4.0000,0.6311) (-3.0000,0.6496) (2.0000,0.0127) (-1.0000,0.1331) (-3.0000,0.9392) (-1.0000,0.6738) (-2.0000,0.7435) (2.0000,0.9339) (3.0000,0.4447) (3.0000,0.2256) (7.0000,0.9914) (6.0000,0.0806) (2.0000,0.6282) (1.0000,0.1512) (3.0000,0.2307) (2.0000,0.2511) (5.0000,0.4141) (5.0000,0.2898) (8.0000,0.7451) (1.0000,0.9840) (8.0000,0.9707) (2.0000,0.0551) (-3.0000,0.3298) (8.0000,0.6237) (0.0000,0.2197) (-1.0000,0.2123) (5.0000,0.2665) (0.0000,0.6477) (1.0000,0.6830) (1.0000,0.7248) (3.0000,0.1966) (-1.0000,0.2525) (1.0000,0.2895) (1.0000,0.5472) (2.0000,0.5187) (2.0000,0.0717) (3.0000,0.7681) (-4.0000,0.2380) (2.0000,0.9334) (1.0000,0.9017) (2.0000,0.2520) (2.0000,0.2673) (2.0000,0.7628) (7.0000,0.3112) (6.0000,0.7184) (3.0000,0.8958) (2.0000,0.6674) (-1.0000,0.0076) (-5.0000,0.8896) (3.0000,0.4980) (7.0000,0.3867) (1.0000,0.8363) (3.0000,0.2195) (-2.0000,0.2067) (5.0000,0.1289) (6.0000,0.2883) (4.0000,0.5917) (5.0000,0.7520) (-2.0000,0.2328) (2.0000,0.3905) (2.0000,0.3530) (8.0000,0.3711) (7.0000,0.7294) (4.0000,0.8532) (3.0000,0.3078) (0.0000,0.6635) (3.0000,0.4261) (2.0000,0.3510) (7.0000,0.2993) (3.0000,0.2657) (6.0000,0.1397) (4.0000,0.8118) (1.0000,0.0004) (-2.0000,0.2227) (7.0000,0.7026) (5.0000,0.5875) (-2.0000,0.5415) (-2.0000,0.9280) (0.0000,0.3678) (3.0000,0.3838) (5.0000,0.5985) (-4.0000,0.5103) (4.0000,0.2371) (-3.0000,0.8218) (3.0000,0.5677) (-1.0000,0.5401) (7.0000,0.3374) (4.0000,0.5081) (3.0000,0.4504) (-1.0000,0.9314) (6.0000,0.9715) (3.0000,0.4871) (1.0000,0.0746) (1.0000,0.9139) (3.0000,0.9659) (0.0000,0.9520) (2.0000,0.2769) (-1.0000,0.9504) (1.0000,0.4431) (-3.0000,0.0874) (1.0000,0.6706) (-2.0000,0.4748) (5.0000,0.7423) (1.0000,0.9210) (3.0000,0.6248) (5.0000,0.3251) (0.0000,0.1125) (6.0000,0.0569) (-2.0000,0.0789) (2.0000,0.7467) (6.0000,0.8056) (0.0000,0.1679) (9.0000,0.8192) (7.0000,0.8412) (-3.0000,0.1915) (-3.0000,0.1194) (-1.0000,0.8403) (0.0000,0.3356) (1.0000,0.5228) (-2.0000,0.6022) (1.0000,0.4177) (0.0000,0.5464) (6.0000,0.9718) (1.0000,0.1475) (-1.0000,0.5169) (-4.0000,0.4146) (4.0000,0.5671) (-1.0000,0.3996) (2.0000,0.1626) (4.0000,0.4852) (0.0000,0.6527) (4.0000,0.5221) (4.0000,0.3947) (3.0000,0.7081) (-2.0000,0.4960) (4.0000,0.6111) (-4.0000,0.4344) (0.0000,0.9330) (-3.0000,0.6692) (0.0000,0.9919) (6.0000,0.6871) (6.0000,0.9760) (2.0000,0.8293) (7.0000,0.2729) (2.0000,0.2051) (-1.0000,0.1304) (5.0000,0.5206) (1.0000,0.0327) (0.0000,0.2377) (0.0000,0.9984) (3.0000,0.6273) (1.0000,0.0151) (-2.0000,0.4909) (0.0000,0.5179) (6.0000,0.0980) (1.0000,0.7065) (-2.0000,0.7238) (5.0000,0.0598) (3.0000,0.5692) (1.0000,0.1715) (1.0000,0.3057) (1.0000,0.4701) (3.0000,0.5127) (0.0000,0.0212) (1.0000,0.3592) (3.0000,0.9332) (-4.0000,0.5307) (4.0000,0.3891) (-3.0000,0.1141) (5.0000,0.5297) (-2.0000,0.4246) (1.0000,0.7900) (6.0000,0.0975) (-2.0000,0.3649) (4.0000,0.6626) (3.0000,0.7369) (-3.0000,0.7844) (0.0000,0.1426) (4.0000,0.8699) (1.0000,0.9904) (-1.0000,0.3350) (2.0000,0.0590) (-1.0000,0.9685) (-3.0000,0.3160) (-4.0000,0.0419) (4.0000,0.8919) (1.0000,0.5893) (1.0000,0.6242) (0.0000,0.1143) (2.0000,0.1610) (0.0000,0.3834) (-2.0000,0.3684) (-1.0000,0.4221) (3.0000,0.2321) (5.0000,0.8563) (0.0000,0.0760) (0.0000,0.8268) (2.0000,0.2429) (2.0000,0.3514) (3.0000,0.8866) (-1.0000,0.7233) (8.0000,0.7236) (0.0000,0.8054) (2.0000,0.9735) (1.0000,0.4165) (1.0000,0.7875) (7.0000,0.9041) (-2.0000,0.7230) (3.0000,0.9605) (2.0000,0.7675) (-4.0000,0.2598) (0.0000,0.5463) (1.0000,0.0824) (1.0000,0.1724) (3.0000,0.2386) (-1.0000,0.1994) (2.0000,0.8179) (3.0000,0.8392) (2.0000,0.0600) (0.0000,0.4854) (0.0000,0.4822) (4.0000,0.1547) (5.0000,0.7957) (-5.0000,0.2158) (2.0000,0.6024) (5.0000,0.2234)};
+        \end{axis}
+    \end{tikzpicture}
+    \hfill
+    \begin{tikzpicture}
+        \begin{axis}[width=6.9cm, height=4.0cm, xmin=-6, xmax=10, ymin=0, ymax=1,
+            xlabel={$9u_i - 6u_{i+1} + u_{i+2}$}, ylabel={$u_{i+2}$},
+            xtick={-5,-3,...,9}, ytick={0,0.5,1},
+            title={\texttt{MRG32k3a}}, title style={font=\footnotesize, yshift=-4pt},
+            tick label style={font=\scriptsize}, label style={font=\footnotesize}]
+            \addplot[only marks, mark=*, mark size=0.5pt, bleuUni] coordinates {(8.7161,0.3336) (-0.5551,0.2268) (2.1487,0.9832) (8.3185,0.6666) (1.7770,0.6500) (2.9687,0.7078) (2.1459,0.2212) (2.0453,0.5015) (0.9785,0.7306) (3.1194,0.9849) (0.2296,0.5390) (1.3324,0.2509) (6.3245,0.1775) (3.2112,0.9341) (-0.4127,0.8438) (2.4996,0.6324) (2.3668,0.0763) (-1.6935,0.1666) (2.2372,0.1087) (1.4056,0.2711) (5.8490,0.2186) (2.7860,0.9064) (3.7145,0.4960) (-0.3732,0.2963) (1.7173,0.2421) (5.9117,0.7185) (3.3531,0.7227) (-0.1600,0.5303) (-1.0007,0.7274) (4.6999,0.5369) (0.4560,0.0159) (7.9194,0.7966) (0.8328,0.0285) (-3.4419,0.7141) (3.9235,0.1034) (3.1217,0.7011) (3.9159,0.6333) (5.3498,0.7567) (3.8743,0.2003) (2.1083,0.0387) (2.6934,0.4568) (2.8617,0.4836) (5.5842,0.3493) (2.3501,0.3557) (2.1804,0.0222) (3.8266,0.2177) (2.8391,0.8645) (-4.0269,0.1984) (1.6515,0.0824) (-0.0142,0.7083) (3.5675,0.4743) (7.2834,0.1242) (1.3416,0.9235) (8.6384,0.8563) (4.1094,0.3535) (0.2088,0.1354) (0.6728,0.8415) (3.1598,0.0044) (1.9721,0.0744) (0.9191,0.1396) (2.0814,0.6898) (6.8736,0.0576) (3.4734,0.2692) (-4.3329,0.5177) (-1.8726,0.8820) (0.0753,0.3515) (4.6840,0.5975) (4.6127,0.8806) (2.6484,0.2829) (2.4275,0.8292) (6.3569,0.9803) (-0.2837,0.9149) (0.0916,0.5601) (-4.2184,0.5241) (-0.3404,0.6244) (0.6179,0.6315) (6.6475,0.4410) (-2.7633,0.7605) (-1.7414,0.8281) (-3.2485,0.5827) (-0.8281,0.5601) (-3.8413,0.3581) (2.2161,0.5502) (3.9541,0.3436) (2.6200,0.1342) (0.6230,0.6149) (3.4102,0.0512) (4.6420,0.5314) (1.1463,0.3740) (-0.2091,0.4443) (0.4281,0.1607) (0.8841,0.0629) (3.3156,0.4726) (-1.8449,0.8981) (2.4354,0.9193) (3.6071,0.7569) (3.0524,0.2220) (6.0592,0.2596) (-2.2052,0.2431) (-0.7057,0.7000) (7.5012,0.6724) (0.6412,0.5844) (-1.5130,0.7073) (2.3865,0.6501) (-0.2581,0.9396) (0.8660,0.1457) (2.4236,0.4705) (8.1900,0.6479) (2.6476,0.2528) (3.7775,0.8172) (0.6207,0.7048) (3.0504,0.3644) (4.5113,0.5263) (2.0153,0.7391) (4.0970,0.3451) (-0.9286,0.4851) (-3.2593,0.9910) (-0.9823,0.3414) (-2.2710,0.5481) (1.2980,0.7433) (-0.1539,0.6444) (-0.8813,0.1707) (5.5735,0.9176) (7.9801,0.8194) (-4.3949,0.0063) (7.8102,0.3543) (6.3774,0.3056) (3.8860,0.6986) (-4.2499,0.3338) (1.0136,0.9648) (0.9808,0.4418) (-4.6139,0.1219) (6.9852,0.2002) (3.2269,0.4277) (-2.3369,0.0943) (-1.0050,0.1311) (1.8176,0.1369) (0.7534,0.5383) (2.0032,0.7149) (1.8231,0.6080) (-3.2043,0.0721) (1.3968,0.0431) (6.1821,0.1738) (0.2214,0.6849) (2.4377,0.9449) (3.7204,0.8859) (5.9871,0.5219) (-1.0442,0.0462) (2.5537,0.9608) (1.7669,0.1396) (3.9290,0.1681) (1.6642,0.5588) (-1.1755,0.0270) (2.1118,0.9104) (6.5472,0.0571) (6.1882,0.0062) (-4.1274,0.3267) (5.5133,0.2007) (3.1691,0.1469) (1.3613,0.9970) (6.2718,0.1875) (-1.8941,0.4159) (1.6903,0.9346) (1.8887,0.7447) (5.2349,0.9273) (5.0443,0.9434) (1.0709,0.1692) (0.9315,0.4516) (-3.3489,0.3295) (5.0225,0.7720) (6.8849,0.2411) (7.1672,0.7391) (3.5379,0.8744) (-1.1296,0.4038) (0.4282,0.2728) (-1.0868,0.3569) (6.8978,0.1761) (7.2966,0.4945) (4.8524,0.5287) (7.9834,0.1520) (5.4184,0.6277) (3.8387,0.7981) (-3.2264,0.3010) (5.1975,0.2510) (0.9542,0.9327) (-0.4136,0.6218) (6.4855,0.0021) (-1.7246,0.9813) (3.6409,0.7826) (5.2150,0.2533) (-1.2214,0.7250) (-4.1575,0.2271) (-3.0720,0.2584) (5.3253,0.9729) (1.9459,0.7126) (1.2906,0.6555) (0.2514,0.5417) (1.2499,0.7953) (4.0433,0.6974) (1.6221,0.7591) (-4.5552,0.1180) (1.7046,0.9356) (5.2731,0.6871) (-3.5956,0.1193) (-3.4570,0.0007) (6.4745,0.7327) (0.7210,0.4504) (-0.5339,0.9216) (0.2692,0.7876) (-0.9179,0.2531) (2.2638,0.4891) (1.5448,0.6614) (4.5206,0.9838) (4.6621,0.6932) (0.2537,0.0045) (1.8193,0.4197) (3.9402,0.2604) (0.9269,0.8238) (4.0234,0.6875) (0.6223,0.7196) (4.1407,0.6297) (3.5736,0.5754) (3.6383,0.6689) (1.5860,0.5890) (3.3592,0.2328) (1.7090,0.3392) (-0.4695,0.2703) (4.6599,0.3743) (2.2107,0.8358) (5.8857,0.6460) (-0.5465,0.7077) (7.0235,0.5368) (0.1297,0.7928) (3.7554,0.9283) (0.0899,0.9998) (0.4296,0.9294) (-0.3721,0.9790) (0.6765,0.6127) (7.7628,0.8342) (-0.3057,0.5173) (4.2537,0.4426) (5.2659,0.2154) (4.0388,0.8625) (5.1102,0.3575) (2.7558,0.2369) (-3.0307,0.4995) (4.6018,0.6418) (0.1359,0.7767) (0.5933,0.7608) (-2.4673,0.6015) (3.7771,0.2042) (6.0075,0.7017) (-2.2974,0.7929) (3.6794,0.5138) (0.1019,0.9514) (6.8176,0.3600) (4.2844,0.1545) (4.6499,0.0011) (-0.1464,0.8924) (5.0090,0.3630) (0.6741,0.2437) (-0.0811,0.1081) (3.6613,0.5705) (-1.2224,0.0302) (-2.5979,0.1784) (0.6680,0.1046) (5.7533,0.7231) (6.8261,0.0251) (4.1494,0.4307) (7.6584,0.7912) (1.2372,0.9318) (1.8066,0.8448) (4.6145,0.4988) (0.5630,0.9845) (-3.2324,0.3625) (2.7254,0.0850) (-0.2603,0.6909) (4.2218,0.9310) (-4.3328,0.4084) (3.9981,0.9514) (4.1124,0.8990) (-1.6099,0.3410) (-0.9201,0.9473) (5.2169,0.8764) (1.5226,0.1918) (-2.2591,0.0005) (4.3965,0.3800) (1.6611,0.3425) (-1.8873,0.7269) (-0.5326,0.3889) (1.1343,0.0716) (-4.6909,0.4394) (1.5238,0.0605) (0.6155,0.1103) (5.7941,0.7817) (2.6718,0.2119) (1.3487,0.1599) (-2.3068,0.8424) (-0.9885,0.2062) (4.0787,0.1260) (-2.2705,0.0262) (0.8600,0.9308) (5.8818,0.2847) (9.0429,0.1854) (0.9573,0.0950) (1.2465,0.1530) (3.4589,0.3508) (-2.5638,0.5729) (5.5907,0.4135) (3.5787,0.1010) (1.1502,0.3685) (-1.6370,0.2313) (-1.7186,0.4318) (1.8421,0.4493) (5.0694,0.4455) (-2.9762,0.8981) (5.4942,0.1528) (-1.0818,0.7730) (1.7298,0.6879) (5.3955,0.1933) (-0.6016,0.3718) (-2.9412,0.7458) (1.4036,0.6583) (-2.8124,0.2451) (0.9529,0.4238) (1.5016,0.6555) (7.4497,0.6134) (4.1194,0.5607) (5.3821,0.2690) (-0.6590,0.8080) (5.1372,0.6541) (3.5241,0.6914) (0.3651,0.1140) (-0.0839,0.4326) (-0.1979,0.0047) (2.2493,0.6629) (-1.5735,0.1847) (1.5191,0.0258) (3.6785,0.2941) (0.7658,0.9248) (-3.7121,0.6458) (2.4115,0.3438) (7.5690,0.0717) (1.6533,0.1144) (1.8373,0.3608) (3.8832,0.5836) (0.6636,0.6532) (5.1356,0.7978) (-1.1298,0.3002) (3.4597,0.2919) (3.7996,0.6468) (-3.0354,0.1389) (-0.9392,0.8517) (4.4470,0.9547) (7.2835,0.7240) (1.6402,0.2809) (2.0173,0.9657) (1.8418,0.6046) (2.7244,0.5188) (0.5344,0.6204) (3.3072,0.9800) (-2.3662,0.9272) (-0.4304,0.3233) (0.1817,0.8048) (2.0012,0.3962) (2.3926,0.5337) (4.4846,0.2368) (5.5101,0.7212) (0.9513,0.8849) (3.5721,0.1041) (0.7629,0.8378) (-0.0914,0.8652) (4.1285,0.1594) (2.4340,0.1402) (3.0026,0.8289) (3.9358,0.7223) (1.7803,0.0690) (-1.6359,0.5177) (-1.4490,0.2056) (0.8654,0.7831) (-0.0267,0.0250) (0.7719,0.9143) (3.6143,0.8343) (2.1534,0.3478) (2.9164,0.4840) (6.8192,0.2182) (1.3887,0.3449) (3.4563,0.2997) (-1.4581,0.2857) (5.4597,0.7791) (0.5216,0.1575) (4.2974,0.0450) (7.7054,0.9417) (5.4960,0.3016) (-1.4449,0.3551) (4.0074,0.0599) (4.2243,0.4233) (6.7147,0.5015) (3.3313,0.1240) (1.6677,0.2621) (8.0242,0.5078) (3.5537,0.3760) (1.7862,0.5131) (8.8445,0.6755) (0.8073,0.7407) (1.7774,0.1323) (-3.5900,0.4384) (7.1198,0.8060) (4.5598,0.4853) (5.3411,0.7394) (-0.6918,0.6774) (-1.8828,0.2916) (2.0503,0.4741) (9.3881,0.5454) (2.4228,0.3356) (-0.3009,0.0341) (1.0752,0.0041) (-0.0668,0.5013) (-0.6562,0.0189) (4.4362,0.9294) (4.6232,0.8066) (3.1053,0.1989) (5.8583,0.1395) (-1.0090,0.0618) (4.0767,0.3624) (2.9663,0.1154) (0.4829,0.2771) (6.1558,0.7766) (-2.1886,0.2943) (-1.6568,0.8609) (6.4750,0.5125) (2.7808,0.2548) (3.1249,0.6869) (-3.9887,0.6038) (5.6701,0.5463) (-1.7782,0.4917) (1.5233,0.3464) (2.4823,0.8743) (-2.5698,0.4456) (-2.4404,0.2720) (-0.1360,0.0743) (5.7803,0.7644) (2.8220,0.0185) (-0.8148,0.0394) (7.0936,0.9138) (4.1950,0.8544) (6.3008,0.0243) (-2.5728,0.5931) (3.3541,0.5936) (0.6202,0.0643) (-3.2996,0.1525) (8.7349,0.0015) (0.7251,0.8852) (-0.2413,0.3713) (3.0884,0.5347) (5.1862,0.0427) (3.1682,0.8455) (-1.7026,0.7554) (-2.6761,0.5174) (2.2028,0.1496) (1.7813,0.2365) (3.7700,0.7572) (0.3431,0.9135) (0.9850,0.6069) (-2.4193,0.7427) (5.0067,0.1260) (-4.1054,0.4993) (-3.5994,0.6483) (4.6509,0.1231) (3.1894,0.1334) (-2.2028,0.1369) (-2.5045,0.5102) (-2.1331,0.7576) (8.0703,0.0847) (5.9563,0.1576) (2.5096,0.0563) (3.4656,0.1208) (9.0509,0.2464) (2.2105,0.4684) (-1.3116,0.2967) (0.5988,0.5008) (-3.1774,0.3439) (5.0295,0.7488) (4.7378,0.7809) (-3.1621,0.0311) (2.3082,0.4659) (1.3602,0.6130) (2.9531,0.7070) (3.9829,0.1813) (3.7231,0.7869) (0.5572,0.9184) (-1.5240,0.9965) (3.5244,0.9287) (0.9339,0.4828) (-0.4392,0.3459) (4.6706,0.7675) (5.6328,0.2762) (3.5783,0.8836) (-0.3252,0.6089) (-1.1854,0.4403) (6.0485,0.8661) (5.8994,0.0396) (6.1519,0.3768) (-2.0985,0.7599) (2.9413,0.6710) (-0.5926,0.5319) (1.4748,0.1804) (-2.3950,0.2555) (4.8835,0.7552) (2.6103,0.0766) (5.1434,0.4838) (0.8570,0.4851) (4.8073,0.6001) (0.9961,0.9560) (-4.2879,0.0033) (1.3923,0.0442) (1.6114,0.4530) (-0.4439,0.9973) (3.1575,0.1372) (-0.6897,0.2499) (2.9498,0.7764) (5.0746,0.5557) (4.4752,0.0787) (8.0180,0.3407) (8.9011,0.7428) (6.4020,0.3289) (3.7174,0.7436) (0.8697,0.8766) (6.3571,0.7527) (3.8589,0.2886) (-2.1935,0.8182) (-3.4033,0.6305) (6.1081,0.6316) (2.1181,0.5487) (-2.3098,0.7969) (-4.7974,0.7863) (-1.8925,0.4266) (1.5086,0.6723) (4.1846,0.2117) (2.8605,0.0124) (5.5960,0.4578) (3.9229,0.2563) (1.7147,0.5311) (2.5202,0.7278) (7.2656,0.9855) (1.2089,0.8200) (4.0408,0.3119) (-3.4924,0.0950) (-2.3118,0.8017) (-4.7865,0.0360) (1.0167,0.1097) (-3.1967,0.5598) (4.0118,0.5024) (1.2412,0.7219) (1.9875,0.7341) (-4.2057,0.2063) (0.4671,0.9241) (7.8254,0.7811) (5.8188,0.5410) (4.0807,0.6623) (4.8397,0.7582) (2.8187,0.2064) (0.6034,0.8634) (-0.0356,0.8239) (-1.0691,0.2158) (2.7040,0.4315) (0.1024,0.3978) (6.8393,0.6207) (3.9045,0.7157) (3.5001,0.2998) (4.3404,0.8197) (-3.8587,0.9362) (-0.3238,0.4642) (-0.0073,0.1360) (2.0881,0.8900) (3.1730,0.7162) (1.0118,0.7163) (7.7137,0.8840) (2.1011,0.3383) (6.5691,0.9476) (0.5817,0.2477) (1.5606,0.9719) (-0.1329,0.9986) (-1.5402,0.2259) (-2.3669,0.0863) (-0.1663,0.0294) (6.6567,0.0892) (-1.8100,0.4900) (0.2264,0.2417) (2.5464,0.2877) (0.6347,0.4285) (-2.9499,0.0519) (1.1125,0.1587) (5.9894,0.0745) (4.5818,0.7942) (6.1754,0.9869) (-1.4286,0.6653) (1.4009,0.7041) (-2.4850,0.6759) (7.0810,0.7888) (0.6416,0.9722) (-0.1563,0.9574) (3.5768,0.8222) (9.2043,0.6651) (6.7588,0.7833) (1.6063,0.6661) (4.0702,0.2266) (4.4249,0.9151) (-4.6804,0.1451) (0.3202,0.8571) (2.8039,0.6926) (5.0031,0.5986) (2.3162,0.2865) (-4.8877,0.2056) (4.6775,0.8134) (0.5168,0.9164) (3.8452,0.1526) (-2.5402,0.4312) (-1.0327,0.7044) (4.5670,0.0229) (2.3127,0.3186) (-1.8294,0.2252) (5.3143,0.9584) (1.6918,0.1511) (-0.5189,0.3248) (5.5490,0.7426) (6.9945,0.3272) (-1.4881,0.8829) (-4.8784,0.2976) (0.1383,0.1957) (4.7259,0.4376) (1.2306,0.0078) (3.5870,0.4222) (-2.9510,0.7402) (-0.7163,0.7326) (-0.2267,0.8749) (2.1104,0.0602) (6.0678,0.0600) (-3.5817,0.1531) (8.1305,0.7649) (1.2095,0.4826) (-1.3916,0.6578) (-0.2957,0.6931) (-0.5974,0.8306) (0.4268,0.7622) (-1.1922,0.1517) (3.1831,0.1646) (1.5737,0.8380) (5.2131,0.2836) (1.5618,0.3752) (2.6171,0.9710) (-0.8513,0.4762) (4.5834,0.9564) (6.0175,0.4062) (7.2720,0.7464) (-0.4721,0.5482) (2.7713,0.8583) (-1.5179,0.0705) (2.5616,0.0434) (6.3101,0.3021) (2.6296,0.5439) (1.2213,0.9044) (0.9188,0.3770) (1.1637,0.9510) (4.0742,0.9316) (2.8090,0.2257) (-4.5424,0.0222) (3.7780,0.8226) (2.5289,0.2434) (2.5930,0.8886) (3.5956,0.6749) (1.7120,0.6436) (2.5238,0.3403) (3.0907,0.0817) (1.4851,0.1066) (-0.0144,0.1399) (-3.0239,0.6659) (5.8077,0.6592) (6.7034,0.6277) (4.7603,0.3556) (1.2367,0.1978) (1.0451,0.9176) (-0.9749,0.7308) (5.8159,0.3700) (0.3315,0.6015) (1.7803,0.1926) (6.7556,0.5748) (-0.3695,0.2176) (3.2907,0.0444) (0.6261,0.8055) (0.8012,0.8252) (2.2352,0.7424) (-0.1785,0.3056) (-0.3885,0.6890) (-0.9667,0.2481) (3.6091,0.6817) (2.3505,0.2424) (-0.6440,0.0021) (-4.8277,0.1365) (3.5192,0.6527) (0.3220,0.5635) (-1.6888,0.3945) (4.9597,0.6762) (1.9746,0.0052) (0.3738,0.2593) (1.8263,0.7209) (-3.1728,0.8238) (1.3394,0.8792) (0.3686,0.1877) (-1.6847,0.9265) (6.4208,0.8557) (3.4803,0.6577) (6.4705,0.0352) (3.7623,0.9725) (2.1337,0.1272) (-0.0612,0.8114) (2.6763,0.8100) (3.9966,0.3074) (4.6312,0.1670) (-0.1480,0.4884) (2.2591,0.7862) (3.6119,0.1249) (3.8410,0.7679) (8.0955,0.3675) (5.3894,0.1267) (2.7257,0.1075) (5.7198,0.4261) (2.0201,0.4150) (3.6904,0.4234) (-0.8965,0.9716) (3.0624,0.5457) (-1.2345,0.7530) (0.7149,0.7851) (1.4840,0.5211) (-2.8673,0.2695) (8.0889,0.2125) (6.1150,0.0473) (0.6441,0.8938) (4.3029,0.9255) (1.5573,0.7356) (4.2477,0.7019) (2.7163,0.4414) (5.5968,0.4734) (-0.9802,0.4405) (7.7900,0.9026) (-3.8404,0.8620) (3.6030,0.0656) (4.4929,0.3018) (2.8012,0.4876) (-1.7278,0.1603) (0.6730,0.0356) (-1.0617,0.9544) (5.2076,0.1896) (4.8780,0.4411) (-0.7909,0.9930) (3.5633,0.4435) (-1.5888,0.2583) (2.1551,0.3986) (2.1967,0.3914) (-3.5911,0.8257) (0.4796,0.7361) (-1.2554,0.9389) (3.6987,0.6991) (1.4230,0.7303) (7.6518,0.4596) (-2.7309,0.0983) (-0.5850,0.3762) (3.4371,0.6873) (4.2767,0.3000) (2.5571,0.5666) (-4.3998,0.2880) (-1.5767,0.0465) (-1.9892,0.9015) (3.5071,0.4271) (-1.9437,0.6844) (-3.2021,0.9652) (4.7975,0.7391) (1.9712,0.9006) (5.5667,0.7458) (0.3716,0.1199) (2.0780,0.7703) (0.0551,0.1885) (2.3471,0.8799) (5.3876,0.4994) (1.8214,0.7479) (4.3947,0.5275) (-2.1714,0.4620) (3.8476,0.1909) (-2.2259,0.4270) (3.0769,0.5398) (3.5788,0.9053) (4.0053,0.4687) (2.0760,0.5651) (4.8508,0.6923) (0.6323,0.4001) (-0.0413,0.2788) (1.8404,0.6430) (6.3093,0.2928) (1.3440,0.6718) (5.5277,0.5195) (4.5420,0.8777) (6.3527,0.1332) (-4.2512,0.1316) (2.4181,0.2844) (2.8059,0.4272) (-2.1199,0.2422) (5.1177,0.6150) (-2.5767,0.2474) (0.2457,0.6848) (0.6151,0.7140) (1.2997,0.7503) (1.9301,0.9734) (-0.0010,0.5633) (1.9008,0.8399) (7.4550,0.3577) (-0.3818,0.3829) (5.6912,0.2604) (2.2347,0.9597) (1.6408,0.1111) (1.0158,0.2517) (-2.6035,0.7615) (-1.6257,0.3481) (3.2089,0.6200) (-1.1797,0.7697) (2.9102,0.4009) (0.4837,0.2782) (1.1457,0.4688) (5.7533,0.9758) (3.5267,0.6546) (5.8827,0.5383) (4.1316,0.5010) (4.2415,0.8101) (-2.2997,0.7973) (2.9493,0.2309) (2.3260,0.3145) (1.3171,0.9762) (1.1510,0.1553) (3.7159,0.3594) (3.3495,0.9363) (5.9355,0.5227) (0.3107,0.4483) (-3.4105,0.2498) (6.8314,0.3640) (-5.5688,0.0521) (4.6784,0.1837) (0.4564,0.1332) (0.2272,0.9463) (0.9665,0.8012) (-3.8824,0.4786) (5.6562,0.8046) (5.4646,0.9166) (0.7422,0.7986) (3.1900,0.1810) (4.4730,0.5090) (-0.1066,0.8085) (-3.7839,0.7273) (5.7718,0.9280) (6.5633,0.9947) (-1.5913,0.5482) (4.8237,0.7189) (3.7387,0.1481) (-0.1827,0.4696) (5.9484,0.3204) (0.7665,0.3511) (-3.1590,0.3618) (2.5697,0.3117) (5.2790,0.1982) (5.7799,0.6961) (3.1691,0.6253) (3.3317,0.6949) (-0.1032,0.9114) (6.9428,0.5759) (0.2424,0.8854) (2.2779,0.0668) (7.6962,0.3213) (1.2014,0.0239) (4.9138,0.2696) (7.2086,0.1194) (0.6334,0.0303) (6.5847,0.3222) (4.8243,0.1686) (-0.6808,0.9160) (0.8072,0.8862) (-2.0577,0.7328) (5.5947,0.0596) (0.4967,0.6503) (-3.6446,0.8407) (4.6930,0.9741) (0.4142,0.8385) (5.0281,0.1901) (3.0586,0.3073) (0.6288,0.7860) (1.4014,0.4894) (1.0611,0.0008) (-1.0788,0.9352) (7.2159,0.1321) (-3.6314,0.4500) (6.6813,0.4949) (4.3090,0.4479) (0.0364,0.6663) (4.5427,0.1511) (-3.3437,0.2575) (0.4057,0.3165) (0.6961,0.2378) (3.0187,0.6836) (1.0110,0.6198) (0.9273,0.4799) (7.9680,0.0197) (4.0625,0.0605) (-0.5965,0.2117) (7.0171,0.8960) (-0.9753,0.7914) (0.9442,0.7380) (4.7518,0.3099) (-1.9187,0.8562) (8.5134,0.5874) (-0.0043,0.5405) (0.7100,0.4554) (-1.8300,0.9412) (6.8736,0.8600) (-0.2264,0.6180) (3.8189,0.4973) (1.2574,0.4389) (-0.5795,0.9135) (2.4051,0.3875) (-0.9559,0.3071) (4.5239,0.9381) (4.6422,0.1205) (3.8315,0.0178) (4.8784,0.5931) (1.2718,0.9727) (5.3394,0.8422) (4.9066,0.6315) (2.6643,0.5873) (1.3248,0.6439) (2.9954,0.2042) (6.9138,0.7676) (1.4243,0.4630) (-1.8193,0.4567) (-1.0242,0.2276) (3.2588,0.4072) (3.2852,0.9013) (0.5886,0.9761) (-2.0757,0.9007) (1.6635,0.1730) (0.8585,0.4032) (2.0342,0.3306) (1.5270,0.4117) (3.9897,0.2600) (4.1651,0.2068) (1.8871,0.0114) (-4.2581,0.4767) (4.7202,0.1551) (2.9413,0.6522) (6.3906,0.3818) (-2.8494,0.7247) (-0.0728,0.9950) (4.6657,0.4443) (0.2175,0.9714) (3.5042,0.4404) (0.2289,0.4270) (3.3572,0.2995) (4.3347,0.4836) (0.0746,0.5878) (-2.8884,0.7389) (5.5099,0.4492) (-0.5293,0.0569) (8.0725,0.7880) (6.1018,0.1921) (2.1338,0.3329) (1.9186,0.5521) (2.1001,0.1970) (0.0343,0.1647) (4.6927,0.6802) (-2.1416,0.0468) (0.8200,0.7688) (1.7912,0.4910) (-3.0256,0.3280) (3.5397,0.3012) (4.1982,0.8184) (3.2744,0.8990) (8.6223,0.7574) (-0.3934,0.8972) (3.4106,0.1292) (-3.8998,0.2557) (-2.9352,0.5509) (-2.1612,0.3204) (0.5605,0.4716) (5.4084,0.3907) (-0.5199,0.2396) (3.1501,0.6576) (2.9047,0.9260) (2.9312,0.1059) (2.5383,0.8518) (6.1764,0.6646) (2.4723,0.7684) (7.3707,0.7346) (-2.9542,0.1780) (-2.3104,0.3041) (1.6171,0.6550)};
+        \end{axis}
+    \end{tikzpicture}
+    \end{center}
+
+    \begin{itemize}
+        \item À gauche, 15 droites verticales : les 15 plans vus par la tranche. À droite, toute la bande est remplie.
+        \item Chaque $u_i$ pris seul est pourtant bien uniforme dans les deux cas : nous y reviendrons avec les tests.
     \end{itemize}
 \end{frame}
 
@@ -210,443 +487,983 @@ println(length(complets), " ", length(hd), " ", sort(complets) == sort(hd))
 \section[Générateurs modernes]{Générateurs modernes : MRG, bits et compteurs}
 %==============================================================================
 
-%------------------------------------------------------------------------------
-% Diapositive 9 : MRG et MRG32k3a de L'Écuyer
-%------------------------------------------------------------------------------
-\begin{frame}[shrink=12]{Générateurs récursifs multiples (MRG) et \texttt{MRG32k3a}}
-    \begin{block}{Générateurs récursifs multiples d'ordre $k$ (MRG)}
+\begin{frame}{Générateurs récursifs multiples (MRG)}
+    Un LCG simple a une période bornée par $m$ et une mauvaise structure dès les petites dimensions. Première idée : garder l'arithmétique modulaire, mais {\blue se souvenir de $k$ valeurs}.
+
+    \begin{block}{Définition (MRG d'ordre $k$)}
         \[
-        x_i = (a_1 x_{i-1} + a_2 x_{i-2} + \dots + a_k x_{i-k}) \bmod m.
+        {\red x_i = (a_1 x_{i-1} + a_2 x_{i-2} + \dots + a_k x_{i-k}) \bmod m},
         \]
-        Si $m$ est premier et le polynôme $P(z) = z^k - \sum_{j=1}^k a_j z^{k-j}$ est primitif sur $\mathbb{F}_m$, la période atteint $\rho = m^k - 1$ avec équidistribution en dimension $k$.
+        où l'état à l'instant $i$ est le vecteur $\bm{s}_i = (x_{i-k+1}, \dots, x_i)^\top \in \{0, \dots, m-1\}^k$.
     \end{block}
 
-    \vspace{0.1cm}
-    \begin{block}{La référence en simulation : \texttt{MRG32k3a} (L'Écuyer, 1999)}
-        Combine deux MRG d'ordre $k = 3$ de modules premiers proches de $2^{32}$ :
-        \begin{align*}
-            x_{1,i} &= (1\,403\,580\, x_{1,i-2} - 810\,728\, x_{1,i-3}) \bmod (2^{32} - 209), \\
-            x_{2,i} &= (527\,612\, x_{2,i-1} - 1\,370\,589\, x_{2,i-3}) \bmod (2^{32} - 22\,853), \\
-            z_i &= (x_{1,i} - x_{2,i}) \bmod (2^{32} - 209).
-        \end{align*}
-        \begin{itemize}
-            \item Période $\rho \approx 2^{191} \approx 3{,}1 \times 10^{57}$, excellentes propriétés spectrales jusqu'en dimension $45$.
-            \item Saut rapide par exponentiation matricielle $\bm{s}_{i+\nu} = \bm{A}^\nu \bm{s}_i \bmod m$ : découpage exact en flux de longueur $2^{127}$ et sous-flux de longueur $2^{76}$.
-        \end{itemize}
-    \end{block}
+    \begin{itemize}
+        \item Il y a $m^k - 1$ états non nuls. Si $m$ est premier, la période atteint $\rho = m^k - 1$ si et seulement si le polynôme caractéristique $P(z) = z^k - \sum_{j=1}^k a_j z^{k-j}$ est {\blue primitif} sur le corps fini $\mathbb{F}_m$.
+        \item Sur un cycle complet, tous les $k$-uplets non nuls apparaissent exactement une fois : l'équidistribution est parfaite en dimension $k$.
+    \end{itemize}
 \end{frame}
 
-%------------------------------------------------------------------------------
-% Diapositive 10 : Générateurs sur les bits
-%------------------------------------------------------------------------------
-\begin{frame}[fragile]{Générateurs à opérations sur les bits : xorshift et xoshiro}
-    \texttt{xor} ($\oplus$ = addition dans $\mathbb{F}_2$), décalages et rotations : une instruction processeur chacun.
+\begin{frame}{Exemple : deux MRG d'ordre 2 modulo 5}
+    \small
+    Prenons $m = 5$, $k = 2$ et l'état initial $(x_0, x_1) = (0, 1)$. Il y a $5^2 - 1 = 24$ états non nuls.
+
+    \medskip
+    \textbf{$x_i = (x_{i-1} + 3x_{i-2}) \bmod 5$} :
+    \[
+    0, 1, 1, 4, 2, 4, 0, 2, 2, 3, 4, 3, 0, 4, 4, 1, 3, 1, 0, 3, 3, 2, 1, 2,\ {\color{gray} 0, 1, \dots}
+    \]
+    \begin{itemize}
+        \item La période est $24 = m^k - 1$ : le maximum, bien supérieur au module $m = 5$.
+        \item Chacun des 24 couples non nuls $(x_{i-1}, x_i)$ apparaît une fois et une seule.
+    \end{itemize}
+
+    \medskip
+    \textbf{$x_i = (x_{i-1} + 2x_{i-2}) \bmod 5$} :
+    \[
+    0, 1, 1, 3,\ {\color{gray} 0, 1, 1, 3, \dots}
+    \]
+    \begin{itemize}
+        \item La période n'est que de $4$ : le polynôme $z^2 - z - 2 = (z - 2)(z + 1)$ n'est pas primitif.
+    \end{itemize}
+
+    \medskip
+    Avec $m \approx 2^{32}$ et $k = 3$, la même idée donne des périodes voisines de $2^{96}$.
+\end{frame}
+
+\begin{frame}{\texttt{MRG32k3a} : le générateur de référence en simulation}
+    L'Écuyer (1996, 1999) combine plusieurs MRG de modules premiers distincts, pour obtenir à la fois une implémentation rapide (peu de coefficients non nuls) et une excellente structure. \texttt{MRG32k3a} combine deux MRG d'ordre $3$ :
+    \begin{align*}
+        x_{1,i} &= (1\,403\,580\, x_{1,i-2} - 810\,728\, x_{1,i-3}) \bmod m_1, & m_1 &= 2^{32} - 209, \\
+        x_{2,i} &= (527\,612\, x_{2,i-1} - 1\,370\,589\, x_{2,i-3}) \bmod m_2, & m_2 &= 2^{32} - 22\,853, \\
+        z_i &= (x_{1,i} - x_{2,i}) \bmod m_1.
+    \end{align*}
+    La sortie est
+    \[
+    u_i = \frac{z_i}{m_1 + 1} \ \text{ si } z_i > 0, \qquad u_i = \frac{m_1}{m_1 + 1} \ \text{ si } z_i = 0,
+    \]
+    de sorte que $u_i \in (0,1)$ : ni $0$ ni $1$ ne sont jamais produits.
+
+    \medskip
+    L'état compte six entiers de 32 bits : $(x_{1,i-2}, x_{1,i-1}, x_{1,i})$ et $(x_{2,i-2}, x_{2,i-1}, x_{2,i})$.
+\end{frame}
+
+\begin{frame}{\texttt{MRG32k3a} : un tirage calculé à la main}
+    Partons de l'état où les six composantes valent $12\,345$ (état initial par défaut du paquet).
+    \begin{align*}
+        x_{1,1} &= (1\,403\,580 - 810\,728) \times 12\,345 \bmod m_1 = 3\,023\,790\,853, \\
+        x_{2,1} &= (527\,612 - 1\,370\,589) \times 12\,345 \bmod m_2 = 2\,478\,282\,264, \\
+        z_1 &= (3\,023\,790\,853 - 2\,478\,282\,264) \bmod m_1 = 545\,508\,589, \\
+        u_1 &= 545\,508\,589 \,/\, 4\,294\,967\,088 \approx {\red 0{,}127011}.
+    \end{align*}
+    C'est exactement le premier nombre que renvoie \texttt{rand(next\_stream!(MRG32k3aGen()))}.
+
+    \medskip
+    \begin{itemize}
+        \item Période : $\rho = (m_1^3 - 1)(m_2^3 - 1)/2 \approx 2^{191} \approx 3{,}1 \times 10^{57}$.
+        \item Structure en réseau garantie par le test spectral jusqu'en dimension $45$.
+        \item Coût : quelques multiplications et réductions modulaires par tirage.
+    \end{itemize}
+\end{frame}
+
+\begin{frame}{Le saut rapide}
+    Peut-on calculer $x_{i+\nu}$ sans effectuer les $\nu$ pas intermédiaires ? Oui, dès que la transition est linéaire. Pour un LCG, elle s'écrit comme un produit matrice-vecteur dans $\Z/m\Z$ :
+    \[
+    \begin{pmatrix} x_{i+1} \\ 1 \end{pmatrix} = \bm{M} \begin{pmatrix} x_i \\ 1 \end{pmatrix} \bmod m, \qquad \bm{M} = \begin{pmatrix} a & c \\ 0 & 1 \end{pmatrix},
+    \]
+    d'où
+    \[
+    {\red \begin{pmatrix} x_{i+\nu} \\ 1 \end{pmatrix} = \bm{M}^\nu \begin{pmatrix} x_i \\ 1 \end{pmatrix} \bmod m}.
+    \]
+
+    \begin{itemize}
+        \item L'{\blue exponentiation rapide} (élévations au carré répétées) calcule $\bm{M}^\nu$ en $\mathcal{O}(\log \nu)$ produits de matrices, au lieu de $\nu$ pas.
+        \item Pour un MRG, c'est la même chose avec une matrice $k \times k$ : $\bm{s}_{i+\nu} = \bm{A}^\nu \bm{s}_i \bmod m$.
+        \item Pour $\nu = 2^{127}$, il suffit de $127$ élévations au carré.
+    \end{itemize}
+\end{frame}
+
+\begin{frame}{Le saut rapide : exemple}
+    Reprenons le LCG $x_i = (5x_{i-1} + 3) \bmod 16$ et sautons de $\nu = 11 = 8 + 2 + 1$ pas.
+    \[
+    \bm{M} = \begin{pmatrix} 5 & 3 \\ 0 & 1 \end{pmatrix}, \quad
+    \bm{M}^2 \equiv \begin{pmatrix} 9 & 2 \\ 0 & 1 \end{pmatrix}, \quad
+    \bm{M}^4 \equiv \begin{pmatrix} 1 & 4 \\ 0 & 1 \end{pmatrix}, \quad
+    \bm{M}^8 \equiv \begin{pmatrix} 1 & 8 \\ 0 & 1 \end{pmatrix} \pmod{16}.
+    \]
+    \[
+    \bm{M}^{11} = \bm{M}^8\, \bm{M}^2\, \bm{M} \equiv \begin{pmatrix} 13 & 5 \\ 0 & 1 \end{pmatrix} \pmod{16}
+    \quad \Longrightarrow \quad {\red x_{i+11} = (13\, x_i + 5) \bmod 16}.
+    \]
+
+    \begin{itemize}
+        \item Depuis $x_0 = 0$ : $x_{11} = 5$. C'est bien le douzième terme de $0, 3, 2, 13, 4, 7, 6, 1, 8, 11, 10, 5, \dots$
+        \item Trois élévations au carré et deux produits, au lieu de onze pas.
+        \item Le notebook saute de $\nu = 10^5$ pas dans le LCG $(a, c, m) = (16\,807,\ 12\,345,\ 2^{31} - 1)$ depuis $x_0 = 999$ : 17 élévations au carré donnent $1\,844\,392\,563$, comme les $10^5$ itérations.
+    \end{itemize}
+
+    \medskip
+    \texttt{RandomDataStreams.jl} utilise ce mécanisme pour espacer les flux de \texttt{MRG32k3a} de $2^{127}$ pas.
+\end{frame}
+
+\begin{frame}[fragile]{Générateurs à opérations sur les bits : xorshift}
+    \small
+    Deuxième idée : abandonner l'arithmétique modulo un grand nombre premier. Un processeur exécute en un cycle, sur des mots de 64 bits, le OU exclusif (\texttt{xor}, noté $\oplus$ : l'addition dans $\mathbb{F}_2 = \{0, 1\}$), les décalages (\texttt{<<}, \texttt{>>}) et les rotations.
+
+    Marsaglia (2003) : trois \texttt{xor} avec décalage suffisent pour une période de $2^{64} - 1$.
 \begin{lstlisting}
-function suivant!(g::XorShift64)               # Marsaglia (2003), période 2^64 - 1
+mutable struct XorShift64
+    s::UInt64            # l'état ne doit jamais valoir 0
+end
+function suivant!(g::XorShift64)
     x = g.s
-    x = xor(x, x << 13); x = xor(x, x >> 7); x = xor(x, x << 17)
+    x = xor(x, x << 13)
+    x = xor(x, x >> 7)
+    x = xor(x, x << 17)
     g.s = x
 end
-function suivant!(g::Xoshiro256pp_maison)       # Blackman et Vigna (2018), défaut de Julia
-    sortie = rotl(g.s0 + g.s3, 23) + g.s0        # brouilleur NON linéaire ++
+# 53 bits de poids fort -> flottant uniforme de [0, 1) (mantisse d'un Float64)
+uniforme(x::UInt64) = (x >> 11) * 2.0^-53
+\end{lstlisting}
+    Depuis $s = 88\,172\,645\,463\,325\,252$, les trois premières sorties sont $0{,}474259$, $0{,}164848$, $0{,}187242$.
+\end{frame}
+
+\begin{frame}{Linéarité sur $\mathbb{F}_2$ : une force et un défaut}
+    \small
+    Un décalage et un \texttt{xor} sont des opérations {\blue linéaires} sur $\mathbb{F}_2$. L'état de $p$ bits, vu comme un vecteur binaire, évolue donc par
+    \[
+    {\red \bm{s}_i = \bm{T}\, \bm{s}_{i-1} \pmod 2}, \qquad \bm{T} \in \mathbb{F}_2^{p \times p}.
+    \]
+
+    \textbf{La force.}
+    \begin{itemize}
+        \item Période maximale $2^p - 1$ si le polynôme caractéristique de $\bm{T}$ est primitif.
+        \item Saut rapide, par les puissances de $\bm{T}$.
+    \end{itemize}
+
+    \smallskip
+    \textbf{Le défaut.}
+    \begin{itemize}
+        \item Les bits de sortie vérifient des relations linéaires, que détectent les tests de complexité linéaire.
+        \item Le Mersenne Twister (\texttt{MT19937}, 1998), longtemps générateur par défaut de Python, R et MATLAB, est de ce type : période $2^{19937} - 1$, mais un état de $2{,}5$ Ko et des échecs dans \texttt{BigCrush}.
+    \end{itemize}
+
+    Remède moderne : ajouter à la sortie un {\blue brouilleur} (\emph{scrambler}) non linéaire.
+\end{frame}
+
+\begin{frame}[fragile]{\texttt{Xoshiro256++} : le générateur par défaut de Julia}
+    \small
+    Blackman et Vigna (2018) : un état de $4$ mots de $64$ bits (période $2^{256} - 1$), une transition linéaire sur $\mathbb{F}_2$, et une sortie brouillée par des additions entières, non linéaires sur $\mathbb{F}_2$.
+\begin{lstlisting}[basicstyle=\ttfamily\fontsize{7}{8.1}\selectfont]
+mutable struct Xoshiro256pp_maison
+    s0::UInt64; s1::UInt64; s2::UInt64; s3::UInt64
+end
+rotl(x::UInt64, k) = (x << k) | (x >> (64 - k))
+function suivant!(g::Xoshiro256pp_maison)
+    sortie = rotl(g.s0 + g.s3, 23) + g.s0        # brouilleur non linéaire ++
     t = g.s1 << 17
     g.s2 = xor(g.s2, g.s0); g.s3 = xor(g.s3, g.s1)  # transition linéaire sur F2
     g.s1 = xor(g.s1, g.s2); g.s0 = xor(g.s0, g.s3)
-    g.s2 = xor(g.s2, t); g.s3 = rotl(g.s3, 45)
+    g.s2 = xor(g.s2, t)
+    g.s3 = rotl(g.s3, 45)
     return sortie
 end
-uniforme(x::UInt64) = (x >> 11) * 2.0^-53       # 53 bits de poids fort -> [0, 1)
 \end{lstlisting}
+    Ces douze lignes reproduisent \texttt{Random.Xoshiro} {\red au bit près} : initialisés avec le même état, les deux générateurs donnent les mêmes $10^6$ premiers mots de 64 bits (notebook du chapitre). C'est le générateur de Julia depuis la version 1.7.
+\end{frame}
+
+\begin{frame}{Générateurs à compteur : Philox et Threefry}
+    Tous les générateurs précédents sont {\blue séquentiels} : pour obtenir $u_i$, il faut avoir calculé $s_{i-1}$. Sur un processeur graphique, ou dans une simulation massivement parallèle, cette dépendance est un goulot d'étranglement.
+
+    \medskip
+    Troisième idée (Salmon et al., 2011) : supprimer l'état.
+    \[
+    {\red u_i = g\bigl(b_{\text{clé}}(i)\bigr)},
+    \]
+    où $b_{\text{clé}}$ est une {\blue bijection} sur les mots de 128 bits, paramétrée par une clé, assez « mélangeante » pour que les images de $0, 1, 2, \dots$ passent les tests statistiques.
     \begin{itemize}
-        \item Notre xoshiro256++ de dix lignes reproduit \texttt{Random.Xoshiro} \textbf{au bit près} sur $10^6$ tirages.
-        \item Partie linéaire : période maximale et saut rapide. Brouilleur : efface la structure linéaire que détectent les tests (le Mersenne Twister, sans brouilleur, échoue à \texttt{BigCrush} ; son état fait 2,5 Ko).
+        \item Philox : 10 tours de multiplications entières et de \texttt{xor}. Threefry : des tours d'additions, de rotations et de \texttt{xor}, inspirés du chiffrement Threefish.
+        \item {\blue Aucun état à faire évoluer} : le $i$-ème nombre se calcule directement, en temps constant.
+        \item {\blue Saut trivial} : avancer de $\nu$ pas, c'est ajouter $\nu$ au compteur.
+        \item {\blue Un flux par clé}, et un résultat qui ne dépend pas de l'ordre d'exécution des fils.
     \end{itemize}
 \end{frame}
 
-%------------------------------------------------------------------------------
-% Diapositive 10b : Générateurs à compteur
-%------------------------------------------------------------------------------
-\begin{frame}[fragile]{Générateurs à compteur : Philox et Threefry}
-    \[ u_i = g\bigl(b_{\text{clé}}(i)\bigr), \qquad b_{\text{clé}} \text{ bijection mélangeante sur 128 bits} \]
-    \begin{itemize}
-        \item Pas d'état à faire évoluer : le $i$-ème nombre se calcule directement, par n'importe quel fil ou cœur de GPU ; saut = addition au compteur ; un flux par clé.
-    \end{itemize}
+\begin{frame}[fragile]{Générateurs à compteur : un calcul parallèle reproductible}
+    \small
+    \texttt{RandomDataStreams.jl} fournit la bijection \texttt{philox4x32\_10} : un compteur et une clé donnent un bloc de quatre mots de 32 bits.
 \begin{lstlisting}
+using RandomDataStreams, Base.Threads
 function philox_uniforme(i::Integer, cle::NTuple{2,UInt32})
     ctr = (UInt32(i & 0xffffffff), UInt32(i >> 32), 0x00000000, 0x00000000)
-    bloc = RandomDataStreams.philox4x32_10(ctr, cle)    # 10 tours de mult. et xor
+    bloc = RandomDataStreams.philox4x32_10(ctr, cle)    # 4 mots de 32 bits
     return ((UInt64(bloc[1]) << 32 | bloc[2]) >> 11) * 2.0^-53
 end
+cle = (0x00c0ffee, 0x0badcafe)
+N = 10^6
+seq = [philox_uniforme(i, cle) for i in 1:N]
 par = zeros(N)
-@threads for i in 1:N
-    par[i] = philox_uniforme(i, cle)    # identique au calcul séquentiel, quel que soit l'ordre
+@threads for i in 1:N               # n'importe quel ordre, n'importe quel fil
+    par[i] = philox_uniforme(i, cle)
 end
+println(seq == par)                 # true, quel que soit le nombre de fils
 \end{lstlisting}
+    Le nombre de rang $i$ ne dépend que de $i$ et de la clé : ici $u_1 \approx 0{,}6744$ et $u_{10^{12}} \approx 0{,}5559$, obtenus sans calculer aucun des nombres intermédiaires.
+\end{frame}
+
+\begin{frame}[fragile]{Combien coûte un tirage ?}
+    \small
     \begin{center}
+    \begin{tikzpicture}
+        \begin{axis}[xbar, width=10.5cm, height=3.8cm, xmin=0, xmax=7.2, ymin=0.4, ymax=5.6,
+            xlabel={nanosecondes par tirage}, bar width=7pt,
+            ytick={1,2,3,4,5},
+            yticklabels={{Philox4x32-10 (RDS)},{MRG32k3a (RDS)},{Xoshiro256++ (RDS)},{Xoshiro256++ (Julia)},{Mersenne Twister}},
+            nodes near coords, nodes near coords style={font=\scriptsize, /pgf/number format/use comma, /pgf/number format/fixed, /pgf/number format/precision=1},
+            tick label style={font=\scriptsize}, label style={font=\footnotesize}]
+            \addplot[fill=bleuUni!60, draw=bleuUni] coordinates {(6.1,1) (3.2,2) (0.9,3) (0.9,4) (0.7,5)};
+        \end{axis}
+    \end{tikzpicture}
+    \end{center}
+    {\footnotesize Mesures des notes : portable récent, Julia 1.13, \texttt{rand(rng)} en boucle ; RDS = \texttt{RandomDataStreams.jl}. Ordres de grandeur seulement.}
+
+    \begin{itemize}
+        \item \texttt{MRG32k3a} est trois à quatre fois plus lent que \texttt{Xoshiro256++}.
+        \item Ce coût est négligeable en simulation à événements discrets, où chaque événement coûte des centaines de nanosecondes.
+        \item Ses flux et sous-flux bien étudiés en font le standard de la littérature en simulation, et le générateur du cours.
+    \end{itemize}
+\end{frame}
+
+\begin{frame}{Comparaison des principaux générateurs}
     \footnotesize
-    \begin{tabular}{lccccc}
+    \begin{center}
+    \setlength{\tabcolsep}{3pt}
+    \begin{tabular}{l l c c l}
         \toprule
-        & MT19937 & Xoshiro (Julia) & Xoshiro256++ (RDS) & MRG32k3a & Philox \\
+        Générateur & Famille & État & Période & Verdict \\
         \midrule
-        ns par tirage (ordre de grandeur) & 0,7 & 0,9 & 0,9 & 3,2 & 6,1 \\
+        \texttt{RANDU} & MLCG & 32 bits & $2^{29}$ & 15 plans en dimension 3 \\
+        Park-Miller & MLCG & 32 bits & $2^{31} - 2$ & échoue à \texttt{SmallCrush} \\
+        \texttt{MRG32k3a} & MRG combiné & 192 bits & $\approx 2^{191}$ & passe \texttt{BigCrush} ; flux et sous-flux \\
+        \texttt{MT19937} & $\mathbb{F}_2$-linéaire & 19\,968 bits & $2^{19937} - 1$ & état massif ; échecs dans \texttt{BigCrush} \\
+        \texttt{Xoshiro256++} & $\mathbb{F}_2$ + brouilleur & 256 bits & $2^{256} - 1$ & passe \texttt{BigCrush} \\
+        \texttt{Philox4x32-10} & à compteur & 128 + 64 bits & $2^{128}$ par clé & parallèle ; passe \texttt{BigCrush} \\
         \bottomrule
     \end{tabular}
     \end{center}
+
+    \small
+    \begin{itemize}
+        \item \texttt{RANDU} est à proscrire ; Park-Miller est obsolète (période trop courte). \texttt{MRG32k3a} est le générateur du cours.
+        \item Les échecs de \texttt{MT19937} concernent les tests de complexité linéaire. \texttt{Xoshiro256++} est le générateur par défaut de Julia ; Philox, sans état, convient aussi aux GPU.
+        \item Ces verdicts viennent de tests statistiques. Que mesurent-ils, et comment les lire ?
+    \end{itemize}
 \end{frame}
 
 %==============================================================================
 \section[Tests statistiques]{Tests statistiques empiriques d'uniformité et d'indépendance}
 %==============================================================================
 
-%------------------------------------------------------------------------------
-% Diapositive 11 : Tests d'uniformité (Chi2 et Kolmogorov-Smirnov)
-%------------------------------------------------------------------------------
-\begin{frame}[shrink=8]{Tests statistiques d'uniformité : $\chi^2$ et Kolmogorov-Smirnov}
-    On teste l'hypothèse nulle $H_0 : U_1, \dots, U_n \stackrel{\text{i.i.d.}}{\sim} \mathcal{U}(0,1)$.
+\begin{frame}{Tester un générateur : le principe}
+    Une longue période et une bonne structure théorique ne dispensent pas de tests empiriques. Tous testent l'hypothèse nulle
+    \[
+    {\red H_0 : U_1, U_2, \dots, U_n \ \text{i.i.d.} \sim \mathcal{U}(0,1)}.
+    \]
 
-    \begin{columns}[T]
-        \begin{column}{0.48\textwidth}
-            \begin{block}{1. Test du $\chi^2$ de Pearson}
-                Découpage de $[0,1)$ en $k$ classes égales de probabilité $1/k$ ($E_j = n/k \ge 5$) :
-                \[
-                X^2 = \sum_{j=1}^k \frac{(O_j - n/k)^2}{n/k} \underset{n\to\infty}{\stackrel{d}{\longrightarrow}} \chi^2_{k-1}.
-                \]
-                \begin{itemize}
-                    \item S'étend en dimension $d$ (\textbf{test sériel}) en découpant $[0,1)^d$ en $k^d$ hypercubes sur les $d$-uplets non chevauchants ($\chi^2_{k^d - 1}$).
-                \end{itemize}
-            \end{block}
+    \begin{itemize}
+        \item On calcule une {\blue statistique de test} $T = T(U_1, \dots, U_n)$ dont la loi sous $H_0$ est connue, exactement ou asymptotiquement.
+        \item On en déduit la {\blue valeur-$p$} : $p = \Prob_{H_0}(T \ge t_{\text{obs}})$.
+        \item On rejette $H_0$ si $p$ est très proche de $0$ (par exemple $p < 10^{-4}$), ou très proche de $1$ ($1 - p < 10^{-4}$) : une suite « trop parfaite » est tout aussi suspecte.
+    \end{itemize}
+
+    \medskip
+    Pourquoi des seuils aussi sévères ? Parce que l'on peut produire autant de nombres que l'on veut : un vrai défaut donne une valeur-$p$ qui s'effondre quand $n$ grandit, alors qu'un générateur sain donne des valeurs-$p$ elles-mêmes uniformes sur $(0,1)$.
+\end{frame}
+
+\begin{frame}{Uniformité : le test du $\chi^2$ de Pearson}
+    On découpe $[0,1)$ en $k$ classes de même longueur $I_j = [(j-1)/k,\ j/k)$, et l'on compte l'{\blue effectif observé} $O_j$ de chaque classe.
+
+    \medskip
+    Sous $H_0$, $(O_1, \dots, O_k)$ suit une loi multinomiale de paramètres $(n;\, 1/k, \dots, 1/k)$ : l'{\blue effectif espéré} est $E_j = n/k$. La statistique de Pearson
+    \[
+    {\red X^2 = \sum_{j=1}^k \frac{(O_j - E_j)^2}{E_j} = \frac{k}{n} \sum_{j=1}^k \Bigl( O_j - \frac{n}{k} \Bigr)^2}
+    \]
+    converge en loi vers une $\chi^2_{k-1}$ quand $n \to \infty$.
+
+    \begin{itemize}
+        \item En pratique, l'approximation est valable dès que $E_j = n/k \ge 5$.
+        \item On rejette $H_0$ au seuil $\alpha$ si $X^2 > \chi^2_{k-1,\,1-\alpha}$.
+        \item Le test dépend du découpage en classes, choisi arbitrairement.
+    \end{itemize}
+\end{frame}
+
+\begin{frame}[fragile]{Test du $\chi^2$ : un exemple}
+    \small
+    Les $n = 100$ premiers nombres du premier flux de \texttt{MRG32k3aGen(2026)}, en $k = 10$ classes ($E_j = 10$).
+
+    \begin{columns}[c]
+        \begin{column}{0.5\textwidth}
+            \centering
+            \begin{tikzpicture}
+                \begin{axis}[ybar, width=6.6cm, height=4.4cm, ymin=0, ymax=18, xmin=0.3, xmax=10.7,
+                    xlabel={classe $j$}, ylabel={effectif $O_j$}, bar width=8pt, xtick={1,...,10},
+                    nodes near coords, nodes near coords style={font=\tiny},
+                    tick label style={font=\scriptsize}, label style={font=\footnotesize}]
+                    \addplot[fill=bleuUni!60, draw=bleuUni] coordinates {(1,7) (2,10) (3,16) (4,4) (5,7) (6,11) (7,14) (8,14) (9,2) (10,15)};
+                    \draw[briqueChaine, thick, dashed] (axis cs:0.3,10) -- (axis cs:10.7,10);
+                \end{axis}
+            \end{tikzpicture}
         \end{column}
         \begin{column}{0.48\textwidth}
-            \begin{block}{2. Test de Kolmogorov-Smirnov (KS)}
-                Compare la répartition empirique $F_n(u)$ à $F(u) = u$ sans aucun découpage en classes :
-                \[
-                D_n = \sup_{u \in [0,1]} |F_n(u) - u| = \max(D_n^+, D_n^-),
-                \]
-                où, sur l'échantillon trié $U_{(1)} \le \dots \le U_{(n)}$ :
-                \[
-                \resizebox{\linewidth}{!}{$\displaystyle D_n^+ = \max_{1 \le i \le n}\!\left(\frac{i}{n} - U_{(i)}\right), \; D_n^- = \max_{1 \le i \le n}\!\left(U_{(i)} - \frac{i-1}{n}\right).$}
-                \]
-            \end{block}
+            \[
+            X^2 = \frac{1}{10} \sum_{j=1}^{10} (O_j - 10)^2 = \frac{212}{10} = {\red 21{,}2}.
+            \]
+            Loi de référence : $\chi^2_9$, dont le quantile d'ordre $0{,}95$ vaut $16{,}92$.
+
+            \medskip
+            Valeur-$p$ : $\Prob(\chi^2_9 \ge 21{,}2) \approx 0{,}012$.
         \end{column}
     \end{columns}
+
+    \medskip
+    Faut-il rejeter \texttt{MRG32k3a} ? Non. Au seuil de $5\,\%$, un générateur parfait est rejeté une fois sur vingt, et $0{,}012$ est très loin de $10^{-4}$. Un seul test sur $100$ nombres ne prouve rien ; il faut regarder comment se comportent les valeurs-$p$ quand on recommence.
 \end{frame}
 
-%------------------------------------------------------------------------------
-% Diapositive 12 : Tests d'indépendance et batteries TestU01
-%------------------------------------------------------------------------------
-\begin{frame}[shrink=10]{Tests d'indépendance sérielle et batteries \texttt{TestU01}}
-    \begin{columns}[T]
-        \begin{column}{0.49\textwidth}
-            \begin{block}{Test des courses (\emph{Runs up and down})}
-                Soit $R$ le nombre de séquences monotones dans $(U_1, \dots, U_n)$. Sous $H_0$ ($n \ge 20$) :
-                \[
-                \E[R] = \frac{2n - 1}{3}, \qquad \Var(R) = \frac{16n - 29}{90},
-                \]
-                et $Z = \frac{R - \E[R]}{\sqrt{\Var(R)}} \xrightarrow{d} \mathcal{N}(0,1)$.
-            \end{block}
+\begin{frame}{Tests à deux niveaux}
+    \small
+    Sous $H_0$, la valeur-$p$ d'un test continu suit elle-même une loi $\mathcal{U}(0,1)$. D'où l'idée d'un {\blue test à deux niveaux} :
+    \begin{itemize}
+        \item on exécute le test de base $N$ fois, sur $N$ segments disjoints de longueur $n$ ;
+        \item on teste si les valeurs-$p$ obtenues, $p_1, \dots, p_N$, sont distribuées selon $\mathcal{U}(0,1)$.
+    \end{itemize}
 
-            \begin{block}{Test d'autocorrélation au délai $\ell$}
-                Sur $M + 1$ paires séparées par un pas $\ell$ :
-                \[
-                \hat{\rho}_\ell = \frac{1}{M+1} \sum_{k=0}^M U_{1+k\ell} U_{1+(k+1)\ell} - 0{,}25,
-                \]
-                de variance $\sigma_{\hat{\rho}}^2 = \frac{13M + 7}{144(M+1)^2}$ sous $H_0$.
-            \end{block}
-        \end{column}
-        \begin{column}{0.47\textwidth}
-            \begin{alertblock}{Batteries \texttt{TestU01} (L'Écuyer \& Simard)}
-                Les tests élémentaires ne détectent pas les structures algébriques fines en haute dimension. \texttt{TestU01} regroupe :
-                \begin{itemize}
-                    \item \textbf{\texttt{SmallCrush}} : 10 tests rapides (~15 s) ;
-                    \item \textbf{\texttt{Crush}} : 96 tests (~1 h) ;
-                    \item \textbf{\texttt{BigCrush}} : 106 tests consommant $2^{38}$ nombres (espacements d'anniversaires, collisions, rang binaire, complexité linéaire).
-                \end{itemize}
-                \textbf{Règle d'or :} n'utiliser en simulation que des générateurs qui passent \texttt{BigCrush} (\texttt{Xoshiro256++}, \texttt{MRG32k3a}).
-            \end{alertblock}
-        \end{column}
-    \end{columns}
-\end{frame}
-
-%------------------------------------------------------------------------------
-% Diapositive 13 : Implémentation des tests en Julia (fragile)
-%------------------------------------------------------------------------------
-\begin{frame}[fragile,shrink=6]{Implémentation des tests d'uniformité et d'autocorrélation en Julia}
-\begin{lstlisting}
-using Random, Distributions, Printf, RandomDataStreams
-
-function test_chi2_uniformite(u::Vector{Float64}, k::Int=100)
-    n = length(u)
-    obs = zeros(Int, k)
-    for x in u
-        obs[min(k, floor(Int, x * k) + 1)] += 1
-    end
-    att = n / k
-    stat = sum((o - att)^2 / att for o in obs)
-    return stat, ccdf(Chisq(k - 1), stat)
-end
-
-function test_autocorrelation(u::Vector{Float64}, ell::Int=1)
-    M = div(length(u) - 1, ell) - 1
-    rho_hat = sum(u[1 + k*ell] * u[1 + (k+1)*ell] for k in 0:M) / (M + 1) - 0.25
-    z = rho_hat / sqrt((13 * M + 7) / (144.0 * (M + 1)^2))
-    return z, 2.0 * ccdf(Normal(0.0, 1.0), abs(z))
-end
-
-rng = next_stream!(MRG32k3aGen(2026))      # MRG32k3a (RandomDataStreams.jl)
-ech = [rand(rng) for _ in 1:100_000]
-chi2_val, p_chi2 = test_chi2_uniformite(ech, 100)
-z_val, p_auto    = test_autocorrelation(ech, 1)
-@printf("MRG32k3a : Chi2 = %.2f (p = %.3f), Z_auto = %.2f (p = %.3f)\n",
-        chi2_val, p_chi2, z_val, p_auto)
-\end{lstlisting}
-\end{frame}
-
-%------------------------------------------------------------------------------
-% Diapositive 13 bis : un test 3D démasque RANDU
-%------------------------------------------------------------------------------
-\begin{frame}[fragile]{Un test sériel en dimension 3 démasque \texttt{RANDU}}
-\begin{lstlisting}
-# Khi-deux sur d^3 cellules avec des triplets disjoints (u1,u2,u3), (u4,u5,u6), ...
-function test_seriel_3d(u::Vector{Float64}, d::Int=20)
-    t = div(length(u), 3)
-    obs = zeros(Int, d, d, d)
-    for j in 0:t-1
-        i1, i2, i3 = (min(d, floor(Int, u[3j + q] * d) + 1) for q in 1:3)
-        obs[i1, i2, i3] += 1
-    end
-    att = t / d^3
-    stat = sum((o - att)^2 / att for o in obs)
-    return stat, ccdf(Chisq(d^3 - 1), stat)
-end
-\end{lstlisting}
-    \vspace{-0.1cm}
+    \medskip
+    \textbf{Suite de l'exemple.} Les $N = 20$ premiers blocs de $n = 100$ nombres du même flux donnent
     \begin{center}
     \footnotesize
-    \begin{tabular}{lccc}
+    \begin{tabular}{*{10}{c}}
         \toprule
-        $n = 3 \cdot 10^6$ & $\chi^2$ 1D ($p$) & autocorr.\ ($p$) & sériel 3D, $20^3$ cellules ($p$) \\
-        \midrule
-        \texttt{MRG32k3a} & $0{,}19$ & $0{,}98$ & $0{,}23$ \\
-        \texttt{RANDU} & $0{,}64$ & $0{,}86$ & \textcolor{briqueChaine}{$\approx 0$} ($\chi^2 = 730\,067$) \\
+        {\red 0,012} & 0,798 & 0,720 & 0,237 & 0,010 & 0,554 & 0,514 & 0,554 & 0,637 & 0,679 \\
+        0,911 & 0,437 & 0,172 & 0,779 & 0,154 & 0,679 & 0,076 & 0,936 & 0,145 & 0,437 \\
         \bottomrule
     \end{tabular}
     \end{center}
-    \begin{alertblock}{Leçon}
-        \texttt{RANDU} passe les tests 1D, mais ses 15 plans (espacés de $0{,}092 >$ diagonale d'une cellule $\approx 0{,}087$) laissent des cellules vides : un test ne voit que les défauts qu'il regarde.
-    \end{alertblock}
+    \begin{itemize}
+        \item Deux valeurs sur vingt sont inférieures à $0{,}05$ ; on en attend une en moyenne.
+        \item Le test de Kolmogorov-Smirnov (diapositive suivante) appliqué à ces 20 valeurs donne $D_{20} = 0{,}128$, loin du seuil de rejet : rien à signaler.
+        \item Sur $n = 3 \times 10^6$ nombres et $100$ classes, le même générateur donne $p = 0{,}19$.
+    \end{itemize}
+\end{frame}
+
+\begin{frame}{Uniformité : le test de Kolmogorov-Smirnov}
+    \small
+    Ce test ne demande aucun découpage en classes. Il compare la {\blue fonction de répartition empirique}
+    \[
+    F_n(u) = \frac{1}{n} \sum_{i=1}^n \ind_{\{U_i \le u\}}
+    \]
+    à la fonction de répartition théorique $F(u) = u$, par la distance uniforme
+    \[
+    {\red D_n = \sup_{u \in [0,1]} |F_n(u) - u| = \max(D_n^+, D_n^-)}.
+    \]
+    Avec l'échantillon trié $U_{(1)} \le U_{(2)} \le \dots \le U_{(n)}$, les deux écarts se calculent exactement :
+    \[
+    D_n^+ = \max_{1 \le i \le n} \Bigl( \frac{i}{n} - U_{(i)} \Bigr), \qquad D_n^- = \max_{1 \le i \le n} \Bigl( U_{(i)} - \frac{i-1}{n} \Bigr).
+    \]
+    Sous $H_0$, $\sqrt{n}\, D_n$ converge vers la loi de Kolmogorov. Dès $n \ge 10$, on compare la statistique corrigée de Stephens $(\sqrt{n} + 0{,}12 + 0{,}11/\sqrt{n})\, D_n$ au seuil $1{,}358$ pour $\alpha = 0{,}05$.
+\end{frame}
+
+\begin{frame}[fragile]{Test de Kolmogorov-Smirnov : un exemple}
+    Les $n = 10$ premiers nombres du même flux, triés :
+    {\footnotesize
+    \[
+    0{,}0033 \quad 0{,}2268 \quad 0{,}2812 \quad 0{,}3336 \quad 0{,}3964 \quad 0{,}4004 \quad 0{,}5521 \quad 0{,}9336 \quad 0{,}9794 \quad 0{,}9832
+    \]}
+
+    \vspace{-0.3cm}
+    \begin{columns}[c]
+        \begin{column}{0.48\textwidth}
+            \centering
+            \begin{tikzpicture}
+                \begin{axis}[width=6.6cm, height=5.2cm, xmin=0, xmax=1, ymin=0, ymax=1,
+                    xlabel={$u$}, xtick={0,0.5,1}, ytick={0,0.5,1},
+                    tick label style={font=\scriptsize}, label style={font=\footnotesize},
+                    xlabel style={yshift=6pt},
+                    legend style={font=\scriptsize, at={(0.03,0.97)}, anchor=north west, draw=none, fill=none}]
+                    \addplot[bleuUni, thick, const plot] coordinates {(0,0) (0.0033,0.1) (0.2268,0.2) (0.2812,0.3) (0.3336,0.4) (0.3964,0.5) (0.4004,0.6) (0.5521,0.7) (0.9336,0.8) (0.9794,0.9) (0.9832,1) (1,1)};
+                    \addlegendentry{$F_n(u)$}
+                    \addplot[black, dashed] coordinates {(0,0) (1,1)};
+                    \addlegendentry{$F(u) = u$}
+                    \draw[briqueChaine, very thick] (axis cs:0.9336,0.7) -- (axis cs:0.9336,0.9336);
+                    \node[briqueChaine, font=\scriptsize, anchor=east] at (axis cs:0.92,0.77) {$D_n^-$};
+                    \draw[vertCode, very thick] (axis cs:0.4004,0.4004) -- (axis cs:0.4004,0.6);
+                    \node[vertCode, font=\scriptsize, anchor=east] at (axis cs:0.39,0.56) {$D_n^+$};
+                \end{axis}
+            \end{tikzpicture}
+        \end{column}
+        \begin{column}{0.5\textwidth}
+            \begin{itemize}
+                \item $D_n^+ = \dfrac{6}{10} - U_{(6)} = 0{,}6 - 0{,}4004 = 0{,}1996$.
+                \item $D_n^- = U_{(8)} - \dfrac{7}{10} = 0{,}9336 - 0{,}7 = 0{,}2336$.
+                \item $D_n = {\red 0{,}2336}$.
+                \item Statistique de Stephens : $(\sqrt{10} + 0{,}12 + 0{,}11/\sqrt{10}) \times 0{,}2336 \approx 0{,}775 < 1{,}358$.
+            \end{itemize}
+            On ne rejette pas $H_0$.
+        \end{column}
+    \end{columns}
+\end{frame}
+
+\begin{frame}{L'uniformité ne suffit pas}
+    \small
+    Un générateur peut être parfaitement uniforme en dimension $1$ et violer grossièrement l'indépendance. Exemple : la suite
+    \[
+    u_i = \frac{i \bmod m}{m}
+    \]
+    a un $\chi^2$ quasi nul, alors qu'elle est monotone et entièrement prévisible. Il faut donc aussi tester l'{\blue indépendance}.
+
+    \medskip
+    \textbf{Test sériel en dimension $d$.}
+    \begin{itemize}
+        \item On regroupe la suite en vecteurs {\red non chevauchants} $\bm{V}_r = (U_{(r-1)d+1}, \dots, U_{rd})^\top \in [0,1)^d$.
+        \item On découpe chaque axe en $k$ intervalles égaux : $k^d$ hypercubes, chacun de probabilité $1/k^d$.
+        \item Sous $H_0$, les effectifs des cellules suivent une loi multinomiale, et la statistique du $\chi^2$ associée suit asymptotiquement une loi $\chi^2_{k^d - 1}$.
+    \end{itemize}
+
+    \medskip
+    C'est le test du $\chi^2$, appliqué aux $d$-uplets : il voit les défauts de structure en dimension $d$.
+\end{frame}
+
+\begin{frame}[fragile]{Indépendance : le test des courses}
+    Une {\blue course} croissante (\emph{run up}) ou décroissante (\emph{run down}) est un segment maximal de valeurs consécutives qui varient de façon monotone. Soit $R$ le nombre total de courses dans $(U_1, \dots, U_n)$. Sous $H_0$, pour $n \ge 20$, $R$ est approximativement normale, avec
+    \[
+    {\red \E_{H_0}[R] = \frac{2n - 1}{3}, \qquad \Var_{H_0}(R) = \frac{16n - 29}{90}}.
+    \]
+
+    \vspace{-0.2cm}
+    \begin{columns}[c]
+        \begin{column}{0.55\textwidth}
+            \centering
+            \begin{tikzpicture}
+                \begin{axis}[width=8cm, height=3.9cm, xmin=0.5, xmax=20.5, ymin=0, ymax=1.05,
+                    xlabel={$i$}, ylabel={$u_i$}, xtick={1,5,10,15,20}, ytick={0,0.5,1},
+                    tick label style={font=\scriptsize}, label style={font=\footnotesize}, xlabel style={yshift=6pt}]
+                    \addplot[bleuUni, thick, mark=*, mark size=1.2pt] coordinates {(1,0.9336) (2,0.0033) (3,0.3336) (4,0.2812) (5,0.5521) (6,0.2268) (7,0.3964) (8,0.4004) (9,0.9832) (10,0.9794) (11,0.1938) (12,0.6666) (13,0.7688) (14,0.9654) (15,0.6500) (16,0.6819) (17,0.6460) (18,0.7078) (19,0.2167) (20,0.0043)};
+                \end{axis}
+            \end{tikzpicture}
+        \end{column}
+        \begin{column}{0.44\textwidth}
+            \footnotesize
+            Les $n = 20$ premiers nombres du flux : sens de variation
+            \[
+            {-}\ {+}\ {-}\ {+}\ {-}\ {+}{+}{+}\ {-}{-}\ {+}{+}{+}\ {-}\ {+}\ {-}\ {+}\ {-}{-}
+            \]
+            soit $R = 13$ courses.
+
+            \smallskip
+            $\E_{H_0}[R] = 39/3 = 13$, \ $\Var_{H_0}(R) = 291/90 \approx 3{,}23$,
+            d'où $Z = 0$ : aucune anomalie.
+        \end{column}
+    \end{columns}
+
+    \smallskip
+    Trop peu de courses : la suite a des tendances. Trop de courses : elle oscille trop régulièrement.
+\end{frame}
+
+\begin{frame}{Indépendance : le test d'autocorrélation}
+    Pour détecter une dépendance linéaire entre des tirages séparés par un {\blue délai} (\emph{lag}) $\ell \ge 1$, à partir de l'indice $i_0$ : soit $M$ le plus grand entier tel que $i_0 + (M+1)\ell \le n$, et
+    \[
+    {\red \hat{\rho}_{i_0, \ell} = \frac{1}{M+1} \sum_{k=0}^{M} U_{i_0 + k\ell}\, U_{i_0 + (k+1)\ell} - 0{,}25}.
+    \]
+
+    \begin{itemize}
+        \item Sous $H_0$, $\E[U_a U_b] = \E[U_a]\, \E[U_b] = 1/4$ pour $a \ne b$, donc $\E_{H_0}[\hat{\rho}_{i_0,\ell}] = 0$.
+        \item Deux produits voisins partagent un facteur : ils sont corrélés, et l'on obtient
+        \[
+        \sigma_{\hat{\rho}}^2 = \Var_{H_0}(\hat{\rho}_{i_0,\ell}) = \frac{13M + 7}{144\,(M+1)^2}, \qquad Z_\ell = \frac{\hat{\rho}_{i_0,\ell}}{\sigma_{\hat{\rho}}} \ \xrightarrow{\ d\ }\ \mathcal{N}(0,1).
+        \]
+    \end{itemize}
+
+    \medskip
+    \textbf{Exemple} ($n = 100$ nombres du même flux, $i_0 = 1$, $\ell = 1$, donc $M = 98$) : $\hat{\rho} = 0{,}0376$, $\sigma_{\hat{\rho}} = 0{,}0301$, d'où $Z_1 = 1{,}25$ et $p = 0{,}21$. Rien à signaler.
+\end{frame}
+
+\begin{frame}[fragile]{Le test sériel en dimension 3, en Julia}
+    \small
+    Le cube $[0,1)^3$ est découpé en $d^3$ cellules ; on y range les triplets disjoints $(u_1, u_2, u_3)$, $(u_4, u_5, u_6)$, \dots
+\begin{lstlisting}[basicstyle=\ttfamily\fontsize{7}{8.1}\selectfont]
+function test_seriel_3d(u::Vector{Float64}, d::Int=20)
+    t = div(length(u), 3)
+    effectifs = zeros(Int, d, d, d)
+    for j in 0:t-1
+        i1, i2, i3 = (min(d, floor(Int, u[3j + q] * d) + 1) for q in 1:3)
+        effectifs[i1, i2, i3] += 1
+    end
+    attendu = t / d^3
+    stat_chi2 = sum((o - attendu)^2 / attendu for o in effectifs)
+    return stat_chi2, ccdf(Chisq(d^3 - 1), stat_chi2)
+end
+\end{lstlisting}
+    \begin{itemize}
+        \item Avec $d = 20$ : $8\,000$ cellules. Pour $n = 3 \times 10^6$ nombres, $10^6$ triplets, soit $125$ par cellule en moyenne.
+        \item \texttt{ccdf(Chisq(...), x)}, de \texttt{Distributions.jl}, est la valeur-$p$ : $\Prob(\chi^2_{d^3 - 1} \ge x)$. Les tests du $\chi^2$ en dimension 1 et d'autocorrélation s'écrivent de même (notes, notebook).
+    \end{itemize}
+\end{frame}
+
+\begin{frame}{\texttt{MRG32k3a} contre \texttt{RANDU}}
+    \small
+    Trois tests sur $n = 3 \times 10^6$ nombres : $\chi^2$ en dimension 1 ($100$ classes), autocorrélation au délai $1$, test sériel en dimension 3 ($20^3$ cellules).
+
+    \begin{center}
+    \begin{tabular}{lccc}
+        \toprule
+        & $\chi^2$ 1D : $p$ & Autocorrélation : $p$ & Sériel 3D : $X^2$ ($p$) \\
+        \midrule
+        \texttt{MRG32k3a} & $0{,}191$ & $0{,}983$ & $8\,092$ \ ($0{,}23$) \\
+        \texttt{RANDU} & $0{,}641$ & $0{,}855$ & {\red $730\,067$ \ ($\approx 0$)} \\
+        \bottomrule
+    \end{tabular}
+    \end{center}
+
+    \begin{itemize}
+        \item \texttt{RANDU} passe sans difficulté les deux tests unidimensionnels : ses sorties sont bien uniformes une à une, et presque non corrélées au délai $1$.
+        \item Il est rejeté massivement en dimension 3. Sous $H_0$, $X^2$ vaut environ $7\,999 \pm 126$.
+        \item Explication : les 15 plans sont espacés de $0{,}092$, plus que la diagonale d'une cellule ($0{,}05\sqrt{3} \approx 0{,}087$). Des cellules entières tombent entre deux plans : $2\,000$ des $8\,000$ cellules ne reçoivent aucun point.
+    \end{itemize}
+
+    \medskip
+    {\red Un test ne détecte que les défauts qu'il regarde.} D'où l'intérêt des batteries de tests.
+\end{frame}
+
+\begin{frame}{Les batteries \texttt{TestU01}}
+    \small
+    Les tests classiques ne détectent que des défauts grossiers. L'Écuyer et Simard (2007) ont rassemblé dans la bibliothèque {\blue \texttt{TestU01}} les tests les plus puissants connus : espacements d'anniversaires, collisions, rang de matrices binaires, complexité linéaire, marches aléatoires.
+
+    \medskip
+    Trois batteries de difficulté croissante :
+    \begin{center}
+    \begin{tabular}{lcl}
+        \toprule
+        Batterie & Tests & Durée approximative \\
+        \midrule
+        \texttt{SmallCrush} & 10 & 15 secondes \\
+        \texttt{Crush} & 96 & 1 heure \\
+        \texttt{BigCrush} & 106 & 4 à 8 heures, près de $2^{38}$ nombres \\
+        \bottomrule
+    \end{tabular}
+    \end{center}
+
+    \begin{itemize}
+        \item \texttt{SmallCrush} élimine immédiatement les LCG classiques et les générateurs jouets.
+        \item \texttt{BigCrush} est le juge de paix actuel : \texttt{MRG32k3a} et \texttt{Xoshiro256++} le passent haut la main.
+        \item Règle pratique : en simulation, n'utiliser que des générateurs qui passent \texttt{BigCrush}.
+    \end{itemize}
 \end{frame}
 
 %==============================================================================
 \section[Flux et sous-flux]{Flux et sous-flux avec \texttt{RandomDataStreams.jl}}
 %==============================================================================
 
-%------------------------------------------------------------------------------
-% Diapositive 14 : Pourquoi éviter le générateur global unique ?
-%------------------------------------------------------------------------------
-\begin{frame}{Le piège du générateur global unique en simulation à événements discrets}
-    Pourquoi est-il \textbf{fortement déconseillé} d'appeler \texttt{rand()} sur un générateur unique partagé dans \texttt{ConcurrentSim.jl} ?
+\begin{frame}{Le piège du générateur global unique}
+    \small
+    Appeler \texttt{rand()} sans générateur explicite utilise le générateur global de la tâche. Supposons que les arrivées et les services puisent ainsi dans une même suite $u_1, u_2, \dots$, la durée de service étant tirée au début du service. Les clients 2 et 3, et eux seuls, arrivent pendant le service du client 1.
 
-    \vspace{0.2cm}
-    \begin{alertblock}{1. Couplage stochastique accidentel entre processus}
-        Dans un simulateur à événements discrets, l'ordre d'exécution des événements dépend des paramètres du système :
-        \begin{itemize}
-            \item Si l'on passe de $c = 2$ à $c = 3$ serveurs, un client entre en service plus tôt et tire sa durée de service dans le RNG global \emph{avant} l'arrivée du client suivant ;
-            \item Cela décale tous les tirages suivants : \textbf{les instants d'arrivée des clients changent alors que le processus d'arrivée n'a pas été modifié !}
-        \end{itemize}
-    \end{alertblock}
-
-    \begin{block}{2. Synchronisation pour la réduction de variance (CRN, Chapitre 13)}
-        Comparer deux configurations avec les \emph{mêmes} aléas exige d'attribuer \textbf{un flux (\emph{stream}) disjoint par source logique d'aléa} (un pour les arrivées, un pour le service, un pour la patience).
-    \end{block}
-\end{frame}
-
-%------------------------------------------------------------------------------
-% Diapositive 14 bis : germes multiples vs flux de RandomDataStreams.jl
-%------------------------------------------------------------------------------
-\begin{frame}{Germes multiples ou vrais flux ? Le paquet \texttt{RandomDataStreams.jl}}
-    \begin{alertblock}{À éviter : \texttt{Xoshiro(germe + 10\_000*r + k)}}
-        Rien ne garantit que deux suites issues de germes voisins ne se chevauchent pas ou ne sont pas corrélées (risque infime, mais non nul), et \texttt{Random} n'offre aucune interface publique de flux ni de saut.
-    \end{alertblock}
-    \begin{block}{Solution : découper la période d'\emph{un seul} générateur par saut rapide}
-        \texttt{RandomDataStreams.jl} implémente l'architecture de L'Écuyer et al.\ (2002) : \texttt{MRG32k3a} (générateur du cours), \texttt{MRG63k3a}, \texttt{Xoshiro256++}, \texttt{PCG64}, \texttt{Philox}, \texttt{Threefry}. Les flux sont \textbf{disjoints par construction}.
-    \end{block}
-    \footnotesize
-    \begin{tabular}{ll}
-        \toprule
-        \texttt{gen = MRG32k3aGen(2026)} & fabrique de flux (germe de l'étude) \\
-        \texttt{rng = next\_stream!(gen)} & flux suivant, disjoint (espacement $2^{127}$) \\
-        \texttt{next\_stream!(gen, n)} & $n$ flux d'un coup (en série, avant \texttt{@threads}) \\
-        \texttt{next\_substream!(rng)} & sous-flux suivant (espacement $2^{76}$) \\
-        \texttt{reset\_stream!(rng)} & retour au début du flux (rejouer les mêmes aléas) \\
-        \texttt{get\_state(rng)} & sauvegarder l'état courant \\
-        \bottomrule
-    \end{tabular}
-\end{frame}
-
-%------------------------------------------------------------------------------
-% Diapositive 15 : Organisation hiérarchique des flux et sous-flux
-%------------------------------------------------------------------------------
-\begin{frame}{Organisation hiérarchique : flux (\emph{streams}) et sous-flux (\emph{substreams})}
-    \centering
-    \begin{tikzpicture}[
-        >=Stealth,
-        boite/.style={rectangle, rounded corners=3pt, draw=bleuUni, thick, fill=grisFond, minimum width=2.5cm, minimum height=0.8cm, align=center, font=\footnotesize}
-    ]
-        \node[boite, fill=bleuUni, text=white, font=\footnotesize\bfseries, minimum width=5cm] (gen) at (0, 2.4) {\texttt{gen = MRG32k3aGen(2026)}};
-
-        \node[boite, draw=violetMotCle] (f1) at (-4.5, 1.0) {Flux \texttt{arrivees}};
-        \node[boite, draw=violetMotCle] (f2) at (-1.5, 1.0) {Flux \texttt{service}};
-        \node[boite, draw=violetMotCle] (f3) at (1.5, 1.0) {Flux \texttt{patience}};
-        \node[boite, draw=violetMotCle] (f4) at (4.5, 1.0) {Flux \texttt{pannes}};
-        \foreach \f in {f1,f2,f3,f4} {\draw[->, thick, bleuUni] (gen.south) -- (\f.north);}
-
-        \node[boite, minimum width=1.6cm] (s1) at (-6.0, -0.5) {Sous-flux 1\\réplic.\ 1};
-        \node[boite, minimum width=1.6cm] (s2) at (-4.2, -0.5) {Sous-flux 2\\réplic.\ 2};
-        \node[font=\footnotesize] (sd) at (-2.85, -0.5) {$\cdots$};
-        \node[boite, minimum width=1.6cm] (sR) at (-1.5, -0.5) {Sous-flux $R$\\réplic.\ $R$};
-        \foreach \t in {s1,s2,sR} {\draw[->, thick, violetMotCle] (f1.south) -- (\t.north);}
-        \node[font=\scriptsize, align=left, text width=5.2cm] at (3.3, -0.5) {Chaque flux est découpé de la même façon : la réplication $r$ utilise le sous-flux $r$ de \emph{chaque} source.};
+    \begin{center}
+    \begin{tikzpicture}[font=\footnotesize]
+        \foreach \i in {1,...,6} {
+            \node[caseU] (u\i) at (1.45*\i, 1.3) {$u_{\i}$};
+        }
+        \node[anchor=east] at (0.7,1.3) {suite commune};
+        \node[anchor=east] at (0.7,0.45) {1 serveur};
+        \node[anchor=east] at (0.7,-0.3) {2 serveurs};
+        \foreach \i/\l in {1/$A_1$,2/$A_2$,3/$S_1$,4/$A_3$,5/$A_4$,6/$S_2$} {\node at (1.45*\i,0.45) {\l};}
+        \foreach \i/\l in {1/$A_1$,2/$A_2$,3/$S_1$,4/$A_3$} {\node at (1.45*\i,-0.3) {\l};}
+        \node[briqueChaine] at (1.45*5,-0.3) {$\bm{S_2}$};
+        \node[briqueChaine] at (1.45*6,-0.3) {$\bm{A_4}$};
+        \draw[briqueChaine, thick, rounded corners=2pt] (1.45*5-0.6,-0.6) rectangle (1.45*6+0.6,0.75);
+        \node[anchor=west, align=left, font=\scriptsize] at (9.6,0.1) {$A_j$ : $j$-ième durée\\ entre arrivées\\[2pt] $S_j$ : durée de service\\ du client $j$};
     \end{tikzpicture}
+    \end{center}
 
-    \vspace{0.2cm}
     \begin{itemize}
-        \item \textbf{Réplications} : \texttt{next\_substream!} sur chaque flux après la réplication $r$.
-        \item \textbf{CRN} : \texttt{reset\_stream!} sur chaque flux avant chaque configuration ; la réplication $r$ rejoue alors exactement les mêmes aléas.
-        \item Tirer les attributs propres à un client (durée de service, patience) \textbf{dès son arrivée} sur leurs flux respectifs.
+        \item Avec un serveur, le client 2 attend : $S_2$ n'est tiré qu'à la fin du service du client 1. Avec deux serveurs, il est servi tout de suite, et $S_2$ prend le nombre $u_5$.
+        \item {\red Les instants d'arrivée changent dès le client 4, alors que le processus d'arrivée n'a pas été modifié.} Toute la suite de la simulation est décalée.
     \end{itemize}
 \end{frame}
 
-%------------------------------------------------------------------------------
-% Diapositive 16 : Code ConcurrentSim.jl avec flux dédiés (fragile)
-%------------------------------------------------------------------------------
-\begin{frame}[fragile,shrink=8]{Patron d'architecture des flux dans \texttt{ConcurrentSim.jl}}
-\begin{lstlisting}
-using ConcurrentSim, ResumableFunctions, RandomDataStreams, Distributions
+\begin{frame}{Trois raisons d'isoler les sources d'aléa}
+    \textbf{1. Le couplage caché entre processus.} Dans \texttt{ConcurrentSim.jl}, l'ordre d'exécution des processus dépend de la chronologie des événements, donc de la configuration simulée : c'est l'exemple précédent.
 
-struct FluxSimulation                 # un flux MRG32k3a par source d'aléa
+    \medskip
+    \textbf{2. Les nombres aléatoires communs} (CRN, chapitre 13). Pour comparer équitablement deux configurations, le $j$-ième client doit arriver au même instant et demander la même quantité de travail dans les deux cas. Il faut pour cela que chaque source logique d'aléa ait son propre {\blue flux} (\emph{stream}).
+
+    \medskip
+    \textbf{3. Les réplications indépendantes.} Quand on exécute $R$ réplications, éventuellement en parallèle, chacune doit utiliser, pour chaque source, une portion de la période dont on sait qu'elle ne chevauche aucune autre.
+
+    \medskip
+    Il nous faut donc beaucoup de suites, {\red disjointes et repérables}.
+\end{frame}
+
+\begin{frame}{Pourquoi ne pas simplement multiplier les germes ?}
+    Une solution tentante : un générateur par source et par réplication, avec des germes dérivés, par exemple \texttt{Xoshiro(germe + 10\_000*r + k)}.
+
+    \medskip
+    \begin{itemize}
+        \item \texttt{Xoshiro256++} est excellent, mais cette construction n'offre {\red aucune garantie} : rien n'assure que les suites issues de deux germes voisins ne se chevauchent pas, ou ne sont pas corrélées.
+        \item Le risque de chevauchement est minuscule (la période est $2^{256} - 1$), mais il n'est pas nul, et tout dépend de la fonction qui disperse les germes.
+        \item La bibliothèque standard \texttt{Random} n'offre aucune interface publique de flux ni de saut.
+    \end{itemize}
+
+    \medskip
+    La bonne solution : {\blue découper la période d'un seul générateur} grâce au saut rapide. Les flux sont alors disjoints \emph{par construction}.
+
+    \medskip
+    C'est ce que fait \texttt{RandomDataStreams.jl}, qui implémente l'architecture de L'Écuyer, Simard, Chen et Kelton (2002) pour \texttt{MRG32k3a}.
+\end{frame}
+
+\begin{frame}{Découper la période de \texttt{MRG32k3a}}
+    \small
+    \begin{center}
+    \begin{tikzpicture}[font=\footnotesize, >=Stealth]
+        % période
+        \draw[thick, bleuUni] (0,2.2) rectangle (12.6,2.8);
+        \foreach \x in {2.1,4.2,6.3} {\draw[thick, bleuUni] (\x,2.2) -- (\x,2.8);}
+        \node at (1.05,2.5) {flux 1};
+        \fill[bleuUni!20] (2.1,2.2) rectangle (4.2,2.8);
+        \draw[thick, bleuUni] (2.1,2.2) rectangle (4.2,2.8);
+        \node at (3.15,2.5) {flux 2};
+        \node at (5.25,2.5) {flux 3};
+        \node at (9.4,2.5) {$\cdots$ \quad ($2^{64}$ flux) \quad $\cdots$};
+        \draw[<->] (0,3.05) -- node[above] {période $\rho \approx 2^{191}$} (12.6,3.05);
+        \draw[<->] (2.1,1.95) -- node[below] {$2^{127}$ pas} (4.2,1.95);
+        % zoom
+        \draw[dashed, gray] (2.1,2.2) -- (0.8,0.9);
+        \draw[dashed, gray] (4.2,2.2) -- (11.8,0.9);
+        \fill[bleuUni!20] (0.8,0.3) rectangle (11.8,0.9);
+        \draw[thick, bleuUni] (0.8,0.3) rectangle (11.8,0.9);
+        \foreach \x in {2.6,4.4,6.2} {\draw[thick, bleuUni] (\x,0.3) -- (\x,0.9);}
+        \node at (1.7,0.6) {sous-flux 1};
+        \node at (3.5,0.6) {sous-flux 2};
+        \node at (5.3,0.6) {sous-flux 3};
+        \node at (9.0,0.6) {$\cdots$ \quad ($2^{51}$ sous-flux) \quad $\cdots$};
+        \draw[<->] (2.6,0.05) -- node[below] {$2^{76}$ pas} (4.4,0.05);
+    \end{tikzpicture}
+    \end{center}
+
+    \begin{itemize}
+        \item Les {\blue flux} sont espacés de $2^{127}$ pas : il y en a $2^{191 - 127} = 2^{64}$.
+        \item Chaque flux est découpé en {\blue sous-flux} espacés de $2^{76}$ pas : $2^{127 - 76} = 2^{51}$ sous-flux par flux.
+        \item Un sous-flux contient $2^{76} \approx 7{,}6 \times 10^{22}$ nombres : à un milliard de tirages par seconde, plus de deux millions d'années. Aucune simulation ne déborde sur le sous-flux voisin.
+    \end{itemize}
+\end{frame}
+
+\begin{frame}{L'interface de flux de \texttt{RandomDataStreams.jl}}
+    \footnotesize
+    \begin{center}
+    \begin{tabularx}{\textwidth}{l X}
+        \toprule
+        Appel & Effet \\
+        \midrule
+        \texttt{gen = MRG32k3aGen(2026)} & Fabrique de flux, initialisée par le germe de l'étude (par défaut : 12345). \\
+        \texttt{rng = next\_stream!(gen)} & Flux suivant, disjoint de tous les précédents (espacement $2^{127}$). \\
+        \texttt{next\_stream!(gen, n)} & Les $n$ flux suivants, dans un vecteur. \\
+        \texttt{next\_substream!(rng)} & Avance \texttt{rng} au début du sous-flux suivant (espacement $2^{76}$). \\
+        \texttt{reset\_substream!(rng)} & Revient au début du sous-flux courant. \\
+        \texttt{reset\_stream!(rng)} & Revient au début du flux (premier sous-flux). \\
+        \texttt{get\_state(rng)} & Copie de l'état courant, pour sauvegarder et reprendre une expérience. \\
+        \bottomrule
+    \end{tabularx}
+    \end{center}
+
+    \small
+    \begin{itemize}
+        \item Un flux est un \texttt{AbstractRNG} : il s'utilise avec \texttt{rand}, \texttt{randn} et \texttt{rand(rng, d)} pour toute loi \texttt{d} de \texttt{Distributions.jl}.
+        \item La même interface existe pour \texttt{MRG63k3a}, la famille \texttt{Xoshiro}/\texttt{Xoroshiro}, \texttt{PCG64}, \texttt{Philox} et \texttt{Threefry}.
+    \end{itemize}
+\end{frame}
+
+\begin{frame}[fragile]{L'interface de flux : premiers pas}
+    \small
+\begin{lstlisting}[basicstyle=\ttfamily\fontsize{7}{8.1}\selectfont]
+using RandomDataStreams, Distributions
+
+gen = MRG32k3aGen(2026)             # fabrique de flux : le germe de l'étude
+arr = next_stream!(gen)             # premier flux
+srv = next_stream!(gen)             # deuxième flux, 2^127 pas plus loin
+
+rand(arr)                           # 0.9336
+rand(arr)                           # 0.0033
+rand(srv)                           # 0.7486 : l'autre flux n'est pas affecté
+
+reset_substream!(arr); rand(arr)    # 0.9336 : on rejoue le sous-flux courant
+next_substream!(arr);  rand(arr)    # 0.3881 : début du sous-flux suivant
+reset_stream!(arr);    rand(arr)    # 0.9336 : retour au début du flux
+
+rand(arr, Exponential(2.0))         # toute loi de Distributions.jl
+\end{lstlisting}
+    \begin{itemize}
+        \item Les valeurs sont arrondies à quatre décimales ; elles sont identiques sur toute machine.
+        \item Consommer \texttt{arr} ne déplace pas \texttt{srv} : chaque flux a son propre état.
+        \item \texttt{reset\_stream!} est ce qui permet de rejouer exactement les mêmes aléas.
+    \end{itemize}
+\end{frame}
+
+\begin{frame}{Le patron d'architecture du cours}
+    \small
+    \begin{center}
+    \begin{tikzpicture}[font=\footnotesize, >=Stealth]
+        \foreach \y/\nom in {2/arrivees, 1/service, 0/patience} {
+            \node[anchor=east] at (-0.2, 0.72*\y) {flux \texttt{\nom}};
+            \foreach \x in {0,1,2,4} {
+                \draw[bleuUni, thick, fill=grisFond] (2.1*\x, 0.72*\y-0.27) rectangle (2.1*\x+1.9, 0.72*\y+0.27);
+            }
+            \node at (2.1*3+0.95, 0.72*\y) {$\cdots$};
+        }
+        \foreach \y in {0,1,2} {
+            \draw[briqueChaine, thick, fill=briqueChaine!15] (2.1, 0.72*\y-0.27) rectangle (4.0, 0.72*\y+0.27);
+        }
+        \foreach \x/\l in {0/1, 1/2, 2/3, 4/$R$} {
+            \node at (2.1*\x+0.95, 2.05) {sous-flux \l};
+            \node at (2.1*\x+0.95, -0.65) {réplication \l};
+        }
+        \draw[briqueChaine, thick, dashed, rounded corners=3pt] (2.0,-0.38) rectangle (4.1,1.82);
+    \end{tikzpicture}
+    \end{center}
+
+    \begin{itemize}
+        \item {\blue Un flux par source logique d'aléa} (arrivées, service, patience, pannes, \dots), pris dans un même \texttt{MRG32k3aGen(germe)}.
+        \item {\blue Un sous-flux par réplication} : après chaque réplication, \texttt{next\_substream!} sur chaque flux.
+        \item {\blue Les mêmes sous-flux pour chaque configuration comparée} : avant une nouvelle configuration, \texttt{reset\_stream!} sur chaque flux. La réplication $r$ de chaque configuration consomme alors exactement les mêmes nombres (CRN).
+    \end{itemize}
+\end{frame}
+
+\begin{frame}[fragile]{Le patron en Julia : un flux par source}
+    \small
+    Un serveur web dont les clients abandonnent après un délai d'expiration (\emph{reneging}) : trois sources d'aléa.
+\begin{lstlisting}[basicstyle=\ttfamily\fontsize{7}{8.1}\selectfont]
+using ConcurrentSim, ResumableFunctions, RandomDataStreams, Distributions, Printf
+
+# Un flux MRG32k3a distinct par source logique d'aléa
+struct FluxSimulation
     arrivees::MRG32k3a
     service::MRG32k3a
     patience::MRG32k3a
 end
+
+# Les trois flux sont pris dans le même générateur : disjoints par construction
 FluxSimulation(gen::MRG32k3aGen) =
     FluxSimulation(next_stream!(gen), next_stream!(gen), next_stream!(gen))
-sources(f) = (f.arrivees, f.service, f.patience)
-replication_suivante!(f) = foreach(next_substream!, sources(f))
-retour_au_debut!(f)      = foreach(reset_stream!, sources(f))
 
-@resumable function client(sim::Simulation, serveur::Resource, flux::FluxSimulation,
-                           loi_srv::Distribution, loi_pat::Distribution, servis::Ref{Int})
-    duree_srv = rand(flux.service, loi_srv)   # tirés dès l'arrivée, sur leurs flux dédiés
-    patience  = rand(flux.patience, loi_pat)
+sources(f::FluxSimulation) = (f.arrivees, f.service, f.patience)
+replication_suivante!(f::FluxSimulation) = foreach(next_substream!, sources(f))
+retour_au_debut!(f::FluxSimulation)      = foreach(reset_stream!, sources(f))
+\end{lstlisting}
+    Les deux dernières fonctions traduisent le patron, sur \emph{chaque} flux à la fois.
+\end{frame}
+
+\begin{frame}[fragile]{Le patron en Julia : le processus client}
+\begin{lstlisting}[basicstyle=\ttfamily\fontsize{7}{8.1}\selectfont]
+@resumable function parcours_client(sim::Simulation, serveur::Resource,
+                                    flux::FluxSimulation, loi_service::Distribution,
+                                    loi_patience::Distribution, compteurs::Dict{Symbol,Int})
+    # Tirages dès l'arrivée, sur les flux dédiés
+    duree_srv = rand(flux.service, loi_service)
+    patience  = rand(flux.patience, loi_patience)
+
     req = request(serveur)
     @yield req | timeout(sim, patience)
-    if state(req) == ConcurrentSim.idle       # patience épuisée : abandon
-        cancel(serveur, req)
-    else                                      # serveur obtenu
+    if state(req) == ConcurrentSim.idle      # patience épuisée : requête encore en file
+        cancel(serveur, req)                 # abandon (reneging)
+        compteurs[:abandons] += 1
+    else                                     # serveur obtenu (même à égalité de temps)
         @yield timeout(sim, duree_srv)
         @yield release(serveur)
-        servis[] += 1
+        compteurs[:servis] += 1
     end
+end
+\end{lstlisting}
+    {\small Les attributs du client sont tirés {\red dès son arrivée} ; l'abandon se lit sur \texttt{state(req)}.}
+\end{frame}
+
+\begin{frame}[fragile]{Comparer deux configurations avec les mêmes aléas}
+    \small
+    La source des arrivées tire sur \texttt{flux.arrivees}, et \texttt{simuler\_systeme(c, flux)} exécute une réplication avec \texttt{c} serveurs sur un horizon de $500$ (listing complet dans les notes) : taux d'arrivée $4$, service $\mathrm{Gamma}(2;\ 0{,}2)$, patience exponentielle de moyenne $1{,}5$.
+\begin{lstlisting}[basicstyle=\ttfamily\fontsize{7}{8.1}\selectfont]
+flux = FluxSimulation(MRG32k3aGen(2026))
+R = 5
+for c in (2, 3)
+    retour_au_debut!(flux)                  # chaque configuration rejoue les mêmes sous-flux
+    resultats = map(1:R) do r
+        res = simuler_systeme(c, flux)
+        replication_suivante!(flux)         # réplication r+1 : sous-flux suivants
+        res
+    end
+    @printf("c = %d : arrivées = %s | abandons = %s\n", c,
+            [x[:arrivees] for x in resultats], [x[:abandons] for x in resultats])
 end
 \end{lstlisting}
 \end{frame}
 
-%------------------------------------------------------------------------------
-% Diapositive 16 bis : CRN et réplications
-%------------------------------------------------------------------------------
-\begin{frame}[fragile,shrink=4]{Rejouer les mêmes aléas pour comparer deux configurations}
-\begin{lstlisting}
-flux = FluxSimulation(MRG32k3aGen(2026))
-for c in (2, 3)
-    retour_au_debut!(flux)                # mêmes sous-flux pour chaque configuration
-    for r in 1:R
-        res = simuler_systeme(c, flux)    # réplication r : sous-flux r de chaque source
-        replication_suivante!(flux)
-    end
-end
-\end{lstlisting}
+\begin{frame}{Ce que montre cette comparaison}
+    \footnotesize
     \begin{center}
     \footnotesize
     \begin{tabular}{lccccc}
         \toprule
         Réplication & 1 & 2 & 3 & 4 & 5 \\
         \midrule
-        Arrivées ($c = 2$ et $c = 3$) & 2003 & 2014 & 1976 & 2040 & 2017 \\
+        Arrivées, $c = 2$ et $c = 3$ & 2003 & 2014 & 1976 & 2040 & 2017 \\
         Abandons, $c = 2$ & 240 & 244 & 225 & 219 & 249 \\
         Abandons, $c = 3$ & 62 & 64 & 53 & 58 & 59 \\
         \bottomrule
     \end{tabular}
     \end{center}
-    \begin{exampleblock}{Pièges à connaître}
-        \begin{itemize}
-            \item Le résultat de \texttt{@yield req | timeout(...)} contient \emph{tous} les événements : tester \texttt{state(req)}, jamais \texttt{haskey}.
-            \item \texttt{MRG32k3aGen} n'est pas sûr en multi-fil : préparer les flux \emph{en série} (\texttt{next\_stream!(gen, R)} ou copies par réplication), puis \texttt{@threads}.
-        \end{itemize}
-    \end{exampleblock}
+
+    \begin{itemize}
+        \item Pour chaque réplication, le nombre d'arrivées est {\red identique} dans les deux configurations : mêmes clients, mêmes instants.
+        \item Seul change ce que l'on veut mesurer, l'effet du troisième serveur : les abandons passent d'environ $235$ à environ $59$ par réplication (nombres aléatoires communs, chapitre 13).
+    \end{itemize}
+
+    Deux pratiques rendent cette synchronisation possible :
+    \begin{itemize}
+        \item tirer les attributs d'un client {\blue dès la création de son processus}, pour que le client suivant reçoive les mêmes valeurs même si celui-ci abandonne dans une configuration et pas dans l'autre ;
+        \item tester l'abandon sur {\blue l'état de la requête} : le résultat de \texttt{@yield req | timeout(...)} contient \emph{tous} les événements de la disjonction, déclenchés ou non.
+    \end{itemize}
 \end{frame}
 
-%------------------------------------------------------------------------------
-% Diapositive 17 : Synthèse du chapitre 5
-%------------------------------------------------------------------------------
-\begin{frame}{Synthèse du chapitre 5 : ce qu'il faut retenir}
-    \begin{enumerate}
-        \item \textbf{Modèle déterministe $(S, s_0, f, U, g)$} : tout PRNG sur un espace d'états fini est ultimement périodique ($\rho \le |S|$). La reproductibilité par le germe $s_0$ est indispensable en simulation.
-        \vspace{0.15cm}
-        \item \textbf{Limites des LCG classiques} : Hull-Dobell donne la période maximale $\rho = m$ (vérifiable par force brute), mais les $k$-uplets tombent sur un nombre fini d'hyperplans (les 15 plans de \texttt{RANDU}) ; un test sériel en dimension 3 le détecte.
-        \vspace{0.15cm}
-        \item \textbf{Générateurs modernes} : \texttt{MRG32k3a} (arithmétique modulaire, $\rho \approx 2^{191}$, flux et sous-flux), \texttt{Xoshiro256++} (bits, défaut de Julia) et Philox (à compteur, parallèle et GPU) réussissent \texttt{BigCrush}. Le saut rapide est une exponentiation rapide en $\mathcal{O}(\log \nu)$.
-        \vspace{0.15cm}
-        \item \textbf{Isolation des flux dans \texttt{ConcurrentSim.jl}} : ne jamais partager un unique RNG global entre processus concurrents ; avec \texttt{RandomDataStreams.jl}, un flux \texttt{MRG32k3a} par source d'aléa, un sous-flux par réplication, \texttt{reset\_stream!} pour les CRN.
-    \end{enumerate}
+\begin{frame}[fragile]{Réplications en parallèle}
+    \small
+    Un \texttt{MRG32k3aGen} n'est pas sûr en multi-fil (\texttt{next\_stream!} modifie son germe interne) : on prépare {\blue en série} un jeu de flux par réplication, puis on parallélise (\texttt{using Base.Threads}).
+\begin{lstlisting}[basicstyle=\ttfamily\fontsize{7}{8.1}\selectfont]
+# Un jeu de flux par réplication : sous-flux r de chacune des trois sources
+function flux_par_replication(gen::MRG32k3aGen, R::Int)
+    base = FluxSimulation(gen)
+    jeux = Vector{FluxSimulation}(undef, R)
+    for r in 1:R
+        jeux[r] = FluxSimulation(map(copy, sources(base))...)
+        replication_suivante!(base)
+    end
+    return jeux
+end
+
+jeux = flux_par_replication(MRG32k3aGen(2026), R)
+abandons = zeros(Int, R)
+@threads for r in 1:R
+    abandons[r] = simuler_systeme(2, jeux[r])[:abandons]   # aucune donnée partagée
+end
+println(abandons)   # [240, 244, 225, 219, 249], quel que soit le nombre de fils
+\end{lstlisting}
+    Avec une seule source d'aléa, \texttt{rngs = next\_stream!(gen, R)} suffit.
+\end{frame}
+
+\begin{frame}{À retenir}
+    \small
+    \begin{itemize}
+        \item Un générateur est un automate fini $(S, s_0, f, U, g)$ : sa suite est déterminée par le germe et ultimement périodique, avec $\rho \le |S|$. La reproductibilité est une qualité, pas un défaut.
+        \item Un LCG a une période au plus $m$ ; Hull-Dobell dit quand elle est atteinte. Mais ses $k$-uplets tombent sur des hyperplans : \texttt{RANDU} n'en a que 15 en dimension 3.
+        \item Les générateurs modernes : \texttt{MRG32k3a} (arithmétique modulaire, $\rho \approx 2^{191}$), \texttt{Xoshiro256++} (bits et brouilleur, défaut de Julia), Philox (à compteur, pour le parallèle). Le saut rapide est une exponentiation rapide en $\mathcal{O}(\log \nu)$.
+        \item Un test ne voit que les défauts qu'il regarde : \texttt{RANDU} passe les tests en dimension 1 et échoue en dimension 3. On exige la réussite à \texttt{BigCrush}.
+        \item Ne jamais partager un générateur global entre processus. Avec \texttt{RandomDataStreams.jl} : {\red un flux par source d'aléa, un sous-flux par réplication, \texttt{reset\_stream!} pour rejouer les mêmes aléas}.
+    \end{itemize}
+
+    \medskip
+    Prochain chapitre : transformer ces uniformes en variables et en processus aléatoires.
+\end{frame}
+
+\begin{frame}{Pour aller plus loin}
+    \footnotesize
+    \begin{itemize}
+        \item Notes de cours, chapitre 5 (démonstrations en annexe, exercices) ; notebook \texttt{05\_rng\_flux\_aleatoires.ipynb}.
+        \item P. L'Écuyer, « Uniform random number generation », \emph{Annals of Operations Research}, 1994.
+        \item T. E. Hull et A. R. Dobell, « Random number generators », \emph{SIAM Review}, 1962.
+        \item G. Marsaglia, « Random numbers fall mainly in the planes », \emph{Proceedings of the National Academy of Sciences}, 1968.
+        \item P. L'Écuyer, « Good parameters and implementations for combined multiple recursive random number generators », \emph{Operations Research}, 1999.
+        \item P. L'Écuyer, R. Simard, E. J. Chen et W. D. Kelton, « An object-oriented random-number package with many long streams and substreams », \emph{Operations Research}, 2002.
+        \item P. L'Écuyer et R. Simard, « TestU01: a C library for empirical testing of random number generators », \emph{ACM Transactions on Mathematical Software}, 2007.
+        \item G. Marsaglia, « Xorshift RNGs », \emph{Journal of Statistical Software}, 2003 ; D. Blackman et S. Vigna, « Scrambled linear pseudorandom number generators », 2018.
+        \item J. K. Salmon, M. A. Moraes, R. O. Dror et D. E. Shaw, « Parallel random numbers: as easy as 1, 2, 3 », \emph{SC'11}, 2011.
+    \end{itemize}
 \end{frame}
 
 \appendix
 \section[Supplément]{Matériel supplémentaire}
 
-\begin{frame}[shrink=10]
-    \suppframetitle{Structure en treillis et test spectral (Marsaglia, 1968)}
+\begin{frame}
+    \suppframetitle{Générateurs linéaires sur $\mathbb{F}_2$}
+    \small
+    \begin{block}{Définition (générateur $\mathbb{F}_2$-linéaire)}
+        L'état est un vecteur binaire $\bm{s}_i \in \mathbb{F}_2^p$. À chaque étape,
+        \[
+        \bm{s}_i = \bm{T}\, \bm{s}_{i-1} \pmod 2, \qquad \bm{y}_i = \bm{O}\, \bm{s}_i \pmod 2,
+        \]
+        où $\bm{T} \in \mathbb{F}_2^{p \times p}$ est la matrice de transition et $\bm{O} \in \mathbb{F}_2^{w \times p}$ la matrice de sortie, qui produit un mot de $w$ bits converti en flottant.
+    \end{block}
+
+    \begin{itemize}
+        \item La période vaut $2^p - 1$ si et seulement si le polynôme caractéristique de $\bm{T}$ est primitif sur $\mathbb{F}_2$.
+        \item Xorshift, le Mersenne Twister et la partie linéaire de Xoshiro sont de cette forme.
+        \item Le saut de $\nu$ pas se fait en calculant $\bm{T}^\nu$ ou, plus efficacement, un polynôme de saut.
+        \item Vérification (notebook) : la transition $T$ de xorshift64 vérifie $T(a \oplus b) = T(a) \oplus T(b)$ ; le brouilleur \texttt{++} de Xoshiro ne vérifie pas cette identité.
+    \end{itemize}
+\end{frame}
+
+\begin{frame}
+    \suppframetitle{Structure en treillis d'un LCG}
+    \small
+    \begin{block}{Théorème (Marsaglia, 1968)}
+        Soit un LCG multiplicatif ($c = 0$) de module $m$ et de multiplicateur $a$. L'ensemble des vecteurs de $k$ sorties successives sur un cycle complet, prolongé périodiquement à $\R^k$, est l'intersection de $[0,1)^k$ avec le réseau
+        \[
+        L_k = \Bigl\{ z_1 \bm{b}_1 + \sum_{j=2}^k z_j \bm{e}_j \ :\ z_1, \dots, z_k \in \Z \Bigr\}, \qquad \bm{b}_1 = \frac{1}{m}\,(1, a, a^2, \dots, a^{k-1})^\top,
+        \]
+        où $\bm{e}_j$ est le $j$-ième vecteur de la base canonique. Tous les points sont donc contenus dans une famille d'hyperplans parallèles équidistants, dont le nombre ne dépasse jamais $(k!\, m)^{1/k}$.
+    \end{block}
+
+    \begin{itemize}
+        \item Idée : $(x_i, a x_i, \dots, a^{k-1} x_i) = m\, x_i\, \bm{b}_1$, et réduire modulo $m$ retranche des multiples entiers de $m$ à chaque coordonnée. La borne vient du théorème de Minkowski, avec $\det(L_k) = 1/m$ (annexe du chapitre 5 des notes).
+    \end{itemize}
+\end{frame}
+
+\begin{frame}[fragile]
+    \suppframetitle{Le test spectral}
+    \small
     \begin{columns}[c]
-        \begin{column}{0.58\textwidth}
-            \begin{block}{Théorème (Marsaglia, 1968)}
-                Pour tout LCG multiplicatif ($c = 0$), les vecteurs de $k$ sorties successives :
-                \[
-                \bm{u}_i = (u_i, u_{i+1}, \dots, u_{i+k-1})^\top \in (0,1)^k
-                \]
-                appartiennent à l'intersection de $[0,1)^k$ avec un \textbf{réseau euclidien} (\emph{lattice}) $L_k$ de base :
-                \[
-                \bm{b}_1 = \frac{1}{m}(1, a, \dots, a^{k-1})^\top, \quad \bm{b}_j = \bm{e}_j \;\;(j \ge 2).
-                \]
-                Tous les points reposent sur au plus $(k!\,m)^{1/k}$ hyperplans parallèles !
-            \end{block}
+        \begin{column}{0.6\textwidth}
+            Le {\blue réseau dual} de $L_k$ est
+            \[
+            L_k^* = \bigl\{ \bm{h} \in \Z^k : h_1 + a h_2 + \dots + a^{k-1} h_k \equiv 0 \!\!\pmod m \bigr\}.
+            \]
             \begin{itemize}
-                \item \textbf{Test spectral} : mesure la distance maximale $d_k = 1 / \min_{\bm{h} \in L_k^* \setminus \{\bm{0}\}} \|\bm{h}\|_2$ entre hyperplans adjacents.
-                \item Plus $d_k$ est grand, plus il y a de larges tranches vides dans $[0,1)^k$.
+                \item À chaque $\bm{h} \in L_k^* \setminus \{\bm{0}\}$ correspond une famille d'hyperplans $\bm{h}^\top \bm{u} = z$ ($z \in \Z$) qui recouvre $L_k$ ; deux hyperplans voisins sont distants de $1/\|\bm{h}\|_2$.
+                \item La plus grande distance entre hyperplans voisins est
+                \[
+                {\red d_k = \frac{1}{\min_{\bm{h} \in L_k^* \setminus \{\bm{0}\}} \|\bm{h}\|_2}}.
+                \]
+                \item Un bon générateur a un $d_k$ petit, proche de $m^{-1/k}$ (Coveyou et MacPherson, 1967).
             \end{itemize}
         \end{column}
         \begin{column}{0.38\textwidth}
             \centering
-            \begin{tikzpicture}[scale=3.4]
-                \draw[thick] (0,0) rectangle (1,1);
-                \node[below, font=\scriptsize] at (0.5,-0.06) {$u_i$};
-                \node[left, font=\scriptsize] at (-0.06,0.5) {$u_{i+1}$};
-                \foreach \c in {0.2, 0.45, 0.7, 0.95, 1.2, 1.45, 1.7} {
-                    \pgfmathsetmacro{\xa}{max(0, \c - 1.0)}
-                    \pgfmathsetmacro{\ya}{\c - \xa}
-                    \pgfmathsetmacro{\xb}{min(1, \c)}
-                    \pgfmathsetmacro{\yb}{\c - \xb}
-                    \draw[dashed, gray!80, thin] (\xa, \ya) -- (\xb, \yb);
-                }
-                \foreach \x/\y in {
-                    0.05/0.15, 0.15/0.05, 0.10/0.35, 0.225/0.225, 0.35/0.10,
-                    0.10/0.60, 0.25/0.45, 0.40/0.30, 0.55/0.15,
-                    0.15/0.80, 0.30/0.65, 0.45/0.50, 0.60/0.35, 0.75/0.20, 0.90/0.05,
-                    0.35/0.85, 0.50/0.70, 0.65/0.55, 0.80/0.40, 0.95/0.25,
-                    0.60/0.85, 0.75/0.70, 0.90/0.55
-                } {
-                    \fill[bleuUni] (\x, \y) circle (0.6pt);
-                }
-                \draw[<->, thick, briqueChaine] (0.45, 0.50) -- node[above right=-2pt, font=\scriptsize, fill=white, inner sep=1pt] {$d_2$} (0.575, 0.625);
+            \begin{tikzpicture}
+                \begin{axis}[width=5.4cm, height=5.4cm, xmin=0, xmax=1, ymin=0, ymax=1,
+                    xlabel={$u_i$}, ylabel={$u_{i+1}$}, xtick={0,1}, ytick={0,1},
+                    tick label style={font=\scriptsize}, label style={font=\footnotesize},
+                    xlabel style={yshift=8pt}, ylabel style={yshift=-10pt}]
+                    \addplot[gray,thin] coordinates {(0.0000,0.1250) (0.2000,0.0000)};
+            \addplot[gray,thin] coordinates {(0.0000,0.2500) (0.4000,0.0000)};
+            \addplot[gray,thin] coordinates {(0.0000,0.3750) (0.6000,0.0000)};
+            \addplot[gray,thin] coordinates {(0.0000,0.5000) (0.8000,0.0000)};
+            \addplot[gray,thin] coordinates {(0.0000,0.6250) (1.0000,0.0000)};
+            \addplot[gray,thin] coordinates {(0.0000,0.7500) (1.0000,0.1250)};
+            \addplot[gray,thin] coordinates {(0.0000,0.8750) (1.0000,0.2500)};
+            \addplot[gray,thin] coordinates {(0.0000,1.0000) (1.0000,0.3750)};
+            \addplot[gray,thin] coordinates {(0.2000,1.0000) (1.0000,0.5000)};
+            \addplot[gray,thin] coordinates {(0.4000,1.0000) (1.0000,0.6250)};
+            \addplot[gray,thin] coordinates {(0.6000,1.0000) (1.0000,0.7500)};
+            \addplot[gray,thin] coordinates {(0.8000,1.0000) (1.0000,0.8750)};
+                    \addplot[only marks, mark=*, mark size=0.9pt, bleuUni] coordinates {(0.0099,0.1188) (0.1188,0.4257) (0.4257,0.1089) (0.1089,0.3069) (0.3069,0.6832) (0.6832,0.1980) (0.1980,0.3762) (0.3762,0.5149) (0.5149,0.1782) (0.1782,0.1386) (0.1386,0.6634) (0.6634,0.9604) (0.9604,0.5248) (0.5248,0.2970) (0.2970,0.5644) (0.5644,0.7723) (0.7723,0.2673) (0.2673,0.2079) (0.2079,0.4950) (0.4950,0.9406) (0.9406,0.2871) (0.2871,0.4455) (0.4455,0.3465) (0.3465,0.1584) (0.1584,0.9010) (0.9010,0.8119) (0.8119,0.7426) (0.7426,0.9109) (0.9109,0.9307) (0.9307,0.1683) (0.1683,0.0198) (0.0198,0.2376) (0.2376,0.8515) (0.8515,0.2178) (0.2178,0.6139) (0.6139,0.3663) (0.3663,0.3960) (0.3960,0.7525) (0.7525,0.0297) (0.0297,0.3564) (0.3564,0.2772) (0.2772,0.3267) (0.3267,0.9208) (0.9208,0.0495) (0.0495,0.5941) (0.5941,0.1287) (0.1287,0.5446) (0.5446,0.5347) (0.5347,0.4158) (0.4158,0.9901) (0.9901,0.8812) (0.8812,0.5743) (0.5743,0.8911) (0.8911,0.6931) (0.6931,0.3168) (0.3168,0.8020) (0.8020,0.6238) (0.6238,0.4851) (0.4851,0.8218) (0.8218,0.8614) (0.8614,0.3366) (0.3366,0.0396) (0.0396,0.4752) (0.4752,0.7030) (0.7030,0.4356) (0.4356,0.2277) (0.2277,0.7327) (0.7327,0.7921) (0.7921,0.5050) (0.5050,0.0594) (0.0594,0.7129) (0.7129,0.5545) (0.5545,0.6535) (0.6535,0.8416) (0.8416,0.0990) (0.0990,0.1881) (0.1881,0.2574) (0.2574,0.0891) (0.0891,0.0693) (0.0693,0.8317) (0.8317,0.9802) (0.9802,0.7624) (0.7624,0.1485) (0.1485,0.7822) (0.7822,0.3861) (0.3861,0.6337) (0.6337,0.6040) (0.6040,0.2475) (0.2475,0.9703) (0.9703,0.6436) (0.6436,0.7228) (0.7228,0.6733) (0.6733,0.0792) (0.0792,0.9505) (0.9505,0.4059) (0.4059,0.8713) (0.8713,0.4554) (0.4554,0.4653) (0.4653,0.5842) (0.5842,0.0099)};
+                    \draw[<->, very thick, briqueChaine] (axis cs:0.4,0.5) -- (axis cs:0.4562,0.5899);
+                    \node[briqueChaine, font=\scriptsize, fill=white, inner sep=1pt, anchor=west] at (axis cs:0.55,0.47) {$d_2$};
+                \end{axis}
             \end{tikzpicture}
+
+            {\footnotesize $m = 101$, $a = 12$ : $\bm{h} = (5, 8)$,\\ $d_2 = 1/\sqrt{89} \approx 0{,}106$.}
         \end{column}
     \end{columns}
 \end{frame}
