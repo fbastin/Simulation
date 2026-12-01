@@ -1027,8 +1027,8 @@ end
                              xlabel={pas $h$}, ylabel={erreur forte},
                              xtick={0.0078125,0.03125,0.125}, xticklabels={$1/128$,$1/32$,$1/8$},
                              ytick={0.1,0.2,0.4}, yticklabels={$0{,}1$,$0{,}2$,$0{,}4$}]
-                    \addplot[cRK, mark=*, mark size=1.5pt] coordinates {(0.250000,0.4800) (0.125000,0.3353) (0.062500,0.2389) (0.031250,0.1746) (0.015625,0.1233) (0.007812,0.0868)};
-                    \addplot[gray, dashed, domain=0.0078125:0.25, samples=2, line width=0.5pt] {0.0868*sqrt(x/0.0078125)*1.25};
+                    \addplot[cRK, mark=*, mark size=1.5pt] coordinates {(0.250000,0.4879) (0.125000,0.3453) (0.062500,0.2433) (0.031250,0.1715) (0.015625,0.1205) (0.007812,0.0862)};
+                    \addplot[gray, dashed, domain=0.0078125:0.25, samples=2, line width=0.5pt] {0.0862*sqrt(x/0.0078125)*1.25};
                     \node[font=\scriptsize, gray!50!black, anchor=south east] at (axis cs:0.05,0.3) {pente $1/2$};
                 \end{loglogaxis}
             \end{tikzpicture}

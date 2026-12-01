@@ -206,7 +206,7 @@ Une variable globale non constante peut changer de valeur \emph{et de type} à t
 
 \subsection{Règle 3 : comprendre les machines à états de \texttt{ResumableFunctions.jl}}
 
-\begin{sloppypar}Une fonction \texttt{@resumable} peut être suspendue à chaque \texttt{@yield} et reprise plus tard. \texttt{ResumableFunctions.jl} la transforme, par métaprogrammation, en une \textbf{structure mutable qui implémente un automate à états finis} : chaque variable locale utilisée de part et d'autre d'un \texttt{@yield} devient un champ, un entier mémorise le point de suspension, et le corps est réécrit avec des sauts vers l'instruction qui suit chaque \texttt{@yield}. Pour que ces champs aient des types concrets :\end{sloppypar}
+\begin{sloppypar}Une fonction \texttt{@resumable} peut être suspendue à chaque \texttt{@yield} et reprise plus tard. \texttt{ResumableFunctions.jl} la transforme, par métaprogrammation, en une \textbf{structure mutable qui implémente un automate à états finis} : chaque argument et chaque variable locale devient un champ (sauf ceux marqués \texttt{@nosave}), un entier mémorise le point de suspension, et le corps est réécrit avec des sauts vers l'instruction qui suit chaque \texttt{@yield}. Pour que ces champs aient des types concrets :\end{sloppypar}
 \begin{itemize}
     \item \textbf{typer les arguments} de la fonction \texttt{@resumable} (\texttt{sim::Simulation}, \texttt{cfg::ConfigService}, ...), car les annotations servent à typer les champs de l'automate ;
     \item \textbf{ne jamais changer le type d'une variable locale} (écrire \texttt{attente = 0.0}, pas \texttt{attente = 0} suivi d'une affectation flottante).
@@ -456,7 +456,8 @@ Sur 30 réplications (section supplémentaire du notebook), l'attente moyenne es
 
 \begin{sloppypar}Une mesure par \texttt{@elapsed} est bruitée (interruptions du système, état des caches). \texttt{BenchmarkTools.jl} répète l'exécution jusqu'à obtenir une estimation stable :\end{sloppypar}
 \begin{lstlisting}[numbers=none]
-using BenchmarkTools                     # à ajouter à votre environnement
+using BenchmarkTools                     # dans l'environnement du cours
+somme_tirages(cfg, rng, N) = sum(rand(rng, cfg.loi) for _ in 1:N)
 @btime somme_tirages($cfg_par, $rng, 500_000)   # $ : évite de mesurer l'accès aux globales
 @benchmark somme_tirages($cfg_abs, $rng, 500_000)
 \end{lstlisting}

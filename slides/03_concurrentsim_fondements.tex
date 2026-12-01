@@ -318,9 +318,9 @@
 
     {\blue \texttt{run(sim, until)}}
     \begin{itemize}
-        \item exécute la boucle d'événements jusqu'à ce que l'échéancier soit vide ou que l'horloge atteigne \texttt{until} ;
-        \item \texttt{until} est une date, ou un événement : la simulation s'arrête alors quand il se réalise ;
-        \item \texttt{run(sim)} sans second argument s'arrête quand il n'y a plus rien à traiter.
+        \item exécute la boucle d'événements jusqu'à la date \texttt{until} ; l'horloge vaut alors \texttt{until}, même si l'échéancier s'est vidé avant ;
+        \item \texttt{until} peut aussi être un événement : la simulation s'arrête quand il se réalise (erreur \texttt{EmptySchedule} si l'échéancier se vide avant) ;
+        \item \texttt{run(sim)} sans second argument traite tout l'échéancier, puis laisse l'horloge à \texttt{Inf}.
     \end{itemize}
 
     \medskip

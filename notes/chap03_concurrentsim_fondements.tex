@@ -65,7 +65,7 @@ Un processus dans \texttt{ConcurrentSim.jl} est défini par une fonction annoté
 \begin{itemize}
     \item \texttt{timeout(sim, delay; priority=0, value=nothing)} crée et planifie immédiatement dans la FEL un événement de type \texttt{Timeout} à la date $\texttt{now(sim)} + \texttt{delay}$.
     \item \texttt{p = @process ma\_fonction(sim, args...)} instancie la coroutine, l'encapsule dans un objet \texttt{Process} (qui est lui-même un sous-type de \texttt{AbstractEvent} !), et planifie son démarrage immédiat à l'instant courant $\texttt{now(sim)}$.
-    \item \texttt{run(sim, until)} exécute la boucle d'événements de la simulation jusqu'à ce que la FEL soit vide ou que l'horloge atteigne la date d'arrêt \texttt{until} (qui peut être un réel $T_{\max}$ ou un événement quelconque).
+    \item \texttt{run(sim, until)} exécute la boucle d'événements jusqu'à la date d'arrêt \texttt{until} ; l'horloge vaut alors \texttt{until}, même si la FEL s'est vidée avant. \texttt{until} peut aussi être un événement : la simulation s'arrête quand il se réalise, et lève \texttt{EmptySchedule} si la FEL se vide avant. Sans second argument, \texttt{run(sim)} traite toute la FEL puis laisse l'horloge à \texttt{Inf} : relever \texttt{now(sim)} avant cet appel si l'on en a besoin.
 \end{itemize}
 
 \begin{lstlisting}[caption={Premier modèle orienté processus : deux tâches périodiques d'un serveur.}, label={lst:cs_basic_process}]

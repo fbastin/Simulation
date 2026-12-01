@@ -1060,7 +1060,7 @@ end
 \begin{frame}{À retenir}
     \begin{itemize}
         \item Une TRV se juge sur l'{\blue efficacité} $c_1 v_1 / (c_2 v_2)$, mesurée, et non sur la variance seule.
-        \item {\blue Antithétiques} : $\Var(Z) = \frac{\sigma_Y^2}{2}(1 + \Corr)$. Gain garanti si la réponse est monotone en chaque uniforme ; il faut l'inversion et des flux synchronisés.
+        \item {\blue Antithétiques} : $\Var(Z) = \frac{\sigma_Y^2}{2}(1 + \Corr)$. Jamais de perte si la réponse est monotone en chaque uniforme ($\Corr \le 0$), sans garantie de gain ; il faut l'inversion et des flux synchronisés.
         \item {\blue Contrôles} : $Y - \beta\,(C - \mu_C)$, avec $\mathrm{VRF} = 1 / (1 - \rho_{YC}^2)$. Plusieurs contrôles se traitent par une régression linéaire. L'espérance du contrôle doit être {\blue exacte}.
         \item {\blue Conditionnement} : enregistrer $\E[Y \mid Z]$ au lieu de $Y$ ne peut que réduire la variance.
         \item Sur une file chargée, les gains sont réels mais modestes : {\red toujours mesurer}.

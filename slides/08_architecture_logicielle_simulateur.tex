@@ -104,7 +104,7 @@ end
     \begin{itemize}
         \item {\blue Modularité} : une responsabilité par composant ; on change le scénario sans toucher à la dynamique.
         \item {\blue Testabilité} : chaque composant se teste seul ; une réplication est une fonction de ses arguments, sans effet de bord.
-        \item {\blue Performance} : des types concrets partout, aucune allocation dans le traitement d'un événement.
+        \item {\blue Performance} : des types concrets partout, des collecteurs qui n'allouent rien.
         \item {\blue Reproductibilité} : même code, mêmes versions, même germe : mêmes chiffres, quel que soit le nombre de fils d'exécution.
     \end{itemize}
 
@@ -854,7 +854,7 @@ f_const(N)   = (s = 0.0; for i in 1:N; s += TAUX_CONST * i; end; s)
 
     \medskip
     \begin{itemize}
-        \item Chaque variable locale utilisée de part et d'autre d'un \texttt{@yield} devient un {\blue champ} de la structure.
+        \item Chaque argument et chaque variable locale devient un {\blue champ} de la structure (sauf ceux marqués \texttt{@nosave}).
         \item Un entier mémorise le {\blue point de suspension}.
         \item Le corps est réécrit avec des {\blue sauts} vers l'instruction qui suit chaque \texttt{@yield}.
     \end{itemize}
@@ -883,7 +883,7 @@ f_const(N)   = (s = 0.0; for i in 1:N; s += TAUX_CONST * i; end; s)
 
     \begin{itemize}
         \item États 1, 2, 3 : le processus est suspendu, en attente d'un événement.
-        \item Champs de la structure : les arguments (\texttt{sim}, \texttt{classe}, \texttt{cfg}, \texttt{ctx}, \texttt{col}) et les variables locales qui survivent à un \texttt{@yield} (\texttt{t\_arr}, \texttt{duree}, \texttt{req}).
+        \item Champs : les arguments (\texttt{sim}, \texttt{classe}, \texttt{cfg}, \texttt{ctx}, \texttt{col}) et les variables locales (\texttt{t\_arr}, \texttt{duree}, \texttt{delai}, \texttt{req}).
     \end{itemize}
 \end{frame}
 
@@ -986,14 +986,14 @@ f_const(N)   = (s = 0.0; for i in 1:N; s += TAUX_CONST * i; end; s)
         \node[boite, minimum width=2.6cm] (r2) at (7.4, 0.2) {sous-flux 2};
         \node at (7.4, -0.3) {$\vdots$};
         \node[boite, minimum width=2.6cm] (r3) at (7.4, -0.95) {sous-flux $R$};
-        \node[boite] (t1) at (11.6, 0.6) {fil 1 : réplications $1, 3, \dots$};
-        \node[boite] (t2) at (11.6, -0.6) {fil 2 : réplications $2, 4, \dots$};
+        \node[boite] (t1) at (11.6, 0.6) {fil 1 : $r = 1, \dots, R/2$};
+        \node[boite] (t2) at (11.6, -0.6) {fil 2 : $r = R/2 + 1, \dots, R$};
         \draw[fleche] (g) -- (f);
         \draw[fleche] (f.east) -- (r1.west);
         \draw[fleche] (f.east) -- (r2.west);
         \draw[fleche] (f.east) -- (r3.west);
         \draw[fleche, violetMotCle] (r1.east) -- (t1.west);
-        \draw[fleche, violetMotCle] (r2.east) -- (t2.west);
+        \draw[fleche, violetMotCle] (r2.east) -- (t1.west);
         \draw[fleche, violetMotCle] (r3.east) -- (t2.west);
         \node[below] at (5.2, -1.4) {en série (\texttt{flux\_replication!})};
         \node[below, violetMotCle] at (10.6, -1.4) {en parallèle (\texttt{Threads.@threads})};
@@ -1365,6 +1365,7 @@ cfg_centre = ConfigService(6, 60.0, 540.0, Exponential(2.0), Exponential(0.5),
     \medskip
 \begin{lstlisting}
 using BenchmarkTools                     # dans l'environnement du cours
+somme_tirages(cfg, rng, N) = sum(rand(rng, cfg.loi) for _ in 1:N)
 @btime somme_tirages($cfg_par, $rng, 500_000)
 @benchmark somme_tirages($cfg_abs, $rng, 500_000)
 \end{lstlisting}
