@@ -471,7 +471,7 @@ En pratique, on n'écrit pas ces estimateurs à la main : \texttt{fit\_mle(Loi, 
 
 \medskip
 \begin{center}
-\small
+\footnotesize
 \begin{tabular}{lll}
 \toprule
 Loi & MLE & Remarque \\
@@ -804,12 +804,13 @@ Si la valeur $p$ est correcte, on doit rejeter dans environ $5\,\%$ des cas, soi
 
 \begin{frame}{Le résultat de l'expérience}
 \begin{center}
+\small
 \begin{tabular}{lcc}
 \toprule
  & Rejets sur $2\,000$ & Taux de rejet (attendu : $5\,\%$) \\
 \midrule
-Paramètre connu : \texttt{Exponential(3.0)} & $105$ & $5{,}2\,\%$ \\
-Paramètre estimé par \texttt{fit\_mle} & $13$ & {\red $0{,}6\,\%$} \\
+Paramètre connu : \texttt{Exponential(3.0)} & $105$ & $5{,}25\,\%$ \\
+Paramètre estimé par \texttt{fit\_mle} & $13$ & {\red $0{,}65\,\%$} \\
 \bottomrule
 \end{tabular}
 \end{center}

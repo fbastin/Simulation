@@ -41,7 +41,7 @@ Soit $\bm{U} = (U_1, \dots, U_m)$ un vecteur d'uniformes indépendantes. Si $h :
     \Cov\big(h(\bm{U}), \, h(\bm{1} - \bm{U})\big) \le 0.
     \label{eq:harris_ineq}
 \end{equation}
-\voirannexe{sec:annexe-ch11}
+\voirannexe{sec:annexe-ch12}
 \end{theoreme}
 
 \paragraph{Vérification empirique.} Pour $h(u) = e^{2u}$ (croissante), $50\,000$ paires antithétiques donnent un VRF de $8{,}5$ par rapport à $100\,000$ tirages indépendants (notebook du chapitre~12). Pour $h(u) = (u - 1/2)^2$, qui n'est pas monotone, $h(U) = h(1 - U)$ : la corrélation vaut $+1$ et la méthode \emph{double} la variance.
@@ -72,7 +72,7 @@ $Y(\beta)$ est sans biais pour tout $\beta$, et sa variance est minimale pour
     \beta^* = \frac{\Cov(Y, C)}{\Var(C)}, \qquad \Var\big(Y(\beta^*)\big) = \Var(Y)\big(1 - \rho_{YC}^2\big),
     \label{eq:beta_star}
 \end{equation}
-où $\rho_{YC} = \Corr(Y, C)$. \voirannexe{sec:annexe-ch11}
+où $\rho_{YC} = \Corr(Y, C)$. \voirannexe{sec:annexe-ch12}
 \end{theoreme}
 Le signe de la corrélation n'a pas d'importance : avec $|\rho_{YC}| = 0{,}9$, on élimine $81\,\%$ de la variance ($\mathrm{VRF} \approx 5{,}3$) pour un surcoût quasi nul.
 
@@ -265,7 +265,7 @@ Avec le listing~\ref{lst:ch11_cmc}, vérifiez que les deux estimateurs ont la m�
 \end{exercice}
 
 \section{Matériel supplémentaire}
-\label{sec:supp-ch11}
+\label{sec:supp-ch12}
 \supplementaire
 
 \subsection{Exemple classique : politique de stock $(s, S)$}
@@ -341,7 +341,7 @@ Les gains du QMC diminuent quand la dimension effective augmente : une simulatio
 \end{exercice}
 
 \section{Annexe : démonstrations}
-\label{sec:annexe-ch11}
+\label{sec:annexe-ch12}
 \annexepreuves
 
 \begin{proof}[Démonstration du théorème~\ref{thm:monotone_antithetic}]

@@ -38,7 +38,7 @@ Si les $D_r$ sont i.i.d.\ et approximativement normales (ou si $R$ est assez gra
     \label{eq:ic_paired_t}
 \end{equation}
 \end{proposition}
-\voirannexe{sec:annexe-ch13}
+\voirannexe{sec:annexe-ch14}
 
 C'est simplement l'intervalle de Student du chapitre~\ref{chap:analyse_sorties} appliqué à l'échantillon $D_1, \dots, D_R$.
 
@@ -56,7 +56,7 @@ Avec $\bar{Y}_i$ et $S_i^2$ la moyenne et la variance empiriques de la configura
     \label{eq:ic_welch}
 \end{equation}
 \end{proposition}
-\voirannexe{sec:annexe-ch13}
+\voirannexe{sec:annexe-ch14}
 
 \begin{remarque}[Lequel choisir ?]
 Sans couplage, Welch dispose de plus de degrés de liberté (jusqu'à $2R - 2$ contre $R - 1$). Mais dès que les CRN induisent une corrélation positive, la baisse de $S_D^2$ l'emporte largement. Il faut donc concevoir le simulateur pour que les CRN fonctionnent : un flux par source d'aléa et des tirages faits à l'arrivée de chaque requête (Chapitre~\ref{chap:reduction_variance_2_crn}).
@@ -85,7 +85,7 @@ Si l'intervalle $I_c$ couvre son paramètre $\theta_c$ avec probabilité $1 - \a
     \label{eq:bonferroni}
 \end{equation}
 \end{theoreme}
-\voirannexe{sec:annexe-ch13}
+\voirannexe{sec:annexe-ch14}
 
 En prenant $\alpha_c = \alpha / C$, on garantit un niveau \emph{global} d'au moins $1 - \alpha$. L'inégalité ne suppose aucune indépendance entre les intervalles : elle reste valide avec les CRN.
 
@@ -150,7 +150,7 @@ Les variances des configurations sont inconnues et différentes. La procédure d
 
 \begin{table}[htbp]
 \centering
-\caption{Constante de Rinott $h(k, n_0, 1-\alpha)$, obtenue par intégration numérique (annexe, section~\ref{sec:annexe-ch13}).}
+\caption{Constante de Rinott $h(k, n_0, 1-\alpha)$, obtenue par intégration numérique (annexe, section~\ref{sec:annexe-ch14}).}
 \label{tab:rinott_h}
 \begin{tabular}{@{}ccccccc@{}}
 \toprule
@@ -341,10 +341,10 @@ end
 
 % ==============================================================================
 \section{Exercices}
-\label{sec:exercices_chap13}
+\label{sec:exercices_chap14}
 
 \begin{exercice}[Apparié ou Welch ?]
-\label{ex:chap13_ex1}
+\label{ex:chap14_ex1}
 On compare le temps de réponse moyen $\mu_1$ et $\mu_2$ de deux politiques de répartition dans un centre de données, avec $R = 16$ réplications par politique. On observe $S_1^2 = 14{,}4$, $S_2^2 = 8{,}1$, $\bar{Y}_1 = 22{,}5$~ms et $\bar{Y}_2 = 19{,}8$~ms.
 \begin{enumerate}
     \item Les deux politiques ont été simulées avec des flux indépendants. Calculez $\hat{\nu}$ et l'intervalle de Welch à $95\,\%$ (on donne $t_{27; 0{,}975} = 2{,}052$ et $t_{28; 0{,}975} = 2{,}048$). La différence est-elle significative ?
@@ -354,7 +354,7 @@ On compare le temps de réponse moyen $\mu_1$ et $\mu_2$ de deux politiques de r
 \end{exercice}
 
 \begin{exercice}[Bonferroni et Rinott]
-\label{ex:chap13_ex2}
+\label{ex:chap14_ex2}
 On compare $k = 5$ configurations d'une grappe pour minimiser le temps de réponse moyen (en ms), avec $\alpha = 0{,}05$ et $\delta^* = 0{,}5$~ms. Un pilote de $n_0 = 15$ réplications indépendantes donne :
 \begin{center}
 \begin{tabular}{@{}cccccc@{}}
@@ -374,7 +374,7 @@ $S_i(15)$ & $1{,}20$ & $2{,}10$ & $1{,}50$ & $0{,}90$ & $2{,}40$ \\
 \end{exercice}
 
 \begin{exercice}[Analyse d'un plan $2^3$]
-\label{ex:chap13_ex3}
+\label{ex:chap14_ex3}
 On étudie l'effet de trois facteurs sur le débit (requêtes/s) d'une passerelle d'API : la taille du pool de connexions ($x_1$ : 16 ou 64), la compression des réponses ($x_2$ : non ou oui) et la mise en cache des jetons d'authentification ($x_3$ : non ou oui). Les réponses moyennes aux 8 points, dans l'ordre du tableau~\ref{tab:matrice_signes_2_3}, sont
 \[
     \bar{Y}_1 = 42, \quad \bar{Y}_2 = 50, \quad \bar{Y}_3 = 46, \quad \bar{Y}_4 = 62, \quad \bar{Y}_5 = 44, \quad \bar{Y}_6 = 52, \quad \bar{Y}_7 = 48, \quad \bar{Y}_8 = 64.
@@ -388,7 +388,7 @@ On étudie l'effet de trois facteurs sur le débit (requêtes/s) d'une passerell
 
 % ==============================================================================
 \section{Matériel supplémentaire}
-\label{sec:supp-ch13}
+\label{sec:supp-ch14}
 \supplementaire
 
 \subsection{Élimination séquentielle de Kim et Nelson}
@@ -532,7 +532,7 @@ end
 \end{lstlisting}
 
 \begin{exercice}[Plan fractionnaire $2^{5-1}$]
-\label{ex:chap13_ex4}
+\label{ex:chap14_ex4}
 On veut cribler $k = 5$ facteurs agissant sur le taux de perte de paquets d'un routeur en 16 configurations seulement, avec le générateur $x_5 = x_1 x_2 x_3 x_4$.
 \begin{enumerate}
     \item Donnez la relation de définition et la résolution du plan.
@@ -542,7 +542,7 @@ On veut cribler $k = 5$ facteurs agissant sur le taux de perte de paquets d'un r
 
 % ==============================================================================
 \section{Annexe : démonstrations}
-\label{sec:annexe-ch13}
+\label{sec:annexe-ch14}
 \annexepreuves
 
 \begin{proof}[Démonstration de la proposition~\ref{prop:ic_apparie_student}]

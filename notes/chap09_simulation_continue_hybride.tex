@@ -254,11 +254,11 @@ L'algorithme de Gillespie est une simulation à événements discrets dont la li
 
 \subsection{La limite fluide}
 
-\begin{theoreme}[Kurtz, 1970]
+\begin{theoreme}[Kurtz, 1970 et 1971]
 \label{thm:kurtz}
 Soit $\bm{X}^N(t)$ une chaîne de population dont les taux s'écrivent $a_j(\bm{X}) = N\,\alpha_j(\bm{X}/N)$, avec $\alpha_j$ lipschitziennes. Si $\bm{X}^N(0)/N \to \bm{x}_0$, alors pour tout horizon $T$ fini,
 \[
-    \sup_{t \le T} \Bigl\| \frac{\bm{X}^N(t)}{N} - \bm{x}(t) \Bigr\| \xrightarrow[N \to \infty]{\text{p.s.}} 0,
+    \sup_{t \le T} \Bigl\| \frac{\bm{X}^N(t)}{N} - \bm{x}(t) \Bigr\| \xrightarrow[N \to \infty]{\Prob} 0,
     \qquad \dot{\bm{x}} = \sum_j \bm{\nu}_j\, \alpha_j(\bm{x}),\ \ \bm{x}(0) = \bm{x}_0,
 \]
 et les fluctuations autour de $\bm{x}(t)$ sont d'ordre $1/\sqrt{N}$.

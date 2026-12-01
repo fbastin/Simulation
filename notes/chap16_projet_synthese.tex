@@ -343,10 +343,10 @@ Les travaux pratiques se font en équipe de 2 ou 3. Chaque remise comprend un d�
 
 % ==============================================================================
 \section{Exercices de synthèse}
-\label{sec:exercices_chap15}
+\label{sec:exercices_chap16}
 
 \begin{exercice}[Loi de Little dans la grappe]
-\label{ex:chap15_ex1}
+\label{ex:chap16_ex1}
 Dans le modèle du listing~\ref{lst:chap15_grappe}, ajoutez un \texttt{Accumulate} du nombre de requêtes présentes $n(t)$.
 \begin{enumerate}
     \item Sur une fenêtre complète (requêtes arrivées dans $[0, 14\,400]$, système vidé ensuite), quelle relation doit-il exister entre l'intégrale de $n(t)$, le nombre de requêtes et la moyenne des temps de séjour (requêtes abandonnées comprises) ?
@@ -355,7 +355,7 @@ Dans le modèle du listing~\ref{lst:chap15_grappe}, ajoutez un \texttt{Accumulat
 \end{exercice}
 
 \begin{exercice}[Synchronisation des CRN]
-\label{ex:chap15_ex2}
+\label{ex:chap16_ex2}
 Dans \texttt{arrivees}, la durée de service est tirée à l'arrivée sur le flux \texttt{f\_srv}, même pour les candidats rejetés par l'amincissement.
 \begin{enumerate}
     \item Pourquoi tirer la durée \emph{avant} de savoir si le candidat est accepté ne change-t-il rien à la loi du modèle ?
@@ -364,7 +364,7 @@ Dans \texttt{arrivees}, la durée de service est tirée à l'arrivée sur le flu
 \end{exercice}
 
 \begin{exercice}[Optimiser le réglage de l'autoscaler]
-\label{ex:chap15_ex3}
+\label{ex:chap16_ex3}
 On veut choisir la cible $\in [0{,}5;\ 1{,}0]$ et le délai entre deux décisions $\in [10, 120]$~s.
 \begin{enumerate}
     \item Proposez un plan $2^2$ avec point central pour savoir si ces deux facteurs interagissent.
@@ -374,7 +374,7 @@ On veut choisir la cible $\in [0{,}5;\ 1{,}0]$ et le délai entre deux décision
 
 % ==============================================================================
 \section{Matériel supplémentaire}
-\label{sec:supp-ch15}
+\label{sec:supp-ch16}
 \supplementaire
 
 Les deux études de cas suivantes appliquent la même démarche à des systèmes d'autres domaines.
@@ -717,7 +717,7 @@ end
 \subsection{Exercices sur les études de cas supplémentaires}
 
 \begin{exercice}[Vérification croisée par la loi de Little dans un service d'urgences]
-\label{ex:chap15_supp1}
+\label{ex:chap16_supp1}
 Dans l'étude de cas du service d'urgences (Section~\ref{sec:etude_cas_urgences}), supposons que l'on fixe temporairement le taux d'arrivée à une valeur constante $\lambda = 15$~patients/heure et la dotation en médecins à $c = 6$ sur toute la journée, sans abandon.
 \begin{enumerate}
     \item Sachant que les proportions des trois catégories sont $(p_1, p_2, p_3) = (0{,}08, \; 0{,}37, \; 0{,}55)$ et que les durées moyennes de consultation médicale sont respectivement $(45, 20, 10)$~minutes, calculez le temps moyen de service médical tous patients confondus $\E[S]$ et le taux d'occupation théorique $\rho = \frac{\lambda \E[S]}{c}$ des médecins.
@@ -726,12 +726,12 @@ Dans l'étude de cas du service d'urgences (Section~\ref{sec:etude_cas_urgences}
 \end{exercice}
 
 \begin{exercice}[Synchronisation des nombres aléatoires communs avec amincissement NHPP]
-\label{ex:chap15_supp2}
+\label{ex:chap16_supp2}
 Dans le modèle du service d'urgences (Listing~\ref{lst:chap15_urgences}), expliquez pourquoi le générateur d'arrivées \texttt{generateur\_nhpp\_urgences} utilise quatre flux \texttt{MRG32k3a} distincts \texttt{rng\_arr}, \texttt{rng\_cat}, \texttt{rng\_tri} et \texttt{rng\_med} (obtenus par \texttt{next\_stream!}), et tire systématiquement les durées \texttt{d\_tri} et \texttt{d\_med} dès la création du patient à l'instant d'arrivée plutôt qu'au moment où le patient obtient effectivement la ressource infirmier ou médecin. Quel phénomène délétère observerait-on lors de la comparaison de deux grilles d'horaires $(4, 4, 4)$ et $(2, 6, 4)$ si un seul générateur global était appelé au moment de l'entrée en service ?
 \end{exercice}
 
 \begin{exercice}[Conception d'un plan d'expériences et optimisation pour le réseau de vélos]
-\label{ex:chap15_supp3}
+\label{ex:chap16_supp3}
 Pour le réseau de vélos en libre-service à $S = 4$ stations de la Section~\ref{sec:etude_cas_velos}, on souhaite étudier conjointement l'influence de la capacité du camion de rééquilibrage ($K_{\text{cam}} \in \{8, 16\}$), de la fréquence des tournées ($\Delta t_{\text{reb}} \in \{30, 90\}$~minutes) et de l'ajout de $5$ bornes supplémentaires à chacune des deux stations centrales ($s = 3, 4$).
 \begin{enumerate}
     \item Formulez le plan factoriel complet $2^3$ correspondant et expliquez comment organiser les flux et sous-flux aléatoires pour estimer les effets principaux et les interactions avec une variance minimale.

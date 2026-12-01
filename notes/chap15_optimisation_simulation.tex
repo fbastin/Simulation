@@ -90,7 +90,7 @@ La valeur optimale SAA $\hat{v}_N = \min_x \hat{f}_N(x)$ sous-estime en moyenne 
     \label{eq:biais_saa}
 \end{equation}
 \end{proposition}
-\voirannexe{sec:annexe-ch14}
+\voirannexe{sec:annexe-ch15}
 
 L'intuition est simple : en prenant le minimum de valeurs bruitées, on choisit de préférence les points qui ont eu de la chance. Il ne faut donc jamais annoncer $\hat v_N$ comme le coût qu'on obtiendra.
 
@@ -238,10 +238,10 @@ end
 
 % ==============================================================================
 \section{Exercices}
-\label{sec:exercices_chap14}
+\label{sec:exercices_chap15}
 
 \begin{exercice}[Biais optimiste]
-\label{ex:chap14_ex1}
+\label{ex:chap15_ex1}
 Deux configurations $\mathcal{X} = \{1, 2\}$ ont le même coût moyen $f(1) = f(2) = 10$, et les évaluations $F(x, \bm{\omega})$ sont normales de variance $\sigma^2 = 4$, indépendantes entre configurations.
 \begin{enumerate}
     \item Montrez que $\hat{f}_N(x) \sim \mathcal{N}(10, 4/N)$. En utilisant $\min(A, B) = \frac{1}{2}(A + B - |A - B|)$ et $\E|Z| = \sqrt{2/\pi}$ pour $Z \sim \mathcal{N}(0, 1)$, calculez $\E[\hat{v}_N]$ et vérifiez que $\E[\hat{v}_N] < v^* = 10$.
@@ -251,7 +251,7 @@ Deux configurations $\mathcal{X} = \{1, 2\}$ ont le même coût moyen $f(1) = f(
 \end{exercice}
 
 \begin{exercice}[Différences finies avec et sans CRN]
-\label{ex:chap14_ex2}
+\label{ex:chap15_ex2}
 Soit $F(\theta, \bm{\omega}) = \theta^2 U_1 + \theta U_2$, avec $U_1, U_2$ indépendantes de moyenne 1 et de variance 1.
 \begin{enumerate}
     \item Calculez $f(\theta)$ et $f'(1)$. Montrez que la différence centrée est sans biais pour tout $h$.
@@ -260,7 +260,7 @@ Soit $F(\theta, \bm{\omega}) = \theta^2 U_1 + \theta U_2$, avec $U_1, U_2$ indé
 \end{exercice}
 
 \begin{exercice}[Dimensionner avec une contrainte de qualité]
-\label{ex:chap14_ex3}
+\label{ex:chap15_ex3}
 Pour la grappe de la section~\ref{sec:saa}, on remplace la pénalité par une contrainte : choisir le plus petit $c$ tel que $\Prob(T > 1\ \text{s}) \le 1\,\%$.
 \begin{enumerate}
     \item Avec la formule théorique du notebook, quelle est la réponse ? Pourquoi la contrainte ne peut-elle pas descendre sous $e^{-5} \approx 0{,}67\,\%$ ?
@@ -269,13 +269,13 @@ Pour la grappe de la section~\ref{sec:saa}, on remplace la pénalité par une co
 \end{exercice}
 
 \begin{exercice}[SPSA contre différences finies]
-\label{ex:chap14_ex4}
+\label{ex:chap15_ex4}
 Pour les microservices, implémentez Robbins-Monro avec un gradient par différences centrées coordonnée par coordonnée (6 simulations par itération) et comparez-le à SPSA \emph{à nombre de simulations égal}. Mesurez l'écart $f(\bar x) - f^*$ sur 10 exécutions indépendantes de chaque algorithme. Que se passerait-il avec $d = 30$ microservices ?
 \end{exercice}
 
 % ==============================================================================
 \section{Matériel supplémentaire}
-\label{sec:supp-ch14}
+\label{sec:supp-ch15}
 \supplementaire
 
 \subsection{Analyse de perturbation infinitésimale (IPA)}
@@ -409,7 +409,7 @@ end
 \subsection{Exemples classiques}
 
 \begin{exercice}[IPA sur un stock de type \emph{newsvendor}]
-\label{ex:chap14_ex5}
+\label{ex:chap15_ex5}
 Un gestionnaire recomplète chaque matin un stock au niveau $x > 0$ ; la demande $D$ a une densité continue. Le coût journalier est $F(x, D) = h_{\text{st}} \max(0, x - D) + p \max(0, D - x)$.
 \begin{enumerate}
     \item Calculez $\partial F(x, D)/\partial x$ pour $D \neq x$ et justifiez l'interversion avec l'espérance.
@@ -419,7 +419,7 @@ Un gestionnaire recomplète chaque matin un stock au niveau $x > 0$ ; la demande
 \end{exercice}
 
 \begin{exercice}[Fonction de score]
-\label{ex:chap14_ex6}
+\label{ex:chap15_ex6}
 Dans un centre de réparation, la durée de traitement $X$ suit une loi Gamma de forme 2 et d'échelle $\theta$, de densité $f_\theta(x) = \frac{x}{\theta^2} e^{-x/\theta}$. Une pénalité de 100~\$ s'applique si $X > \tau$ ; on veut la dérivée de $J(\theta) = 100\,\Prob_\theta(X > \tau)$.
 \begin{enumerate}
     \item Pourquoi l'IPA échoue-t-elle ?
@@ -429,7 +429,7 @@ Dans un centre de réparation, la durée de traitement $X$ suit une loi Gamma de
 
 % ==============================================================================
 \section{Annexe : démonstrations}
-\label{sec:annexe-ch14}
+\label{sec:annexe-ch15}
 \annexepreuves
 
 \begin{proof}[Démonstration de la proposition~\ref{prop:biais_saa}]

@@ -31,7 +31,7 @@ Soit $Y_1, \dots, Y_n$ une série stationnaire de variance $\sigma^2$ et d'autoc
     \sigma_\infty^2 = \sigma^2 \Big( 1 + 2 \sum_{j=1}^\infty \rho_j \Big).
     \label{eq:var_bar_y_corr}
 \end{equation}
-La constante $\sigma_\infty^2$ s'appelle la \textbf{variance asymptotique}. \voirannexe{sec:annexe-ch10}
+La constante $\sigma_\infty^2$ s'appelle la \textbf{variance asymptotique}. \voirannexe{sec:annexe-ch11}
 \end{proposition}
 
 Le facteur $1 + 2\sum_j \rho_j$ dépasse couramment $20$ à $200$ dans une file chargée. L'estimateur naïf $S^2/n$ ignore ce facteur : quand les $\rho_j$ sont positifs, il sous-estime la variance de $\bar{Y}_n$ d'autant (le biais propre de $S^2$, d'ordre $1/n$, est négligeable en comparaison).
@@ -106,7 +106,7 @@ Ce n'est pas la même chose que la moyenne des moyennes $\frac{1}{R}\sum_r A_r/N
     \hat{\theta} \pm t_{R-1,\,1-\alpha/2} \, \frac{S_V}{\bar{N} \sqrt{R}}, \qquad V_r = A_r - \hat{\theta} N_r.
     \label{eq:delta_ratio}
 \end{equation}
-Il suffit de calculer l'écart-type des résidus $V_r$ : trois lignes de Julia. La justification est en annexe (section~\ref{sec:annexe-ch10}).
+Il suffit de calculer l'écart-type des résidus $V_r$ : trois lignes de Julia. La justification est en annexe (section~\ref{sec:annexe-ch11}).
 
 \section{Simulations en régime stationnaire}
 
@@ -198,7 +198,7 @@ Sur le serveur $M/M/1$ à $\rho = 0{,}8$ avec $R = 50$ réplications de $3\,000$
 
 \begin{theoreme}[Validité asymptotique des moyennes par lots]
 \label{thm:batch_means}
-Si la série stationnaire $\{Y_i\}$ a une variance asymptotique $0 < \sigma_\infty^2 < \infty$ et vérifie un théorème central limite fonctionnel, alors, pour $k \ge 2$ fixé et $b \to \infty$, la statistique $(\bar{Y} - \mu)/(S_B/\sqrt{k})$ converge en loi vers une loi de Student à $k - 1$ degrés de liberté. \voirannexe{sec:annexe-ch10}
+Si la série stationnaire $\{Y_i\}$ a une variance asymptotique $0 < \sigma_\infty^2 < \infty$ et vérifie un théorème central limite fonctionnel, alors, pour $k \ge 2$ fixé et $b \to \infty$, la statistique $(\bar{Y} - \mu)/(S_B/\sqrt{k})$ converge en loi vers une loi de Student à $k - 1$ degrés de liberté. \voirannexe{sec:annexe-ch11}
 \end{theoreme}
 
 Le théorème dit « $b \to \infty$ » ; en pratique, quelle taille suffit ? Mesurons-le. Le tableau~\ref{tab:couverture_bm} donne la couverture réelle de l'intervalle à $95\,\%$ sur $500$ expériences, avec $k = 20$ lots, pour le serveur $M/M/1$ à $\rho = 0{,}8$. Pour exécuter $500 \times 400\,000$ requêtes en quelques secondes, l'expérience utilise la récurrence de Lindley~\eqref{eq:lindley}, qui simule exactement le même modèle que \texttt{ConcurrentSim.jl} environ cent fois plus vite.
@@ -231,7 +231,7 @@ Avec \texttt{SimCollectors}, les observations conservées vont dans un \texttt{T
 
 \begin{itemize}
     \item \textbf{Méthode spectrale.} Elle estime directement $\sigma_\infty^2$ dans~\eqref{eq:var_bar_y_corr} par une somme pondérée des autocovariances empiriques (noyau de Bartlett). Elle est utilisée par certains logiciels, mais le choix de la troncature est délicat.
-    \item \textbf{Méthode régénérative (intuition).} Certains systèmes « recommencent à zéro » de temps en temps : chaque fois qu'une requête arrive dans un système complètement vide, le futur est indépendant du passé. Ces instants découpent la trajectoire en \textbf{cycles i.i.d.}, sans aucun biais d'initialisation. La moyenne stationnaire est alors un \emph{ratio} (aire totale d'un cycle divisée par sa durée), traité exactement par la méthode delta de la section~\ref{sec:delta}. Limite : dans un système chargé ou complexe, les retours à l'état vide deviennent rares et les cycles sont trop longs. Détails et intervalle de confiance en annexe (section~\ref{sec:annexe-ch10}).
+    \item \textbf{Méthode régénérative (intuition).} Certains systèmes « recommencent à zéro » de temps en temps : chaque fois qu'une requête arrive dans un système complètement vide, le futur est indépendant du passé. Ces instants découpent la trajectoire en \textbf{cycles i.i.d.}, sans aucun biais d'initialisation. La moyenne stationnaire est alors un \emph{ratio} (aire totale d'un cycle divisée par sa durée), traité exactement par la méthode delta de la section~\ref{sec:delta}. Limite : dans un système chargé ou complexe, les retours à l'état vide deviennent rares et les cycles sont trop longs. Détails et intervalle de confiance en annexe (section~\ref{sec:annexe-ch11}).
 \end{itemize}
 
 \section{Mise en \oe{}uvre en Julia avec \texttt{SimCollectors.jl}}
@@ -434,7 +434,7 @@ Pour un serveur $M/M/1$ à $\rho = 0{,}95$ ($W_q = 19$) démarrant vide : exécu
 \end{exercice}
 
 \section{Matériel supplémentaire}
-\label{sec:supp-ch10}
+\label{sec:supp-ch11}
 \supplementaire
 
 \subsection{Exemple classique : dimensionnement d'une clinique de vaccination}
@@ -461,7 +461,7 @@ File $M/G/1$ avec $\lambda = 0{,}7$ et $S \sim \mathcal{U}(0{,}5 ; 1{,}5)$ ; un 
 \end{exercice}
 
 \section{Annexe : démonstrations}
-\label{sec:annexe-ch10}
+\label{sec:annexe-ch11}
 \annexepreuves
 
 \begin{proof}[Démonstration de la proposition~\ref{prop:var_correlated}]

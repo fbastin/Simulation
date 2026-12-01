@@ -486,21 +486,20 @@ Le modèle du listing~\ref{lst:cs_priority_resource} s'interprète tel quel comm
 
 \subsection{Atelier de production avec pannes de machine}
 
-Une machine usine des pièces de durée nominale $5$ ; elle tombe en panne selon une loi exponentielle de moyenne $40$ (MTTF) et est réparée en un temps exponentiel de moyenne $6$ (MTTR). La pièce interrompue reprend où elle en était (\emph{preemptive-resume}). C'est le même motif que le listing~\ref{lst:cs_machine_interrupt}.
+Une machine usine des pièces de durée nominale $2$ ; elle tombe en panne selon une loi exponentielle de moyenne $40$ (MTTF) et est réparée en un temps exponentiel de moyenne $5$ (MTTR). La pièce interrompue reprend où elle en était (\emph{preemptive-resume}). C'est le même motif que le listing~\ref{lst:cs_machine_interrupt}, et le code est celui du notebook.
 
 \begin{lstlisting}[caption={Machine sujette à des pannes aléatoires interrompant la pièce en cours, avec reprise.}, label={lst:supp_atelier_pannes}]
-using ConcurrentSim, ResumableFunctions, RandomDataStreams, Distributions
-
-mutable struct AtelierMachine
+using ConcurrentSim, ResumableFunctions, RandomDataStreams, Distributions, Printf
+mutable struct AtelierUsinage
     proc_production::Union{Process, Nothing}
     en_panne::Bool
-    reparation_terminee::Event
-    pieces_produites::Int
+    fin_reparation::Event
+    pieces_finies::Int
     nb_pannes::Int
+    temps_reparation_total::Float64
 end
 
-@resumable function production_continue(sim::Environment, atelier::AtelierMachine,
-                                        duree_piece::Float64)
+@resumable function boucle_production(sim::Environment, atelier::AtelierUsinage, duree_piece::Float64)
     while true
         t_restant = duree_piece
         while t_restant > 1e-9
@@ -508,49 +507,59 @@ end
             interrompu = false
             try
                 @yield timeout(sim, t_restant)
-                t_restant = 0.0 # Pièce terminée sans interruption
+                t_restant = 0.0
             catch err
                 err isa ConcurrentSim.InterruptException || rethrow(err)
-                t_restant -= now(sim) - t_debut
-                interrompu = true   # pas de @yield autorisé dans un bloc catch
+                t_restant -= (now(sim) - t_debut)
+                interrompu = true   # pas de @yield dans un bloc catch
             end
             if interrompu
-                @yield atelier.reparation_terminee
+                @yield atelier.fin_reparation
             end
         end
-        atelier.pieces_produites += 1
+        atelier.pieces_finies += 1
     end
 end
 
-@resumable function generateur_pannes(sim::Environment, atelier::AtelierMachine,
-                                      flux_pannes, flux_rep, loi_mttf::Distribution,
-                                      loi_mttr::Distribution)
+@resumable function boucle_pannes(sim::Environment, atelier::AtelierUsinage,
+                                  flux_pannes, flux_rep, mttf::Float64, mttr::Float64)
+    loi_mttf = Exponential(mttf)
+    loi_mttr = Exponential(mttr)
     while true
         @yield timeout(sim, rand(flux_pannes, loi_mttf))
         if !atelier.en_panne && atelier.proc_production !== nothing
             atelier.en_panne = true
             atelier.nb_pannes += 1
-            atelier.reparation_terminee = Event(sim)
-            @yield interrupt(atelier.proc_production, "Panne mecanique")
-            @yield timeout(sim, rand(flux_rep, loi_mttr))
+            atelier.fin_reparation = Event(sim)
+            @yield interrupt(atelier.proc_production, "Panne broche")
+            d_rep = rand(flux_rep, loi_mttr)
+            @yield timeout(sim, d_rep)
+            atelier.temps_reparation_total += d_rep
             atelier.en_panne = false
-            succeed(atelier.reparation_terminee)
+            succeed(atelier.fin_reparation)
         end
     end
 end
 
-function simuler_machine_avec_pannes(; horizon::Float64=1_000.0, seed::Int=77)
+function simuler_atelier_pannes(horizon::Float64=10_000.0; duree_piece=2.0, mttf=40.0, mttr=5.0, seed=42)
     gen = MRG32k3aGen(seed)
-    flux_pannes, flux_rep = next_stream!(gen), next_stream!(gen)
     sim = Simulation()
-    atelier = AtelierMachine(nothing, false, Event(sim), 0, 0)
-    atelier.proc_production = @process production_continue(sim, atelier, 5.0)
-    @process generateur_pannes(sim, atelier, flux_pannes, flux_rep,
-                               Exponential(40.0), Exponential(6.0))
+    atelier = AtelierUsinage(nothing, false, Event(sim), 0, 0, 0.0)
+    atelier.proc_production = @process boucle_production(sim, atelier, duree_piece)
+    @process boucle_pannes(sim, atelier, next_stream!(gen), next_stream!(gen), mttf, mttr)
     run(sim, horizon)
-    return (pieces = atelier.pieces_produites, pannes = atelier.nb_pannes)
+
+    dispo_theo = mttf / (mttf + mttr)
+    pieces_theo = (horizon * dispo_theo) / duree_piece
+    @printf("Pannes subies : %d | Disponibilite theorique = %.4f\n", atelier.nb_pannes, dispo_theo)
+    @printf("Pieces produites = %d (attendu theorique sous preemptive-resume : %.1f)\n",
+            atelier.pieces_finies, pieces_theo)
 end
+
+simuler_atelier_pannes()
 \end{lstlisting}
+
+La disponibilité théorique vaut $\text{MTTF}/(\text{MTTF} + \text{MTTR}) = 40/45 \approx 0{,}889$ ; sous \emph{preemptive-resume}, aucun travail n'est perdu, et l'on attend $10\,000 \times 0{,}889 / 2 \approx 4\,444$ pièces sur l'horizon. Avec le germe 42, la simulation compte $214$ pannes et $4\,518$ pièces : l'écart, de l'ordre de $1{,}7\,\%$, vient de la variabilité des durées de panne et de réparation sur une seule trajectoire.
 
 \subsection{Chaîne logistique : réservoir continu et magasin filtrable}
 

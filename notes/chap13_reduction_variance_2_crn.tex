@@ -20,7 +20,7 @@ Si l'on soumet les deux systèmes \textbf{aux mêmes aléas} (mêmes instants d'
 
 \begin{theoreme}[Monotonie de même sens et covariance positive]
 \label{thm:crn_monotone}
-Si $Y_1 = h_1(\bm{U})$ et $Y_2 = h_2(\bm{U})$, où $\bm{U}$ est un vecteur d'uniformes indépendantes et où $h_1$ et $h_2$ sont monotones \emph{dans le même sens} en chaque coordonnée, alors $\Cov(Y_1, Y_2) \ge 0$. \voirannexe{sec:annexe-ch12}
+Si $Y_1 = h_1(\bm{U})$ et $Y_2 = h_2(\bm{U})$, où $\bm{U}$ est un vecteur d'uniformes indépendantes et où $h_1$ et $h_2$ sont monotones \emph{dans le même sens} en chaque coordonnée, alors $\Cov(Y_1, Y_2) \ge 0$. \voirannexe{sec:annexe-ch13}
 \end{theoreme}
 
 Les différences $D_r$ sont i.i.d. ; l'intervalle de confiance est celui du \textbf{test $t$ apparié} :
@@ -186,7 +186,7 @@ est sans biais, où $\bar{Y}_k$ et $\sigma_k^2$ sont la moyenne et la variance d
     \item Avec l'\textbf{allocation proportionnelle} $n_k = n p_k$, la variance vaut $\frac{1}{n}\sum_k p_k \sigma_k^2$ : elle n'est jamais supérieure à celle du Monte-Carlo, dont on retire toute la variance \emph{entre} strates.
     \item L'\textbf{allocation de Neyman} $n_k \propto p_k \sigma_k$ minimise~\eqref{eq:strat_var} ; la variance vaut alors $\frac{1}{n}\big(\sum_k p_k\sigma_k\big)^2$.
 \end{enumerate}
-\voirannexe{sec:annexe-ch12}
+\voirannexe{sec:annexe-ch13}
 \end{theoreme}
 Les $\sigma_k$ sont inconnus : on les estime sur une petite étude pilote.
 
@@ -211,7 +211,7 @@ L'\textbf{échantillonnage préférentiel} (\emph{importance sampling}, IS) simu
     \E_f[h(\bm{X})] = \E_g\big[h(\bm{X}) \, L(\bm{X})\big], \qquad L(\bm{x}) = \frac{f(\bm{x})}{g(\bm{x})},
     \label{eq:is_identity}
 \end{equation}
-à condition que $g > 0$ partout où $h f \neq 0$. \voirannexe{sec:annexe-ch12} Pour une trajectoire, $L$ est le produit des rapports de vraisemblance de chaque tirage : il se calcule au fil de la simulation, en une multiplication par tirage.
+à condition que $g > 0$ partout où $h f \neq 0$. \voirannexe{sec:annexe-ch13} Pour une trajectoire, $L$ est le produit des rapports de vraisemblance de chaque tirage : il se calcule au fil de la simulation, en une multiplication par tirage.
 
 \begin{exemple}[Débordement du tampon d'un routeur]
 Un routeur reçoit des paquets au taux $\lambda = 0{,}4$ et les transmet au taux $\mu = 1$. Partant d'un paquet en attente, on cherche la probabilité $p_B$ que le tampon atteigne $B = 20$ paquets avant de se vider. Seule compte la suite des transitions : $+1$ (une arrivée, probabilité $\lambda/(\lambda + \mu)$) ou $-1$ (un départ). C'est le problème de la ruine du joueur, et $p_B = \frac{1-\rho}{1-\rho^B}\rho^{B-1} \approx 1{,}65 \cdot 10^{-8}$.
@@ -294,7 +294,7 @@ Dans l'exemple de la fenêtre de $10$~s, stratifiez plutôt selon la \emph{somme
 \end{exercice}
 
 \section{Matériel supplémentaire}
-\label{sec:supp-ch12}
+\label{sec:supp-ch13}
 \supplementaire
 
 \subsection{Exemple classique : centre d'appels avec abandons}
@@ -315,7 +315,7 @@ Soit $S_{20} = \sum_{i=1}^{20} X_i$ avec $X_i \sim \mathrm{Exp}(1)$ ; on veut $p
 \end{exemple}
 
 \section{Annexe : démonstrations}
-\label{sec:annexe-ch12}
+\label{sec:annexe-ch13}
 \annexepreuves
 
 \begin{proof}[Démonstration du théorème~\ref{thm:crn_monotone}]

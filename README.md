@@ -79,7 +79,7 @@ julia --project=. -e 'using Pkg; Pkg.instantiate()'
 
 Les générateurs aléatoires utilisent `RandomDataStreams.jl` (MRG32k3a, flux et sous-flux non chevauchants). Le fichier `Manifest.toml` n'est pas versionné ; pour figer exactement les versions d'une session, distribuez le `Manifest.toml` généré par `Pkg.instantiate()`.
 
-Les collecteurs statistiques (à partir du chapitre 8) viennent de [`SimCollectors.jl`](https://github.com/fbastin/SimCollectors.jl), référencé par son URL dans la section `[sources]` de `Project.toml` (prise en compte à partir de Julia 1.11). Avec Julia 1.10, ajoutez-le d'abord à la main : `julia --project=. -e 'using Pkg; Pkg.add(url="https://github.com/fbastin/SimCollectors.jl")'`.
+Les collecteurs statistiques (à partir du chapitre 8) viennent de [`SimCollectors.jl`](https://github.com/fbastin/SimCollectors.jl), référencé par son URL dans la section `[sources]` de `Project.toml` (prise en compte à partir de Julia 1.11). Avec Julia 1.10, ajoutez-le d'abord à la main : `julia --project=. -e 'using Pkg; Pkg.add(url="https://github.com/fbastin/SimCollectors.jl")'`. Si votre configuration git réécrit les adresses `https://github.com/` en SSH (`url.<base>.insteadOf`), le clonage échoue avec « user cancelled credential request » : préfixez alors la commande par `JULIA_PKG_USE_CLI_GIT=true` pour que Julia passe par le `git` du système.
 
 Le chapitre 9 (simulation continue) programme ses intégrateurs à la main et n'ajoute aucun paquet. `DifferentialEquations.jl` n'y apparaît qu'en matériel supplémentaire, hors de l'environnement.
 
