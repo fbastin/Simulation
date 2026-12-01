@@ -166,7 +166,7 @@
         \[
             {\red \bar Q = \frac{1}{T}\int_0^T Q(t)\dd t}
         \]
-        (collecteur \texttt{Accumulate}), et non la moyenne de $Q$ observée aux instants d'arrivée.
+        (collecteur \texttt{Accumulate}), et non la moyenne de $Q$ observée aux instants d'arrivée : les deux ne coïncident que pour des arrivées de Poisson stationnaires (PASTA).
         \item \textbf{CRN cassés.} Un générateur global partagé, ou des tirages faits à l'entrée en service, désynchronisent les configurations comparées (chapitre 13).
         \item \textbf{Non-stationnarité ignorée.} Remplacer $\lambda(t)$ par sa moyenne sous-estime la congestion au pic (chapitre 6).
     \end{enumerate}
@@ -1025,7 +1025,7 @@ end
     \end{center}
 
     \begin{itemize}
-        \item La validation {\blue hors échantillon} confirme le gain ; la valeur optimisée sur l'échantillon (16,0\,\%) est, comme attendu, un peu optimiste.
+        \item La validation {\blue hors échantillon} confirme le gain d'environ 5 points. Les deux configurations y perdent 0,6 à 0,8 point : l'écart tient surtout à l'échantillon de scénarios, pas au biais d'optimisation.
         \item Suite naturelle (exercice des notes) : plan $2^3$ sur la capacité du camion, la fréquence des tournées et l'ajout de bornes ; encadrement de l'écart d'optimalité.
     \end{itemize}
 \end{frame}
