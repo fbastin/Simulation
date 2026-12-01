@@ -369,7 +369,7 @@ Quelques points à relever dans ce code :
     \item Chaque réplication produit \emph{une} observation de chaque indicateur ; ces observations sont indépendantes, et l'intervalle de confiance de \texttt{report} est alors valide.
 \end{itemize}
 
-\paragraph{Résultats.} Avec $c = 6$ serveurs, sur 20 réplications d'une minute (après 1~s de réchauffement), l'attente moyenne vaut $4{,}4 \pm 0{,}1$~ms pour les requêtes interactives et $24{,}9 \pm 1{,}6$~ms pour les requêtes de lot ; l'utilisation est de $0{,}833$, proche de la charge offerte divisée par le nombre de serveurs ($5/6$), et aucune requête n'expire. La priorité protège les requêtes interactives. Le notebook utilise ensuite ce simulateur pour dimensionner le service : 5 serveurs saturent le système (attente des requêtes de lot de l'ordre de 0,4~s, 1\,\% d'expirations), et il en faut 7 pour que l'attente interactive moyenne passe sous 2~ms (tableau~\ref{tab:dimensionnement_web}).
+\paragraph{Résultats.} Avec $c = 6$ serveurs, sur 20 réplications d'une minute (après 1~s de réchauffement), l'attente moyenne vaut $4{,}4 \pm 0{,}1$~ms pour les requêtes interactives et $24{,}8 \pm 1{,}6$~ms pour les requêtes de lot ; l'utilisation est de $0{,}832 \pm 0{,}003$, proche de la charge offerte divisée par le nombre de serveurs ($5/6$), et aucune requête n'expire. La priorité protège les requêtes interactives. Le notebook utilise ensuite ce simulateur pour dimensionner le service : 5 serveurs saturent le système (attente des requêtes de lot de l'ordre de 0,4~s, 1\,\% d'expirations), et il en faut 7 pour que l'attente interactive moyenne passe sous 2~ms (tableau~\ref{tab:dimensionnement_web}).
 
 \begin{table}[htbp]
 \centering

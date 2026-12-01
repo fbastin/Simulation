@@ -1199,15 +1199,15 @@ report(ind)
     \textbf{Indicateur} & \textbf{Estimation} \\
     \midrule
     Attente moyenne, requêtes interactives & $4{,}4 \pm 0{,}1$~ms \\
-    Attente moyenne, requêtes de lot & $24{,}9 \pm 1{,}6$~ms \\
+    Attente moyenne, requêtes de lot & $24{,}8 \pm 1{,}6$~ms \\
     Taux d'expiration & $0$ \\
-    Utilisation des serveurs & $0{,}833$ \\
+    Utilisation des serveurs & $0{,}832 \pm 0{,}003$ \\
     \bottomrule
     \end{tabular}
     \end{center}
 
     \begin{itemize}
-        \item {\blue Contrôle de cohérence} : sans abandon, l'utilisation doit valoir la charge offerte divisée par le nombre de serveurs, $5/6 = 0{,}833$. C'est le cas.
+        \item {\blue Contrôle de cohérence} : sans abandon, l'utilisation doit valoir la charge offerte divisée par le nombre de serveurs, $5/6 \approx 0{,}833$ : l'intervalle le contient.
         \item La priorité protège les requêtes interactives : elles attendent cinq à six fois moins que les requêtes de lot.
         \item L'objectif de 2~ms d'attente interactive n'est pas atteint : 6 serveurs ne suffisent pas.
     \end{itemize}

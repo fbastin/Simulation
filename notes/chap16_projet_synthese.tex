@@ -243,7 +243,7 @@ Avant toute expérience, on vérifie le simulateur dans un cas où la réponse e
 
 \subsection{Comparaison des politiques}
 
-On compare six politiques sur $R = 20$ fenêtres, avec CRN : la réplication $r$ de chaque politique rejoue les mêmes requêtes.
+On compare six politiques sur $R = 20$ fenêtres, avec CRN (germe 2026) : la réplication $r$ de chaque politique rejoue les mêmes requêtes.
 
 \begin{table}[htbp]
 \centering
@@ -267,7 +267,7 @@ Autoscaler, cible 0,9 & 37,1 & 1,23\,\% & 0,018\,\% & $27{,}66 \pm 1{,}59$ \\
 \begin{itemize}
     \item Une grappe fixe de 12 serveurs, juste égale à la charge de pointe, est un mauvais choix : au sommet du pic, la file explose et les pénalités dominent, avec une forte variabilité d'une fenêtre à l'autre.
     \item L'autoscaler réduit de 24 à 34\,\% les serveurs-heures, selon la cible, par rapport à la grappe fixe de 14, pour une qualité de service comparable. La différence appariée « cible 0,8 moins statique 14 » vaut $-6{,}32 \pm 0{,}86$~\$ par fenêtre.
-    \item Entre les réglages de l'autoscaler, les écarts sont petits : « cible 0,7 moins cible 0,8 » vaut $-0{,}68 \pm 0{,}69$~\$, à la limite de la significativité. Ici, la corrélation induite par les CRN n'est que de 0,5 à 0,6 : les politiques prennent des décisions différentes, ce qui désynchronise les trajectoires. Pour choisir le réglage, on appliquerait la procédure de Rinott ou une recherche sur grille de la cible avec davantage de réplications (chapitres 14 et 15).
+    \item Entre les réglages de l'autoscaler, les écarts sont petits : « cible 0,7 moins cible 0,8 » vaut $-0{,}68 \pm 0{,}69$~\$, à la limite de la significativité. Ici, la corrélation induite par les CRN n'est que de 0,6 entre ces deux réglages (et de 0,1 entre la cible 0,8 et la grappe statique) : les politiques prennent des décisions différentes, ce qui désynchronise les trajectoires. Pour choisir le réglage, on appliquerait la procédure de Rinott ou une recherche sur grille de la cible avec davantage de réplications (chapitres 14 et 15).
 \end{itemize}
 
 \paragraph{Limites.} Le modèle suppose des services exponentiels indépendants de la charge, un démarrage de durée fixe, et un pic de forme connue. Une analyse de sensibilité sur la hauteur du pic et le délai de démarrage serait indispensable avant de recommander un réglage en production : un pic plus raide pénalise davantage l'autoscaler, qui réagit avec retard.
