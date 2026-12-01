@@ -436,7 +436,7 @@ lois_pont = (
     Weibull(1.5, 800.0),  Weibull(2.0, 1200.0), Weibull(2.0, 1200.0)
 )
 
-rng = next_stream!(MRG32k3aGen(1234))
+rng = next_stream!(MRG32k3aGen(999))
 # Estimation du MTTF (Mean Time To Failure) du reseau
 res_mttf = estimer_mc(r -> duree_vie_pont(r, lois_pont), rng, 200_000)
 # Estimation de la probabilite de survie a l'horizon t0 = 900 heures
@@ -457,15 +457,6 @@ On souhaite estimer par la méthode de Monte-Carlo l'intégrale suivante en dime
     \item Écrire l'estimateur de Monte-Carlo naïf $\hat{I}_n$ basé sur des vecteurs uniformes $\bm{U}_i \sim \mathcal{U}([0,1]^{10})$.
     \item Implémenter en Julia une simulation pilote de taille $n_0 = 10\,000$ pour estimer la moyenne et l'écart-type $\sigma$ de $h(\bm{U})$.
     \item En déduire le nombre de réplications $n^*$ requis pour que la demi-largeur de l'intervalle de confiance à $95\%$ représente au plus $1\%$ de la valeur estimée ($\Delta_n / \hat{I}_n \le 0{,}01$), puis vérifier numériquement ce résultat.
-\end{enumerate}
-\end{exercice}
-
-\begin{exercice}[Estimation d'une probabilité et règle de dimensionnement]
-Soit $p = \Prob(\bm{X} \in \mathcal{A})$ une probabilité inconnue que l'on estime par $\hat{p}_n = \frac{1}{n}\sum_{i=1}^n \ind_{\mathcal{A}}(\bm{X}_i)$.
-\begin{enumerate}
-    \item Montrer que $\Var(\hat{p}_n) = \frac{p(1-p)}{n}$ et que cette variance est bornée supérieurement par $\frac{1}{4n}$ quel que soit $p \in [0,1]$.
-    \item En déduire une borne supérieure conservatrice sur la taille d'échantillon $n$ garantissant une marge d'erreur absolue $\Delta_n \le \varepsilon$ au niveau de confiance $1-\alpha$, sans aucune connaissance préalable sur $p$.
-    \item On considère à présent l'erreur \emph{relative} $\Delta_n / p \le \varepsilon_{\text{rel}}$ lorsque $p$ est un événement rare ($p \ll 1$, par exemple $p = 10^{-5}$). Montrer que le nombre de réplications requis croît comme $\mathcal{O}(1/p)$ et calculer $n^*$ pour $p = 10^{-5}$, $\varepsilon_{\text{rel}} = 0{,}10$ et $1-\alpha = 0{,}95$. Quelle limite fondamentale du Monte-Carlo naïf ce calcul met-il en évidence ?
 \end{enumerate}
 \end{exercice}
 
@@ -530,7 +521,7 @@ Le notebook compare l'estimation à la formule exacte de Black-Scholes ($C_0 \ap
 Un distributeur commande chaque matin $q \in \N$ exemplaires d'un produit périssable au coût unitaire $c = 8\,\$$. Il les vend au prix unitaire $v = 15\,\$$. La demande quotidienne $D$ est continue ou discrète complexe : elle suit un mélange composé où le nombre de clients $N \sim \mathrm{Poisson}(50)$ et chaque client achète $A_j \sim \mathrm{DiscreteNonParametric}([1,2,3], [0.6, 0.3, 0.1])$ unités. Les invendus en fin de journée sont recyclés à la valeur résiduelle $s = 2\,\$$ l'unité.
 \begin{enumerate}
     \item Exprimer le profit aléatoire quotidien $\Pi(q, D)$ en fonction de $q$ et de la demande totale $D = \sum_{j=1}^N A_j$.
-    \item Écrire une fonction Julia type-stable simulant une journée et évaluer $\E[\Pi(q, D)]$ avec son intervalle de confiance à $95\%$ pour $q \in \{40, 45, \dots, 100\}$ à l'aide de $n = 50\,000$ réplications par valeur de $q$.
+    \item Écrire une fonction Julia type-stable simulant une journée et évaluer $\E[\Pi(q, D)]$ avec son intervalle de confiance à $95\%$ pour $q \in \{55, 60, \dots, 95\}$ à l'aide de $n = 50\,000$ réplications par valeur de $q$.
     \item Identifier la quantité de commande $q^*$ qui maximise l'espérance du profit ainsi que la probabilité $\Prob(\Pi(q^*, D) < 0)$ de subir une perte financière un jour donné.
 \end{enumerate}
 \end{exercice}

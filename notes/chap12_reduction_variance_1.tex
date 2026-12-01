@@ -36,7 +36,7 @@ Si $U \sim \mathcal{U}(0, 1)$, alors $1 - U$ suit la même loi, avec $\Corr(U, 1
 
 \begin{theoreme}[Monotonie et covariance négative]
 \label{thm:monotone_antithetic}
-Soit $\bm{U} = (U_1, \dots, U_m)$ un vecteur d'uniformes indépendantes. Si $h : [0, 1]^m \to \R$ est monotone (croissante ou décroissante) en chacune de ses coordonnées, alors
+Soit $\bm{U} = (U_1, \dots, U_m)$ un vecteur d'uniformes indépendantes. Si $h : [0, 1]^m \to \R$, de carré intégrable, est monotone (croissante ou décroissante) en chacune de ses coordonnées, alors
 \begin{equation}
     \Cov\big(h(\bm{U}), \, h(\bm{1} - \bm{U})\big) \le 0.
     \label{eq:harris_ineq}
@@ -192,7 +192,7 @@ Contrôles $(\bar{S}, \bar{A})$ & $2{,}812$ & $0{,}038$ & $2{,}18$ \\
 \bottomrule
 \end{tabular}
 \end{center}
-La corrélation entre les deux membres d'une paire antithétique vaut $-0{,}28$, et le $R^2$ de la régression $0{,}54$. Mesurée en temps de calcul, l'efficacité des antithétiques ($1{,}47$) est égale à leur VRF, car une paire coûte autant que deux trajectoires indépendantes ; les contrôles ne coûtent que deux \texttt{add!} par requête. Les gains sont modestes, ce qui est typique d'une file très chargée : la réponse dépend de façon fortement non linéaire des entrées. Le Monte-Carlo conditionnel du listing~\ref{lst:ch11_cmc} donne un VRF de $1{,}4$ pour $x = 6$ et de $1{,}7$ pour $x = 12$ ($\lambda = 0{,}7$, $\mu = 1$, $1\,000$ requêtes, $300$ réplications) : le gain augmente quand l'événement devient plus rare.
+La corrélation entre les deux membres d'une paire antithétique vaut $-0{,}28$, et le $R^2$ de la régression $0{,}54$. Mesurée en temps de calcul, l'efficacité des antithétiques ($1{,}47$) est égale à leur VRF au bruit de mesure près, car une paire coûte autant que deux trajectoires indépendantes ; les contrôles ne coûtent que deux \texttt{add!} par requête. Les gains sont modestes, ce qui est typique d'une file très chargée : la réponse dépend de façon fortement non linéaire des entrées. Le Monte-Carlo conditionnel du listing~\ref{lst:ch11_cmc} donne un VRF de $1{,}4$ pour $x = 6$ et de $1{,}7$ pour $x = 12$ ($\lambda = 0{,}7$, $\mu = 1$, $1\,000$ requêtes, $300$ réplications) : le gain augmente quand l'événement devient plus rare.
 
 \begin{lstlisting}[caption={Monte-Carlo conditionnel pour la probabilité d'une attente excessive.}, label={lst:ch11_cmc}]
 @resumable function requete_cmc(sim, srv, mu, x, n_sys, fs, brut, cond)

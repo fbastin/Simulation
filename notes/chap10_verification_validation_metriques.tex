@@ -164,7 +164,7 @@ La bonne pratique est un test statistique : on construit un \textbf{intervalle d
 
 \subsection{Nos tests détectent-ils un bogue ? Les tests de mutation}
 
-Un test qui ne peut pas échouer est inutile. Pour s'en assurer, on \emph{injecte} un bogue réaliste et l'on vérifie que la suite échoue (c'est le principe du \emph{test de mutation}). Dans le notebook, on fait servir deux fois plus vite les requêtes longues (plus de trois fois la moyenne, environ 6\,\% des requêtes). Le code s'exécute sans erreur ; les tests de conservation et de Little passent toujours, car ce bogue ne viole aucune identité comptable ; mais les trois tests de validation (sur $W_q$, $L_q$ et $\rho$) échouent. Il faut donc \textbf{les deux familles} de tests : vérification par identités exactes, validation par comparaison statistique à la théorie.
+Un test qui ne peut pas échouer est inutile. Pour s'en assurer, on \emph{injecte} un bogue réaliste et l'on vérifie que la suite échoue (c'est le principe du \emph{test de mutation}). Dans le notebook, on fait servir deux fois plus vite les requêtes longues (plus de trois fois la moyenne, environ 0{,}6\,\% des requêtes). Le code s'exécute sans erreur ; les tests de conservation et de Little passent toujours, car ce bogue ne viole aucune identité comptable ; mais les trois tests de validation (sur $W_q$, $L_q$ et $\rho$) échouent. Il faut donc \textbf{les deux familles} de tests : vérification par identités exactes, validation par comparaison statistique à la théorie.
 
 \subsection{Mise en \oe{}uvre}
 
@@ -321,7 +321,7 @@ et $L_q = C(c, a)\frac{\rho}{1-\rho}$, $W_q = L_q/\lambda$, $W = W_q + 1/\mu$, $
 \begin{equation}
     \lambda_{\text{eff}} = \lambda(1 - \pi_K), \qquad W = L/\lambda_{\text{eff}}, \qquad W_q = L_q/\lambda_{\text{eff}}.
 \end{equation}
-Pour un serveur à $c = 2$ fils ($\mu = 3$/s), un tampon de 3 requêtes ($K = 5$) et $\lambda = 5$/s, le notebook obtient un taux de rejet de $0{,}1153$ (théorie $0{,}1151$) et $W_q = 0{,}1788$~s (théorie $0{,}1780$) ; diviser $L_q$ par $\lambda$ au lieu de $\lambda_{\text{eff}}$ donnerait $0{,}158$~s, 11\,\% trop peu.
+Pour un serveur à $c = 2$ fils ($\mu = 3$/s), un tampon de 3 requêtes ($K = 5$) et $\lambda = 5$/s, le notebook obtient un taux de rejet de $0{,}1153$ (théorie $0{,}1151$) et $W_q = 0{,}1788$~s (théorie $0{,}1780$) ; diviser $L_q$ par $\lambda$ au lieu de $\lambda_{\text{eff}}$ donnerait $0{,}158$~s, 11{,}5\,\% trop peu.
 
 \paragraph{M/G/1 (Pollaczek-Khinchine).} Les temps de service sont rarement exponentiels. Soit $C_S^2 = \Var(S)/\E[S]^2$.
 
@@ -409,7 +409,7 @@ Modèle B (lognormal) & 1{,}618 & $+0{,}14 \pm 0{,}61$ \\
 \end{tabular}
 \end{center}
 
-L'intervalle du modèle~A exclut 0 : le modèle est rejeté, et la formule de Pollaczek-Khinchine~\eqref{eq:pk_formula} explique pourquoi (le facteur $(1 + C_S^2)/2$ vaut 2,5). L'intervalle du modèle~B contient 0 : le modèle n'est pas rejeté. Ce n'est pas une preuve de validité : avec 10 journées, l'intervalle a une demi-largeur de 0,6~s, et une erreur de modèle plus petite passerait inaperçue. La bonne question est une question d'\textbf{équivalence} : on fixe l'écart $\delta$ jugé sans importance pour la décision (par exemple 0,5~s), et l'on accepte le modèle si tout l'intervalle est inclus dans $[-\delta, \delta]$. Ici, il faudrait plus de journées réelles pour conclure.
+L'intervalle du modèle~A exclut 0 : le modèle est rejeté, et la formule de Pollaczek-Khinchine~\eqref{eq:pk_formula} explique pourquoi (le facteur $(1 + C_S^2)/2$ vaut 2,5 ; la formule, exacte pour un serveur, n'est qu'une approximation pour les $c = 4$ serveurs de cet exemple). L'intervalle du modèle~B contient 0 : le modèle n'est pas rejeté. Ce n'est pas une preuve de validité : avec 10 journées, l'intervalle a une demi-largeur de 0,6~s, et une erreur de modèle plus petite passerait inaperçue. La bonne question est une question d'\textbf{équivalence} : on fixe l'écart $\delta$ jugé sans importance pour la décision (par exemple 0,5~s), et l'on accepte le modèle si tout l'intervalle est inclus dans $[-\delta, \delta]$. Ici, il faudrait plus de journées réelles pour conclure.
 
 \subsection{Autres techniques}
 

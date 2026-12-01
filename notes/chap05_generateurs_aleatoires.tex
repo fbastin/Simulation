@@ -150,7 +150,7 @@ Un générateur congruent linéaire~\eqref{eq:lcg} d'incrément $c \ne 0$ possè
 \end{enumerate}
 \end{theoreme}
 
-\paragraph{Vérification par force brute.} Pour un petit module, un ordinateur vérifie le théorème en quelques millisecondes : on calcule la période de chacun des $1023^2$ couples $(a, c)$ pour $m = 2^{10}$ et on compare à la prédiction (pour $m = 2^{10}$, les conditions se réduisent à $c$ impair et $a \equiv 1 \pmod 4$). \voirannexe{sec:annexe-ch05}
+\paragraph{Vérification par force brute.} Pour un petit module, un ordinateur vérifie le théorème en quelques dizaines de secondes : on calcule la période de chacun des $1023^2$ couples $(a, c)$ pour $m = 2^{10}$ et on compare à la prédiction (pour $m = 2^{10}$, les conditions se réduisent à $c$ impair et $a \equiv 1 \pmod 4$). \voirannexe{sec:annexe-ch05}
 
 \begin{lstlisting}[caption={Vérification exhaustive du théorème de Hull-Dobell pour $m = 1024$.}, label={lst:hull_dobell_brute}]
 function periode_lcg(a, c, m; x0=0)

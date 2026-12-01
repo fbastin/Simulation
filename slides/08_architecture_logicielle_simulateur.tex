@@ -746,7 +746,7 @@ report([t, q])
     \medskip
     {\blue Mesures répétées} (\texttt{BenchmarkTools.jl}) : \texttt{@btime} et \texttt{@benchmark} répètent la mesure et donnent des statistiques robustes.
 
-    C'est l'outil de référence, à ajouter à votre propre environnement (voir le supplément).
+    C'est l'outil de référence, inclus dans l'environnement du cours (voir le supplément).
 \end{frame}
 
 \begin{frame}[fragile]{Règle 1 : paramétrer les structures qui contiennent des lois}
@@ -1364,7 +1364,7 @@ cfg_centre = ConfigService(6, 60.0, 540.0, Exponential(2.0), Exponential(0.5),
 
     \medskip
 \begin{lstlisting}
-using BenchmarkTools                     # à ajouter à votre environnement
+using BenchmarkTools                     # dans l'environnement du cours
 @btime somme_tirages($cfg_par, $rng, 500_000)
 @benchmark somme_tirages($cfg_abs, $rng, 500_000)
 \end{lstlisting}

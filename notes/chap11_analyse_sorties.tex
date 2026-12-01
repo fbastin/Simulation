@@ -34,7 +34,7 @@ Soit $Y_1, \dots, Y_n$ une série stationnaire de variance $\sigma^2$ et d'autoc
 La constante $\sigma_\infty^2$ s'appelle la \textbf{variance asymptotique}. \voirannexe{sec:annexe-ch10}
 \end{proposition}
 
-Le facteur $1 + 2\sum_j \rho_j$ dépasse couramment $20$ à $200$ dans une file chargée. Pire, l'estimateur naïf $S^2/n$ est lui-même biaisé \emph{vers le bas} quand $\rho_j > 0$ : il sous-estime la variance de $\bar{Y}_n$ de ce même facteur.
+Le facteur $1 + 2\sum_j \rho_j$ dépasse couramment $20$ à $200$ dans une file chargée. L'estimateur naïf $S^2/n$ ignore ce facteur : quand les $\rho_j$ sont positifs, il sous-estime la variance de $\bar{Y}_n$ d'autant (le biais propre de $S^2$, d'ordre $1/n$, est négligeable en comparaison).
 
 \paragraph{Vérification par simulation.} Plutôt qu'une démonstration, mesurons le phénomène. Sur $500$ exécutions indépendantes d'un serveur $M/M/1$ à $\rho = 0{,}8$ (attente stationnaire exacte $W_q = 4$), on calcule l'intervalle naïf à $95\,\%$ $\bar{W}_q \pm t \, S/\sqrt{n}$, qui suppose les attentes i.i.d., et on compte combien de fois il contient la vraie valeur $4$ : \textbf{entre $17\,\%$ et $19\,\%$ des fois seulement}, quelle que soit la longueur de l'exécution (tableau~\ref{tab:couverture_bm}). Allonger la simulation ne corrige rien : l'intervalle rétrécit au même rythme que l'erreur.
 
@@ -125,7 +125,7 @@ Un $l$ trop petit laisse un biais ; un $l$ trop grand gaspille des données. Rè
 \label{algo:welch}
 \begin{enumerate}[label=\textbf{Étape \arabic* :}, leftmargin=2.2cm]
     \item Exécuter $R$ réplications pilotes ($R \ge 10$) de longueur $m$ ; soit $Y_{r,i}$ la $i$-ème observation de la réplication $r$.
-    \item Moyenner \emph{à travers les réplications} : $\bar{Y}_{\cdot i} = \frac{1}{R}\sum_r Y_{r,i}$. Cela divise le bruit par $R$ sans déformer la courbe transitoire.
+    \item Moyenner \emph{à travers les réplications} : $\bar{Y}_{\cdot i} = \frac{1}{R}\sum_r Y_{r,i}$. Cela divise la variance du bruit par $R$ sans déformer la courbe transitoire.
     \item Lisser par une moyenne mobile centrée de demi-fenêtre $w$ (fenêtre raccourcie près du début) :
     \begin{equation}
         \bar{Y}_{\cdot i}(w) = \begin{cases}
@@ -166,7 +166,7 @@ Un $l$ trop petit laisse un biais ; un $l$ trop grand gaspille des données. Rè
 \label{fig:welch_warmup}
 \end{figure}
 
-Sur le serveur $M/M/1$ à $\rho = 0{,}8$ avec $R = 50$ réplications de $3\,000$ requêtes et $w = 100$, la courbe lissée vaut $3{,}15$ à $i = 50$, puis oscille entre $3{,}8$ et $4{,}3$ dès $i \approx 200$ : on retient prudemment $l = 2\,000$.
+Sur le serveur $M/M/1$ à $\rho = 0{,}8$ avec $R = 50$ réplications de $3\,000$ requêtes et $w = 100$, la courbe lissée vaut $3{,}15$ à $i = 50$, puis oscille autour de 4, entre $3{,}2$ et $4{,}8$, dès $i \approx 200$ : on retient prudemment $l = 2\,000$.
 
 \subsection{Deux stratégies d'estimation}
 

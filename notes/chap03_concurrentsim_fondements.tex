@@ -237,7 +237,7 @@ Avec \texttt{ConcurrentSim.jl}, la modélisation d'un client impatient face à u
 \end{enumerate}
 
 \begin{remarque}[Pourquoi tester \texttt{idle} plutôt que \texttt{processed} ?]
-Si la ressource est accordée \emph{au même instant} que l'expiration de la patience, la requête a déjà été retirée de la file et le serveur réservé, mais, selon l'ordre de traitement des événements simultanés, l'événement peut n'être encore que planifié (état \texttt{triggered}) au moment où le client se réveille. Un test \texttt{state(req) == ConcurrentSim.processed} classerait ce client parmi les abandons alors qu'il détient un serveur, qui ne serait jamais libéré. Le seul test sûr est donc : la requête est-elle encore en attente (\texttt{idle}) ?
+Si la ressource est accordée \emph{au même instant} que l'expiration de la patience, la requête a déjà été retirée de la file et le serveur réservé, mais, selon l'ordre de traitement des événements simultanés, l'événement peut n'être encore que planifié (état \texttt{scheduled}) au moment où le client se réveille. Un test \texttt{state(req) == ConcurrentSim.processed} classerait ce client parmi les abandons alors qu'il détient un serveur, qui ne serait jamais libéré. Le seul test sûr est donc : la requête est-elle encore en attente (\texttt{idle}) ?
 \end{remarque}
 
 \subsection{Mesurer des moyennes pondérées par le temps}

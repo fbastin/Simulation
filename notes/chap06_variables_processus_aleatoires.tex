@@ -203,7 +203,7 @@ c^* = \sup_{x : g(x) > 0} \frac{f(x)}{g(x)}.
 Un avantage remarquable de l'acceptation-rejet est qu'elle fonctionne même si $f(x) = \tilde{f}(x)/Z_f$ n'est connue qu'à une constante de normalisation $Z_f$ près : si $\tilde{f}(x) \le \tilde{c}\, g(x)$, le test $U \le \tilde{f}(Y)/(\tilde{c}\,g(Y))$ est strictement identique car $Z_f$ se simplifie entre $\tilde{f}$ et $\tilde{c}$ !
 \end{remarque}
 
-\begin{exemple}[Génération de la loi Bêta $\mathrm{Beta}(2, 4)$ ou d'une loi normale par enveloppe exponentielle]
+\begin{exemple}[Génération de la loi Bêta $\mathrm{Beta}(2, 2)$ ou d'une loi normale par enveloppe exponentielle]
 Considérons la loi $\mathrm{Beta}(2, 2)$ de densité $f(x) = 6 x (1 - x)$ sur $[0,1]$. En choisissant la loi uniforme $g(x) = 1$ sur $[0,1]$, le rapport $f(x)/g(x) = 6x(1-x)$ atteint son maximum en $x^* = 1/2$, donnant la constante optimale $c^* = f(1/2) = 6 \times 1/4 = 1{,}5$. En moyenne, seuls $1{,}5$ essais suffisent par réalisation acceptée.
 
 De même, pour générer la loi demi-normale standard de densité $f(x) = \sqrt{\frac{2}{\pi}} e^{-x^2/2}$ sur $[0, \infty)$ à partir de la loi exponentielle $g(x) = e^{-x}$ ($x \ge 0$), on maximise $\frac{f(x)}{g(x)} = \sqrt{\frac{2}{\pi}} \exp\!\left(x - \frac{x^2}{2}\right)$. La dérivée s'annule en $x^* = 1$, d'où $c^* = \sqrt{\frac{2e}{\pi}} \approx 1{,}3155$, et la condition d'acceptation se simplifie en $U \le \exp\!\bigl(-(Y - 1)^2/2\bigr)$, soit $-\ln U \ge (Y - 1)^2/2$.
@@ -254,7 +254,7 @@ Z_1 = V_1 \sqrt{\frac{-2 \ln W}{W}}, \qquad Z_2 = V_2 \sqrt{\frac{-2 \ln W}{W}}.
 Avec le générateur par défaut de Julia, \texttt{randn(rng)} utilise l'algorithme \textbf{Ziggurat} de Marsaglia et Tsang (2000), une méthode d'acceptation-rejet par découpage horizontal en 256 rectangles qui s'exécute sans appel transcendantal dans plus de $98\,\%$ des cas. Les générateurs de \texttt{RandomDataStreams.jl} (chapitre~\ref{chap:rng}) font un autre choix : \texttt{randn(rng)} y est calculé par inversion, $Z = \Phi^{-1}(U)$, et \texttt{randexp(rng)} par $-\ln(1-U)$. Chaque variable consomme alors \emph{exactement un} uniforme, ce qui préserve la monotonie et la synchronisation des tirages exploitées par les variables antithétiques et les nombres aléatoires communs (chapitres~\ref{chap:reduction_variance_1} et~\ref{chap:reduction_variance_2_crn}).
 
 \paragraph{2. Loi Gamma $\mathrm{Gamma}(\alpha, \theta)$ et loi Bêta $\mathrm{Beta}(\alpha, \beta)$.}
-Pour $\alpha \ge 1$ réel non entier (et $\theta = 1$ par changement d'échelle), la méthode standard est l'algorithme d'acceptation-rejet de **Marsaglia et Tsang (2000)** : en posant $d = \alpha - 1/3$ et $c = 1/\sqrt{9d}$, la transformation cubique $Y = d(1 + c Z)^3$ avec $Z \sim \mathcal{N}(0,1)$ approche remarquablement bien la densité $\mathrm{Gamma}(\alpha, 1)$, avec un taux d'acceptation supérieur à $95\,\%$ pour tout $\alpha \ge 1$. Lorsque $0 < \alpha < 1$, on utilise la relation de réduction d'Ahrens-Dieter : si $X' \sim \mathrm{Gamma}(\alpha + 1, 1)$ et $U \sim \mathcal{U}(0,1)$ sont indépendantes, alors $X = X' U^{1/\alpha} \sim \mathrm{Gamma}(\alpha, 1)$. Enfin, pour la loi Bêta, si $G_1 \sim \mathrm{Gamma}(\alpha, 1)$ et $G_2 \sim \mathrm{Gamma}(\beta, 1)$ sont indépendantes, alors :
+Pour $\alpha \ge 1$ réel non entier (et $\theta = 1$ par changement d'échelle), la méthode standard est l'algorithme d'acceptation-rejet de \textbf{Marsaglia et Tsang (2000)} : en posant $d = \alpha - 1/3$ et $c = 1/\sqrt{9d}$, la transformation cubique $Y = d(1 + c Z)^3$ avec $Z \sim \mathcal{N}(0,1)$ approche remarquablement bien la densité $\mathrm{Gamma}(\alpha, 1)$, avec un taux d'acceptation supérieur à $95\,\%$ pour tout $\alpha \ge 1$. Lorsque $0 < \alpha < 1$, on utilise la relation de réduction d'Ahrens-Dieter : si $X' \sim \mathrm{Gamma}(\alpha + 1, 1)$ et $U \sim \mathcal{U}(0,1)$ sont indépendantes, alors $X = X' U^{1/\alpha} \sim \mathrm{Gamma}(\alpha, 1)$. Enfin, pour la loi Bêta, si $G_1 \sim \mathrm{Gamma}(\alpha, 1)$ et $G_2 \sim \mathrm{Gamma}(\beta, 1)$ sont indépendantes, alors :
 \[
 B = \frac{G_1}{G_1 + G_2} \sim \mathrm{Beta}(\alpha, \beta).
 \]
@@ -465,7 +465,7 @@ end
 #   20 h-21 h : 1078.2 arrivées (théorique 1082.9) | attente moyenne   0.28 s
 \end{lstlisting}
 
-Les comptes horaires coïncident avec $\Lambda(t) - \Lambda(s)$, ce qui vérifie l'amincissement. Le résultat illustre surtout un piège de dimensionnement : en moyenne sur la journée, l'utilisation n'est que de $50\,\%$ et l'attente est négligeable ; à la pointe, l'utilisation monte à $87{,}5\,\%$ et l'attente moyenne dépasse $7$ secondes. Un modèle à taux constant, calibré sur la moyenne journalière, aurait conclu à tort que deux ou trois serveurs suffisent.
+Les comptes horaires coïncident avec $\Lambda(t) - \Lambda(s)$, ce qui vérifie l'amincissement. Le résultat illustre surtout un piège de dimensionnement : en moyenne sur la journée, l'utilisation n'est que de $50\,\%$ et l'attente est négligeable ; à la pointe, l'utilisation monte à $87{,}5\,\%$ et l'attente moyenne dépasse $7$ secondes. Un modèle à taux constant, calibré sur la moyenne journalière, aurait conclu à tort que trois serveurs suffisent.
 
 %==============================================================================
 \section{Exercices}

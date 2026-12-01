@@ -78,7 +78,7 @@ $f(c)$ théorique & 30,41 & 14,64 & \textbf{14,19} & 14,87 & 15,78 & 16,75 \\
 \end{tabular}
 \end{table}
 
-Les trois courbes désignent $c = 7$. Avec les CRN, la courbe a la forme de la vraie courbe, décalée d'un bruit commun ; sans CRN, les écarts entre points voisins sont bruités (par exemple, $c = 8$ y paraît moins cher que la théorie, et la remontée entre 9 et 10 est écrasée). Les deux meilleurs candidats sont proches : l'intervalle apparié de $f(7) - f(6)$ vaut $[-0{,}47;\ +0{,}08]$, si bien que $N = 20$ ne suffit pas à les départager avec $95\,\%$ de confiance. Il faut soit plus de scénarios, soit admettre qu'ils sont équivalents à $0{,}5$~\$/h près (zone d'indifférence).
+Les trois courbes désignent $c = 7$. Avec les CRN, la courbe a la forme de la vraie courbe, décalée d'un bruit commun ; sans CRN, les écarts entre points voisins sont bruités (par exemple, l'écart entre $c = 7$ et $c = 8$ y est réduit de moitié, $0{,}35$ au lieu de $0{,}68$, et la remontée entre 9 et 10 est écrasée). Les deux meilleurs candidats sont proches : l'intervalle apparié de $f(7) - f(6)$ vaut $[-0{,}47;\ +0{,}08]$, si bien que $N = 20$ ne suffit pas à les départager avec $95\,\%$ de confiance. Il faut soit plus de scénarios, soit admettre qu'ils sont équivalents à $0{,}5$~\$/h près (zone d'indifférence).
 
 \subsection{Le biais optimiste et l'écart d'optimalité}
 
@@ -387,7 +387,7 @@ function simuler_file_gradients(theta::Float64, rng_arr::AbstractRNG,
     return W_bar, col.somme_dW_ipa / col.n_clients, W_bar * col.somme_score
 end
 
-function optimiser_robbins_monro(; c_w::Float64=10.0, c_cap::Float64=5.0,
+function optimiser_robbins_monro(; c_w::Float64=10.0, c_cap::Float64=4.5,
                                  theta_init::Float64=0.6, n_iter::Int=200,
                                  germe::Int=2027)
     gen = MRG32k3aGen(germe)

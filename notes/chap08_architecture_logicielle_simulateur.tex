@@ -69,7 +69,7 @@ Les mesures de performance d'une simulation à événements discrets sont de deu
     \label{eq:integrale_temporelle}
     \bar{Q}(T) = \frac{1}{T} \int_0^T Q(t) \dd t = \frac{1}{T} \sum_{k=1}^m Q(t_{k-1})\,(t_k - t_{k-1}),
     \end{equation}
-    où $t_1 < \dots < t_m$ sont les instants de changement. Un \textbf{accumulateur} garde seulement la valeur courante, l'instant de la dernière mise à jour et l'aire cumulée : à chaque changement, il ajoute $Q \times (t - t_{\text{dernier}})$ à l'aire. C'est exact et en $\mathcal{O}(1)$ par événement.
+    où $t_0 = 0$, $t_1 < \dots < t_{m-1}$ sont les instants de changement et $t_m = T$. Un \textbf{accumulateur} garde seulement la valeur courante, l'instant de la dernière mise à jour et l'aire cumulée : à chaque changement, il ajoute $Q \times (t - t_{\text{dernier}})$ à l'aire. C'est exact et en $\mathcal{O}(1)$ par événement.
 \end{enumerate}
 Exemple : $Q(t) = 0$ sur $[0, 2)$, $3$ sur $[2, 5)$ et $1$ sur $[5, 10]$. La moyenne temporelle vaut $(0 \times 2 + 3 \times 3 + 1 \times 5)/10 = 1{,}4$ ; la moyenne des valeurs prises aux instants de changement, $(0 + 3 + 1)/3 = 1{,}33$, n'a pas de sens (voir le chapitre~\ref{chap:verif_valid_metriques}).
 
@@ -181,7 +181,7 @@ Julia compile une version spécialisée de chaque fonction pour les types concre
 
 \begin{itemize}
     \item \texttt{@elapsed expr}, \texttt{@time expr} et \texttt{@allocated expr} (base) : temps, et octets alloués sur le tas. On exécute toujours la fonction une première fois pour exclure le temps de compilation.
-    \item \texttt{@btime} et \texttt{@benchmark} du paquet \texttt{BenchmarkTools.jl} : répètent la mesure et donnent des statistiques robustes. C'est l'outil de référence, à ajouter à votre propre environnement (il n'est pas dans celui du cours).
+    \item \texttt{@btime} et \texttt{@benchmark} du paquet \texttt{BenchmarkTools.jl} : répètent la mesure et donnent des statistiques robustes. C'est l'outil de référence, inclus dans l'environnement du cours.
     \item \texttt{@code\_warntype f(args...)} (\texttt{InteractiveUtils}) : affiche le type inféré de chaque expression ; un \texttt{ANY} ou un \texttt{Union} inattendu signale une instabilité.
     \item \texttt{@profile} et \texttt{Profile.print()} (\texttt{Profile}) : échantillonnent la pile d'appels pendant l'exécution et montrent où le temps est passé.
 \end{itemize}

@@ -83,7 +83,7 @@ Le nombre $n(t)$ de cœurs occupés change aux arrivées et aux départs des tâ
 \section{Intégration numérique : la simulation à pas de temps}
 %==============================================================================
 
-Hormis quelques cas linéaires comme~\eqref{eq:si_logistique}, le problème~\eqref{eq:cauchy} n'a pas de solution explicite. On calcule une suite $\bm{x}_k \approx \bm{x}(t_k)$ sur une grille $t_k = t_0 + kh$.
+Hormis quelques cas particuliers comme~\eqref{eq:si_logistique}, le problème~\eqref{eq:cauchy} n'a pas de solution explicite. On calcule une suite $\bm{x}_k \approx \bm{x}(t_k)$ sur une grille $t_k = t_0 + kh$.
 
 \subsection{La méthode d'Euler}
 
@@ -210,7 +210,7 @@ Un pas fixe est trop petit là où la solution varie peu et trop grand dans les 
 \end{equation}
 La paire la plus simple combine Euler (ordre 1) et Heun (ordre 2), avec $p = 1$. Les solveurs de production utilisent des paires d'ordre plus élevé, comme Dormand-Prince 5(4) ou Tsitouras 5(4).
 
-Sur le modèle du ver, la paire Euler-Heun s'adapte à la précision : 22 pas acceptés suffisent pour 8~heures. Sur le modèle thermique, avec une tolérance de $10^{-3}$, elle fait $3\,188$ pas pour 600 secondes et $30\,255$ pas pour 6000 secondes : le pas reste bloqué vers $0{,}19$~s, la limite de stabilité, alors que la solution est constante depuis longtemps. Un solveur adaptatif explicite qui fait des millions de petits pas sur une solution lisse est le symptôme habituel de la raideur. Le remède est une méthode implicite à pas adaptatif (Rosenbrock, BDF).
+Sur le modèle du ver, la paire Euler-Heun illustre d'abord un piège. Avec une tolérance absolue de $10^{-3}$, 22 pas acceptés couvrent les 8~heures, mais le résultat est faux : $i(8) = 0{,}135$ au lieu de $0{,}833$. Tant que $i \approx 10^{-5}$, l'écart entre Euler et Heun reste sous la tolérance, le pas grandit jusqu'à 3~heures et le retard pris n'est jamais rattrapé. Avec une tolérance de $10^{-6}$, il faut $1\,241$ pas et l'erreur tombe à $0{,}010$ : la tolérance doit être fixée à l'échelle de la solution. Sur le modèle thermique, avec une tolérance de $10^{-3}$, elle fait $3\,188$ pas pour 600 secondes et $30\,255$ pas pour 6000 secondes : le pas reste bloqué vers $0{,}19$~s, la limite de stabilité, alors que la solution est constante depuis longtemps. Un solveur adaptatif explicite qui fait des millions de petits pas sur une solution lisse est le symptôme habituel de la raideur. Le remède est une méthode implicite à pas adaptatif (Rosenbrock, BDF).
 
 \paragraph{En pratique.} En Julia, l'écosystème de référence est \texttt{DifferentialEquations.jl} (Rackauckas et Nie, 2017), ou sa partie \texttt{OrdinaryDiffEq.jl}. Il choisit les pas, détecte les événements d'état et propose des dizaines de méthodes. Ces paquets ne font pas partie de l'environnement du cours ; l'usage est présenté en matériel supplémentaire (section~\ref{sec:supp-continu}).
 

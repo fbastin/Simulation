@@ -21,14 +21,14 @@ Une étude rigoureuse ne commence pas par du code : elle suit une démarche ité
 ]
     \node[etape] (e1) {1. Formulation \& KPI};
     \node[etape, right=of e1] (e2) {2. Données \& Lois d'entrée (Chap.\ 5--7)};
-    \node[etape, right=of e2] (e3) {3. Modèle conceptuel (Chap.\ 2)};
+    \node[etape, right=of e2] (e3) {3. Modèle conceptuel (Chap.\ 2, 9)};
 
     \node[etape, below=of e3] (e4) {4. Architecture \texttt{ConcurrentSim.jl} (Chap.\ 3--4, 8)};
-    \node[etape, left=of e4] (e5) {5. Vérification \& Validation (Chap.\ 9)};
-    \node[etape, left=of e5] (e6) {6. Régime \& Réduction de variance (Chap.\ 10--12)};
+    \node[etape, left=of e4] (e5) {5. Vérification \& Validation (Chap.\ 10)};
+    \node[etape, left=of e5] (e6) {6. Régime \& Réduction de variance (Chap.\ 11--13)};
 
-    \node[etape, below=of e6] (e7) {7. Plans d'expériences \& R\&S (Chap.\ 13)};
-    \node[etape, right=of e7] (e8) {8. Optimisation SAA / SA / IPA (Chap.\ 14)};
+    \node[etape, below=of e6] (e7) {7. Plans d'expériences \& R\&S (Chap.\ 14)};
+    \node[etape, right=of e7] (e8) {8. Optimisation SAA / SA / IPA (Chap.\ 15)};
     \node[etape, right=of e8] (e9) {9. Décision \& Analyse de sensibilité};
 
     \draw[fleche] (e1) -- (e2);
@@ -266,7 +266,7 @@ Autoscaler, cible 0,9 & 37,1 & 1,23\,\% & 0,018\,\% & $27{,}66 \pm 1{,}59$ \\
 \paragraph{Lecture.}
 \begin{itemize}
     \item Une grappe fixe de 12 serveurs, juste égale à la charge de pointe, est un mauvais choix : au sommet du pic, la file explose et les pénalités dominent, avec une forte variabilité d'une fenêtre à l'autre.
-    \item L'autoscaler réduit d'environ 30\,\% les serveurs-heures par rapport à la grappe fixe de 14, pour une qualité de service comparable. La différence appariée « cible 0,8 moins statique 14 » vaut $-6{,}32 \pm 0{,}86$~\$ par fenêtre.
+    \item L'autoscaler réduit de 24 à 34\,\% les serveurs-heures, selon la cible, par rapport à la grappe fixe de 14, pour une qualité de service comparable. La différence appariée « cible 0,8 moins statique 14 » vaut $-6{,}32 \pm 0{,}86$~\$ par fenêtre.
     \item Entre les réglages de l'autoscaler, les écarts sont petits : « cible 0,7 moins cible 0,8 » vaut $-0{,}68 \pm 0{,}69$~\$, à la limite de la significativité. Ici, la corrélation induite par les CRN n'est que de 0,5 à 0,6 : les politiques prennent des décisions différentes, ce qui désynchronise les trajectoires. Pour choisir le réglage, on appliquerait la procédure de Rinott ou une recherche sur grille de la cible avec davantage de réplications (chapitres 14 et 15).
 \end{itemize}
 
@@ -291,7 +291,7 @@ Le projet, réalisé en équipe de 2 ou 3, applique toute la démarche à un sys
         \item un \texttt{README} qui explique comment installer, tester et reproduire.
     \end{itemize}
     \item \textbf{Un rapport} de 12 à 15 pages (LaTeX recommandé).
-    \item \textbf{Une présentation orale} de 10 à 15 minutes, avec démonstration, le jeudi de la semaine 14 ; le rapport et le code sont remis au plus tard une semaine après.
+    \item \textbf{Une présentation orale} de 10 à 15 minutes, avec démonstration, le jeudi de la semaine 14 ; le rapport et le code sont remis au plus tard le vendredi de la semaine suivante.
 \end{enumerate}
 
 \begin{table}[htbp]

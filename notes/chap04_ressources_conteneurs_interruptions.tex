@@ -242,7 +242,7 @@ end
     \item la classe~1 ne voit jamais la classe~2 : c'est une file $M/M/1$ de taux $\lambda_1$, de temps de séjour moyen $\E[T_1] = 1/(\mu - \lambda_1)$ ;
     \item pour la classe~2 : $\E[T_2] = \dfrac{1/\mu}{1-\sigma_1} + \dfrac{R_2}{(1-\sigma_1)(1-\sigma_2)}$, avec $R_2 = \frac{1}{2}(\lambda_1 + \lambda_2)\E[S^2] = (\lambda_1+\lambda_2)/\mu^2$.
 \end{itemize}
-Avec $\lambda_1 = 0{,}3$, $\lambda_2 = 0{,}5$ et $\mu = 1$ sur un horizon de $300\,000$, la simulation donne $1{,}433$ et $7{,}146$, pour des valeurs théoriques de $1{,}429$ et $7{,}143$. Une version naïve qui interrompt la victime \emph{avant} de placer la requête prioritaire en file donne $1{,}90$ pour la classe~1 : l'ordre des opérations compte, et seule la comparaison avec la théorie permet de détecter ce genre d'erreur.
+Avec $\lambda_1 = 0{,}3$, $\lambda_2 = 0{,}5$ et $\mu = 1$ sur un horizon de $300\,000$, la simulation donne $1{,}432$ et $7{,}146$, pour des valeurs théoriques de $1{,}429$ et $7{,}143$. Une version naïve qui interrompt la victime \emph{avant} de placer la requête prioritaire en file donne $1{,}90$ pour la classe~1 : l'ordre des opérations compte, et seule la comparaison avec la théorie permet de détecter ce genre d'erreur.
 
 \subsection{Pannes et redémarrages : l'intérêt des points de reprise}
 
@@ -482,7 +482,7 @@ Les modèles de cette section illustrent les mêmes mécanismes dans des context
 
 \subsection{Priorités aux urgences}
 
-Le modèle du listing~\ref{lst:cs_priority_resource} s'interprète tel quel comme un service d'urgences : un médecin (\texttt{Resource(sim, 1)}) et trois niveaux de triage (1 = critique, 2 = urgent, 3 = mineur). La formule de Cobham s'applique de la même façon : la priorité accordée aux patients critiques se paie par une attente quadruplée pour les cas mineurs.
+Le modèle du listing~\ref{lst:cs_priority_resource} s'interprète tel quel comme un service d'urgences : un médecin (\texttt{Resource(sim, 1)}) et trois niveaux de triage (1 = critique, 2 = urgent, 3 = mineur). La formule de Cobham s'applique de la même façon : la priorité accordée aux patients critiques se paie par une attente doublée pour les cas mineurs (8 au lieu de 4 en FIFO).
 
 \subsection{Atelier de production avec pannes de machine}
 

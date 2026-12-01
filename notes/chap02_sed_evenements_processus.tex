@@ -183,9 +183,9 @@ La liste triée confirme son coût linéaire. Le tas croît lentement, comme $\l
 
 Dans un SED, on distingue deux familles d'indicateurs statistiques :
 \begin{enumerate}
-    \item \textbf{Moyennes par observation (temps discret) :} le temps d'attente moyen des $K$ clients ayant commencé leur service :
+    \item \textbf{Moyennes par observation (temps discret) :} le temps d'attente en file moyen des $K$ clients ayant commencé leur service :
     \begin{equation}
-        \bar{W}_K = \frac{1}{K} \sum_{j=1}^K W_j.
+        \bar{W}_q = \frac{1}{K} \sum_{j=1}^K W_{q,j}.
     \end{equation}
     \item \textbf{Moyennes temporelles (temps continu) :} le nombre moyen de clients dans le système $\bar{L}(T)$ ou le taux d'occupation du serveur $\bar{U}(T)$ sur l'horizon $[0, T]$. Puisque $N(t)$ est constant sur chaque sous-intervalle $[t_k, t_{k+1})$, l'intégrale temporelle se calcule exactement par une somme d'aires de rectangles (méthode de l'accumulateur d'aire) :
     \begin{equation}
@@ -355,7 +355,7 @@ Dans le paradigme \emph{orienté processus} (\emph{process-interaction}), on dé
     \node[procbox] (p1) at (6.8, 1.6) {1. Arrivée : \texttt{t\_arr = now(sim)}};
     \node[procbox] (p2) at (6.8, 0.5) {2. \texttt{@yield request(serveur)} (suspension)};
     \node[procbox] (p3) at (6.8, -0.6) {3. \texttt{@yield timeout(sim, d)} (service)};
-    \node[procbox] (p4) at (6.8, -1.7) {4. \texttt{release(serveur)} et départ};
+    \node[procbox] (p4) at (6.8, -1.7) {4. \texttt{@yield release(serveur)} et départ};
     \draw[arr, violetMotCle] (p1) -- (p2);
     \draw[arr, violetMotCle] (p2) -- (p3);
     \draw[arr, violetMotCle] (p3) -- (p4);
