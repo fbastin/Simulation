@@ -1,7 +1,40 @@
-\documentclass[usepdftitle=false,aspectratio=169,10pt]{beamer}
+\documentclass[usepdftitle=false,aspectratio=169,compress]{beamer}
 \input{preamble_beamer.tex}
 
 \subtitle{Chapitre 10 : Vérification, validation et ingénierie des tests}
+
+% --- Styles et macros propres à cette présentation ---------------------------
+\tikzset{
+    axe/.style={-{Stealth[length=2mm]}, thick},
+    palier/.style={very thick, bleuUni},
+    boite/.style={rectangle, draw=bleuUni, thick, fill=grisFond, rounded corners,
+                  minimum width=3.3cm, minimum height=0.95cm, align=center, font=\footnotesize\bfseries},
+    etat/.style={circle, draw=bleuUni, thick, fill=grisFond, minimum size=0.75cm, font=\small},
+    trans/.style={-{Stealth[length=1.8mm]}, thick, bleuUni},
+}
+\pgfplotsset{
+    cours/.style={
+        axis lines=left, tick label style={font=\scriptsize}, label style={font=\footnotesize},
+        legend style={font=\scriptsize, draw=none, fill=none},
+        /pgf/number format/use comma, /pgf/number format/1000 sep={\,},
+    },
+}
+% Les trois requêtes de l'exemple déterministe : arrivées 0, 1, 2 ; durée 3.
+\newcommand{\chronogrammeDD}{%
+    \foreach \y/\lab in {2/Requête 1, 1/Requête 2, 0/Requête 3} {
+        \node[left, font=\scriptsize] at (-0.15, \y*0.55 + 0.2) {\lab};
+    }
+    \fill[bleuUni!55] (0, 1.1) rectangle (3, 1.5);
+    \fill[briqueChaine!30] (1, 0.55) rectangle (3, 0.95);
+    \fill[bleuUni!55] (3, 0.55) rectangle (6, 0.95);
+    \fill[briqueChaine!30] (2, 0) rectangle (6, 0.4);
+    \fill[bleuUni!55] (6, 0) rectangle (9, 0.4);
+    \node[font=\scriptsize, white] at (1.5, 1.3) {service};
+    \node[font=\scriptsize] at (2, 0.75) {attente 2};
+    \node[font=\scriptsize, white] at (4.5, 0.75) {service};
+    \node[font=\scriptsize] at (4, 0.2) {attente 4};
+    \node[font=\scriptsize, white] at (7.5, 0.2) {service};
+}
 
 \begin{document}
 
@@ -9,137 +42,368 @@
     \titlepage
 \end{frame}
 
+\begin{frame}{Objectifs de la séance}
+    À la fin de cette séance, vous saurez :
+    \begin{itemize}
+        \item distinguer la {\blue vérification} d'un simulateur de sa {\blue validation} ;
+        \item collecter correctement une métrique à temps discret et une métrique à temps continu, et reconnaître le piège de l'échantillonnage aux instants d'événements ;
+        \item écrire les cinq types de tests d'un simulateur : déterministes, cas limites, invariants, régression statistique, mutation ;
+        \item valider un simulateur contre la théorie des files d'attente : loi de Little, M/M/1, M/M/$c$, M/M/$c$/$K$, M/G/1 ;
+        \item confronter un modèle aux mesures du système réel.
+    \end{itemize}
+
+    \medskip
+    Fil rouge : un serveur web. Le notebook du chapitre~10 exécute tous les tests cités.
+\end{frame}
+
 \begin{frame}{Plan de la séance}
     \tableofcontents
 \end{frame}
 
 %==============================================================================
-\section{Vérification et validation}
+\section[Vérification et validation]{Vérification et validation}
 %==============================================================================
 
-\begin{frame}{Vérification vs Validation : le paradigme de Sargent}
-    \begin{columns}[T]
-        \begin{column}{0.52\textwidth}
-            \begin{block}{1. Modélisation conceptuelle}
-                Extraire les hypothèses mathématiques et logiques pertinentes du système réel.
-            \end{block}
-            \begin{alertblock}{2. Vérification logicielle (\emph{Verification})}
-                \textbf{« Construire le modèle correctement »}\\
-                (\emph{Building the model right}) : le code implémente sans bogue le modèle conceptuel.
-            \end{alertblock}
-            \begin{exampleblock}{3. Validation opérationnelle (\emph{Validation})}
-                \textbf{« Construire le bon modèle »}\\
-                (\emph{Building the right model}) : vérifier que le simulateur reproduit fidèlement la réalité ou les résultats théoriques connus.
-            \end{exampleblock}
-        \end{column}
-        \begin{column}{0.45\textwidth}
-            \centering
-            \vspace{0.4cm}
-            \begin{tikzpicture}[
-                scale=0.82,
-                box/.style={rectangle, draw=bleuUni, thick, fill=grisFond, rounded corners, minimum width=2.8cm, minimum height=0.9cm, align=center, font=\scriptsize\bfseries},
-                darrow/.style={{Stealth[length=2mm]}-{Stealth[length=2mm]}, thick, violetMotCle}
-            ]
-                \node[box] (sys) at (0, 2.5) {Système réel};
-                \node[box] (conc) at (-2.1, 0) {Modèle\\conceptuel};
-                \node[box] (comp) at (2.1, 0) {Code\\Julia};
+\begin{frame}{Un simulateur faux s'exécute sans erreur}
+    Un simulateur qui s'exécute sans erreur n'est pas pour autant correct.
 
-                \draw[darrow] (sys) -- node[left, font=\scriptsize] {Qualification} (conc);
-                \draw[darrow] (conc) -- node[below, font=\scriptsize\bfseries] {Vérification} (comp);
-                \draw[darrow] (comp) -- node[right, font=\scriptsize\bfseries] {Validation} (sys);
-            \end{tikzpicture}
-        \end{column}
-    \end{columns}
+    \medskip
+    Deux exemples :
+    \begin{itemize}
+        \item une ressource n'est pas libérée dans une branche rare du code ;
+        \item une moyenne temporelle est mal calculée.
+    \end{itemize}
+    Aucune exception n'est levée en Julia : le programme produit des chiffres {\red plausibles et faux}.
+
+    \medskip
+    De plus, deux exécutions correctes ne donnent pas le même résultat : il faut distinguer un {\blue bogue} du {\blue bruit statistique}.
+
+    \medskip
+    La question du chapitre relève du génie logiciel autant que de la statistique : comment se convaincre, et convaincre les autres, qu'un simulateur est juste ?
 \end{frame}
 
-\begin{frame}{Un bogue ou du bruit ?}
-    \begin{alertblock}{Un simulateur faux s'exécute sans erreur}
-        Oublier une libération dans une branche rare, ou mal calculer une moyenne temporelle, ne lève aucune exception : le programme produit des chiffres plausibles et faux.
-    \end{alertblock}
-    \vspace{0.2cm}
-    La difficulté propre à la simulation : distinguer un \textbf{bogue} du \textbf{bruit statistique}. Plan :
-    \begin{enumerate}
-        \item collecter correctement les métriques (temps discret, temps continu) ;
-        \item tester le code comme un logiciel : tests déterministes, invariants, tests statistiques, mutation, intégration continue ;
-        \item valider contre la théorie des files d'attente.
-    \end{enumerate}
+\begin{frame}{Trois activités (Sargent)}
+    \begin{block}{Définition}
+        \begin{enumerate}
+            \item {\blue Qualification du modèle conceptuel} : le modèle conceptuel est l'abstraction du système (lois d'arrivée, priorités, capacités, pannes). On justifie ses hypothèses au regard des objectifs de l'étude.
+            \item {\blue Vérification} : le programme implémente fidèlement le modèle conceptuel, sans bogue logique ou numérique.
+            \item {\blue Validation} : le modèle vérifié reproduit le comportement du système de référence avec une précision suffisante pour l'objectif.
+        \end{enumerate}
+    \end{block}
+
+    \medskip
+    Vérification : « construire le modèle correctement » (\emph{building the model right}).
+
+    \smallskip
+    Validation : « construire le bon modèle » (\emph{building the right model}).
+\end{frame}
+
+\begin{frame}{Le triangle de crédibilité de Sargent}
+    \begin{center}
+    \begin{tikzpicture}[
+        fleche/.style={-{Stealth[length=2.5mm]}, thick, bleuUni},
+        dfleche/.style={{Stealth[length=2.5mm]}-{Stealth[length=2.5mm]}, thick, violetMotCle, dashed}
+    ]
+        \node[boite] (sys) at (0, 2.9) {Système réel\\(ou système cible)};
+        \node[boite] (conc) at (-4.2, 0) {Modèle conceptuel\\(spécification logique)};
+        \node[boite] (comp) at (4.2, 0) {Modèle informatique\\(code \texttt{ConcurrentSim.jl})};
+        \draw[fleche] (sys) to[bend right=18] node[midway, left, align=right, font=\scriptsize] {Abstraction\\et hypothèses} (conc);
+        \draw[dfleche] (sys) to[bend left=12] node[midway, right, font=\scriptsize] {Qualification} (conc);
+        \draw[fleche] (conc) to[bend left=12] node[midway, above, font=\scriptsize] {Programmation} (comp);
+        \draw[dfleche] (conc) to[bend right=12] node[midway, below, font=\scriptsize\bfseries] {Vérification} (comp);
+        \draw[dfleche] (comp) to[bend right=18] node[midway, right, font=\scriptsize\bfseries] {Validation} (sys);
+        \node[draw=grisCadre, fill=white, inner sep=3pt, font=\scriptsize, align=center] at (0, 1.45) {Données, traces\\et lois théoriques};
+    \end{tikzpicture}
+    \end{center}
+
+    Flèches pleines : ce que l'on construit. Flèches pointillées : ce que l'on contrôle.
 \end{frame}
 
 %==============================================================================
-\section{Collecte des métriques}
+\section[Métriques]{Collecte des métriques}
 %==============================================================================
 
-\begin{frame}{Deux familles de métriques (rappel du chapitre 8)}
-    \begin{columns}[T]
-        \begin{column}{0.48\textwidth}
-            \begin{block}{Temps discret : \texttt{Tally}}
-                Une observation par entité : attente $W_{q,i}$, séjour $W_i$.
-                \[
-                \bar{Y}_n = \frac{1}{n}\sum_{i=1}^n Y_i.
-                \]
-            \end{block}
-        \end{column}
-        \begin{column}{0.48\textwidth}
-            \begin{block}{Temps continu : \texttt{Accumulate}, \texttt{monitor}}
-                Un processus constant par morceaux : file $Q(t)$, serveurs occupés $B(t)$.
-                \[
-                \bar{Q}(T) = \frac{1}{T}\sum_{k} Q(t_k)(t_{k+1} - t_k).
-                \]
-            \end{block}
-        \end{column}
-    \end{columns}
-    \vspace{0.2cm}
-    \begin{exampleblock}{Mise à jour incrémentale (\texttt{update!})}
-        À chaque changement en $t$ : aire $\mathrel{+}= q\,(t - t_{\text{dernier}})$, puis $t_{\text{dernier}} \leftarrow t$, $q \leftarrow q_{\text{new}}$. À la fin : ajouter le dernier palier. \texttt{init!} redémarre la fenêtre après le réchauffement.
-    \end{exampleblock}
+\begin{frame}{Métrique à temps discret}
+    Le chapitre~8 a introduit les deux familles de métriques et les collecteurs de \texttt{SimCollectors.jl}.
+
+    \medskip
+    \begin{block}{Définition}
+        Une {\blue métrique à temps discret} est une suite d'observations $Y_1, \dots, Y_n$ indexée par les entités. On estime
+        {\red
+        \[
+            \bar{Y}_n = \frac{1}{n}\sum_{i=1}^n Y_i, \qquad S_n^2 = \frac{1}{n-1}\sum_{i=1}^n (Y_i - \bar{Y}_n)^2.
+        \]}
+    \end{block}
+
+    \medskip
+    Exemples : le temps d'attente $W_{q,i}$ de la $i$-ème requête, son temps de séjour $W_i$.
+
+    \medskip
+    Collecteur : \texttt{Tally}. Chaque observation s'ajoute par \texttt{add!}.
+\end{frame}
+
+\begin{frame}{Métrique à temps continu}
+    \begin{block}{Définition}
+        Une {\blue métrique à temps continu} est un processus $\{Q(t)\}$ constant par morceaux, qui saute aux instants d'événements $t_1 \le t_2 \le \dots \le t_m$. Sa moyenne temporelle sur $[0, T]$ est
+        {\red
+        \[
+            \bar{Q}(T) = \frac{1}{T}\int_0^T Q(t) \dd t = \frac{1}{T}\sum_{k=0}^{m} Q(t_k)\,(t_{k+1} - t_k),
+        \]}
+        avec $t_0 = 0$ et $t_{m+1} = T$.
+    \end{block}
+
+    \medskip
+    Exemples : le nombre de requêtes en file $Q(t)$, le nombre de serveurs occupés $B(t)$.
+
+    \medskip
+    Collecteur : \texttt{Accumulate}, ou \texttt{monitor} pour une ressource.
+\end{frame}
+
+\begin{frame}{La moyenne temporelle est une aire}
+    \begin{center}
+    \begin{tikzpicture}[scale=0.85]
+        \draw[axe] (0,0) -- (10.5,0) node[right] {$t$};
+        \draw[axe] (0,0) -- (0,3.6) node[above] {$Q(t)$};
+        \fill[bleuUni!15] (1.2,0) rectangle (3.0,1.0);
+        \fill[bleuUni!25] (3.0,0) rectangle (4.8,2.0);
+        \fill[bleuUni!35] (4.8,0) rectangle (6.2,3.0);
+        \fill[bleuUni!25] (6.2,0) rectangle (8.0,2.0);
+        \fill[bleuUni!15] (8.0,0) rectangle (9.5,1.0);
+        \foreach \x/\y in {1.2/1.0, 3.0/2.0, 4.8/3.0, 6.2/3.0, 8.0/2.0, 9.5/1.0} {
+            \draw[dashed, gray] (\x,0) -- (\x,\y);
+        }
+        \draw[palier] (0,0) -- (1.2,0);
+        \draw[palier] (1.2,1.0) -- (3.0,1.0);
+        \draw[palier] (3.0,2.0) -- (4.8,2.0);
+        \draw[palier] (4.8,3.0) -- (6.2,3.0);
+        \draw[palier] (6.2,2.0) -- (8.0,2.0);
+        \draw[palier] (8.0,1.0) -- (9.5,1.0);
+        \foreach \x/\y in {0/0, 1.2/1.0, 3.0/2.0, 4.8/3.0, 6.2/2.0, 8.0/1.0} {
+            \fill[bleuUni] (\x,\y) circle (2pt);
+        }
+        \foreach \x/\lab in {0/0, 1.2/t_1, 3.0/t_2, 4.8/t_3, 6.2/t_4, 8.0/t_5, 9.5/T} {
+            \node[below, font=\small] at (\x,0) {$\lab$};
+        }
+        \foreach \y in {1,2,3} { \node[left, font=\small] at (0,\y) {$\y$}; }
+        \node[font=\scriptsize] at (3.9, 1.0) {$Q(t_2)(t_3 - t_2)$};
+        \node[font=\scriptsize] at (5.5, 1.5) {$Q(t_3)(t_4 - t_3)$};
+        \node[font=\scriptsize, align=center, text=briqueChaine] at (8.75, 1.75) {Dernier palier\\$[t_5, T]$};
+        \draw[-{Stealth[length=2mm]}, briqueChaine] (8.75, 1.4) -- (8.75, 0.65);
+    \end{tikzpicture}
+    \end{center}
+
+    Chaque palier compte pour sa valeur {\red multipliée par sa durée}. Il ne faut pas oublier le dernier.
+
+    \smallskip
+    La proportion du temps passée dans l'état $j$ est la moyenne temporelle de $\ind\{Q(t) = j\}$ : c'est encore un \texttt{Accumulate}.
 \end{frame}
 
 \begin{frame}{Le piège de l'échantillonnage aux instants d'événements}
-    \begin{alertblock}{Relever $Q$ à chaque événement et faire la moyenne des relevés est faux}
-        Un état qui dure une microseconde pèse autant qu'un état qui dure une seconde ; or les événements sont plus fréquents quand le système est chargé.
-    \end{alertblock}
-    \begin{columns}[T]
-        \begin{column}{0.48\textwidth}
-            \begin{block}{Contre-exemple ($T = 10$~ms)}
-                Arrivées à 8 et 8,5, départs à 9 et 9,5.
-                \begin{itemize}
-                    \item moyenne temporelle : $0{,}20$ ;
-                    \item moyenne des relevés $(1, 2, 1, 0)$ : $1{,}00$.
-                \end{itemize}
-            \end{block}
-        \end{column}
-        \begin{column}{0.48\textwidth}
-            \begin{block}{M/M/1, $\lambda = 1$, $\mu = 4$ ($L = 1/3$)}
-                \begin{itemize}
-                    \item \texttt{Accumulate} : $0{,}3326$ ;
-                    \item relevés aux événements : $0{,}833$ ($+150\,\%$).
-                \end{itemize}
-                Serveur vide : événements au taux $\lambda = 1$ ; occupé : au taux $\lambda + \mu = 5$.
-            \end{block}
-        \end{column}
-    \end{columns}
+    Une erreur fréquente : relever $Q$ à chaque arrivée et à chaque départ, puis faire la moyenne arithmétique des relevés,
+    \[
+        \frac{1}{m}\sum_{k=1}^{m} Q(t_k) \qquad \text{au lieu de} \qquad \frac{1}{T}\sum_{k=0}^{m} Q(t_k)\,(t_{k+1} - t_k).
+    \]
+
+    Cet estimateur donne le même poids à un état qui dure une microseconde et à un état qui dure une seconde.
+
+    \medskip
+    Or les événements sont plus fréquents quand le système est chargé.
+
+    \medskip
+    Les états chargés sont donc {\red sur-représentés} parmi les relevés : la moyenne des relevés est biaisée, et le biais ne disparaît pas quand $T$ augmente.
+\end{frame}
+
+\begin{frame}{Contre-exemple}
+    Sur $T = 10$~ms, un serveur vide reçoit une requête à $t = 8$ et une autre à $t = 8{,}5$. Elles se terminent à $t = 9$ et $t = 9{,}5$.
+
+    \begin{center}
+    \begin{tikzpicture}[x=1.15cm, y=0.85cm]
+        \draw[axe] (0,0) -- (10.6,0) node[right, font=\small] {$t$ (ms)};
+        \draw[axe] (0,0) -- (0,2.7) node[above, font=\small] {$N(t)$};
+        \fill[bleuUni!20] (8,0) -- (8,1) -- (8.5,1) -- (8.5,2) -- (9,2) -- (9,1) -- (9.5,1) -- (9.5,0) -- cycle;
+        \draw[palier] (0,0) -- (8,0) -- (8,1) -- (8.5,1) -- (8.5,2) -- (9,2) -- (9,1) -- (9.5,1) -- (9.5,0) -- (10,0);
+        \foreach \x in {0,2,4,6,8,10} { \draw (\x,0) -- (\x,-0.08) node[below, font=\scriptsize] {$\x$}; }
+        \foreach \x/\lab in {8.5/{8{,}5}, 9/9, 9.5/{9{,}5}} { \draw (\x,0) -- (\x,-0.08); }
+        \foreach \y in {1,2} { \draw (0,\y) -- (-0.08,\y) node[left, font=\scriptsize] {$\y$}; }
+        \foreach \x/\y in {8/1, 8.5/2, 9/1, 9.5/0} { \fill[red] (\x,\y) circle (2.2pt); }
+        \node[font=\footnotesize, align=center] at (4, 0.8) {8 ms à vide :\\aucun relevé};
+        \draw[{Stealth[length=1.5mm]}-{Stealth[length=1.5mm]}, gray] (0.05, 0.3) -- (7.95, 0.3);
+        \node[font=\footnotesize, text=red, align=left, anchor=west] at (9.75, 1.7) {4 relevés};
+        \draw[-{Stealth[length=1.5mm]}, red] (9.75, 1.7) -- (9.12, 1.15);
+    \end{tikzpicture}
+    \end{center}
+
+    Moyenne temporelle : {\red $\bar{N}(10) = (1 \times 0{,}5 + 2 \times 0{,}5 + 1 \times 0{,}5)/10 = 0{,}20$}.
+
+    \smallskip
+    Moyenne des relevés (points rouges) : $(1 + 2 + 1 + 0)/4 = 1{,}00$, {\red cinq fois trop}.
+
+    \smallskip
+    Pendant les 8~ms à vide, rien ne se passe, donc rien n'est relevé.
+\end{frame}
+
+\begin{frame}{Mise à jour incrémentale de l'aire}
+    On ne conserve pas la trajectoire : l'aire se met à jour à chaque changement.
+
+    \medskip
+    \begin{block}{Algorithme (accumulateur pondéré par le temps)}
+        \begin{enumerate}
+            \item \textbf{Initialisation} en $t_0$ : $\texttt{aire} \leftarrow 0$, \ $t_{\text{dernier}} \leftarrow t_0$, \ $q \leftarrow Q(t_0)$.
+            \item \textbf{À chaque changement} vers $q_{\text{new}}$ à l'instant $t$ :
+            {\red \[ \texttt{aire} \leftarrow \texttt{aire} + q\,(t - t_{\text{dernier}}), \] }
+            puis $t_{\text{dernier}} \leftarrow t$ et $q \leftarrow q_{\text{new}}$.
+            \item \textbf{À la fin} : ajouter le dernier palier $q\,(T - t_{\text{dernier}})$, puis diviser par $T - t_0$.
+        \end{enumerate}
+    \end{block}
+
+    \medskip
+    On ajoute l'aire du palier {\red qui se termine}, avec l'ancienne valeur $q$.
+\end{frame}
+
+\begin{frame}{L'algorithme sur le contre-exemple}
+    \begin{center}
+    \begin{tabular}{cccc}
+        \toprule
+        Instant $t$ & Palier qui se termine & \texttt{aire} après mise à jour & Nouvelle valeur $q$ \\
+        \midrule
+        $0$ (initialisation) & --- & $0$ & $0$ \\
+        $8$ & $0 \times 8$ & $0$ & $1$ \\
+        $8{,}5$ & $1 \times 0{,}5$ & $0{,}5$ & $2$ \\
+        $9$ & $2 \times 0{,}5$ & $1{,}5$ & $1$ \\
+        $9{,}5$ & $1 \times 0{,}5$ & $2{,}0$ & $0$ \\
+        $10$ (fin) & $0 \times 0{,}5$ & $2{,}0$ & --- \\
+        \bottomrule
+    \end{tabular}
+    \end{center}
+
+    \medskip
+    Moyenne temporelle : $2{,}0 / 10 = 0{,}20$.
+
+    \medskip
+    Coût : une multiplication et une addition par événement, mémoire constante.
+\end{frame}
+
+\begin{frame}[fragile]{Avec \texttt{SimCollectors.jl}}
+    Le même calcul, avec un \texttt{Accumulate} et, pour comparer, un \texttt{Tally} des relevés :
+\begin{lstlisting}
+q = Accumulate("requêtes présentes", 0.0)
+naif = Tally("relevés aux événements")
+for (t, x) in ((8.0, 1), (8.5, 2), (9.0, 1), (9.5, 0))
+    update!(q, t, x)       # palier terminé, puis nouvelle valeur x
+    add!(naif, x)
+end
+timeaverage(q, 10.0)       # 0.20 : dernier palier ajouté jusqu'à t = 10
+mean(naif)                 # 1.00
+\end{lstlisting}
+    \begin{itemize}
+        \item \texttt{update!} exécute l'étape 2 de l'algorithme ; \texttt{timeaverage} exécute l'étape 3.
+        \item Un collecteur lié à l'horloge, \texttt{Accumulate(sim, ...)}, lit lui-même \texttt{now(sim)}.
+        \item \texttt{init!} redémarre la fenêtre à la fin du réchauffement (chapitre~11).
+    \end{itemize}
+\end{frame}
+
+\begin{frame}{Le même piège sur une file M/M/1}
+    File M/M/1 avec $\lambda = 1$ et $\mu = 4$, donc $\rho = 0{,}25$ et $L = \rho/(1-\rho) = 1/3$.
+
+    \medskip
+    Simulation du notebook sur $T = 100\,000$ :
+    \begin{center}
+    \begin{tabular}{lcc}
+        \toprule
+        Estimateur de $L$ & Valeur & Écart à $L = 0{,}3333$ \\
+        \midrule
+        \texttt{Accumulate} (moyenne temporelle) & $0{,}3326$ & $-0{,}2\,\%$ \\
+        Moyenne des relevés aux événements & $0{,}833$ & {\red $+150\,\%$} \\
+        \bottomrule
+    \end{tabular}
+    \end{center}
+
+    \medskip
+    Explication :
+    \begin{itemize}
+        \item serveur vide : seule une arrivée peut survenir, au taux $\lambda = 1$ ;
+        \item serveur occupé : arrivée ou départ, au taux $\lambda + \mu = 5$.
+    \end{itemize}
+    Les états occupés produisent cinq fois plus de relevés par unité de temps.
 \end{frame}
 
 %==============================================================================
-\section{Ingénierie des tests}
+\section[Tests]{Ingénierie des tests}
 %==============================================================================
 
 \begin{frame}{Cinq types de tests pour un simulateur}
+    Tester un programme aléatoire demande d'adapter les pratiques du génie logiciel.
+
+    \medskip
+    Du plus simple au plus statistique :
     \begin{enumerate}
-        \item \textbf{Tests unitaires déterministes} : remplacer l'aléa par des constantes ($D/D/c$) et comparer à un calcul à la main.
-        \item \textbf{Cas limites} : $\lambda \to 0$ ($W \approx \E[S]$), $c \to \infty$ ($W_q = 0$), saturation (file linéaire).
-        \item \textbf{Invariants} : identités vraies \emph{exactement} sur \emph{chaque} trajectoire (conservation, non-oisiveté, Little).
-        \item \textbf{Tests de régression statistiques} : la théorie est-elle dans l'IC calculé sur $R$ réplications ?
-        \item \textbf{Tests de mutation} : nos tests détectent-ils un bogue injecté exprès ?
+        \item {\blue tests unitaires déterministes} : l'aléa est remplacé par des constantes ;
+        \item {\blue cas limites} : les frontières du domaine ;
+        \item {\blue invariants} : des identités vraies exactement, sur chaque trajectoire ;
+        \item {\blue tests de régression statistiques} : la théorie est-elle dans l'intervalle de confiance ?
+        \item {\blue tests de mutation} : nos tests détectent-ils un bogue injecté exprès ?
     \end{enumerate}
-    \vspace{0.2cm}
-    Tous s'écrivent avec la bibliothèque standard \texttt{Test} : \texttt{@testset}, \texttt{@test}.
+
+    \medskip
+    Tous s'écrivent avec la bibliothèque standard \texttt{Test} : \texttt{@testset} et \texttt{@test}.
 \end{frame}
 
-\begin{frame}[fragile]{Test unitaire déterministe}
-    Trois requêtes arrivent à $t = 0, 1, 2$ et durent 3~ms : attentes $0, 2, 4$ ; serveur occupé sur $[0, 9]$ ; aire de la file $1 + 2 + 3 = 6$.
+\begin{frame}{Test unitaire déterministe : un cas calculé à la main}
+    On remplace l'aléa par des constantes (système D/D/$c$) sur quelques entités.
+
+    \medskip
+    Exemple : un serveur, trois requêtes qui arrivent à $t = 0, 1, 2$ et durent 3~ms chacune.
+
+    \begin{center}
+    \begin{tikzpicture}[x=0.92cm, y=1.0cm]
+        \chronogrammeDD
+        \draw[axe] (0,-0.25) -- (12.6,-0.25) node[right, font=\small] {$t$ (ms)};
+        \foreach \x in {0,1,...,12} { \draw (\x,-0.25) -- (\x,-0.33) node[below, font=\scriptsize] {$\x$}; }
+    \end{tikzpicture}
+    \end{center}
+
+    Le service est FIFO : les services commencent à $t = 0$, $3$ et $6$.
+
+    \medskip
+    Les attentes valent donc {\red $0$, $2$ et $4$~ms} ; leur moyenne est $2$~ms.
+\end{frame}
+
+\begin{frame}{Test unitaire déterministe : les aires}
+    \begin{center}
+    \begin{tikzpicture}[x=1.0cm, y=0.62cm]
+        % File Q(t)
+        \begin{scope}[yshift=2.0cm]
+            \draw[axe] (0,0) -- (12.6,0);
+            \draw[axe] (0,0) -- (0,2.7) node[above, font=\small] {$Q(t)$};
+            \fill[briqueChaine!30] (1,0) -- (1,1) -- (2,1) -- (2,2) -- (3,2) -- (3,1) -- (6,1) -- (6,0) -- cycle;
+            \draw[very thick, briqueChaine] (0,0) -- (1,0) -- (1,1) -- (2,1) -- (2,2) -- (3,2) -- (3,1) -- (6,1) -- (6,0) -- (12,0);
+            \foreach \y in {1,2} { \draw (0,\y) -- (-0.08,\y) node[left, font=\scriptsize] {$\y$}; }
+            \node[font=\scriptsize] at (1.5, 0.5) {$1$};
+            \node[font=\scriptsize] at (2.5, 1.0) {$2$};
+            \node[font=\scriptsize] at (4.5, 0.5) {$3$};
+            \node[font=\footnotesize, anchor=west] at (7, 1.3) {aire de la file : $1 + 2 + 3 = 6$};
+        \end{scope}
+        % Serveur B(t)
+        \draw[axe] (0,0) -- (12.6,0) node[right, font=\small] {$t$ (ms)};
+        \draw[axe] (0,0) -- (0,1.9) node[above, font=\small] {$B(t)$};
+        \fill[bleuUni!30] (0,0) rectangle (9,1);
+        \draw[palier] (0,1) -- (9,1) -- (9,0) -- (12,0);
+        \draw (0,1) -- (-0.08,1) node[left, font=\scriptsize] {$1$};
+        \foreach \x in {0,1,...,12} { \draw (\x,0) -- (\x,-0.12) node[below, font=\scriptsize] {$\x$}; }
+        \node[font=\scriptsize] at (4.5, 0.5) {$9$};
+        \node[font=\footnotesize, anchor=west] at (9.2, 1.0) {aire : $9$};
+    \end{tikzpicture}
+    \end{center}
+
+    La file vaut 1 sur $[1, 2)$, 2 sur $[2, 3)$ et 1 sur $[3, 6)$. Le serveur est occupé sur $[0, 9]$.
+
+    \medskip
+    Trois nombres à vérifier : attente moyenne $2$, aire de la file $6$, aire d'occupation $9$.
+\end{frame}
+
+\begin{frame}[fragile]{Test unitaire déterministe : le code}
 \begin{lstlisting}
-@resumable function job_det(sim::Simulation, m, arrivee::Float64, duree::Float64)
+@resumable function job_det(sim::Simulation, m, arrivee, duree)
     @yield timeout(sim, arrivee)
     @yield request(m)
     @yield timeout(sim, duree)
@@ -159,60 +423,186 @@ end
     @test integral(m.busy) == 9.0
 end
 \end{lstlisting}
+    \texttt{monitor} tient \texttt{m.wait} (attentes), \texttt{m.queue} (file) et \texttt{m.busy} (serveurs occupés).
+\end{frame}
+
+\begin{frame}{Cas limites}
+    Les frontières du domaine révèlent beaucoup d'erreurs.
+
+    \medskip
+    \begin{itemize}
+        \item {\blue Trafic très faible} ($\lambda \to 0$) : presque aucune attente, donc $W \approx \E[S]$.
+
+        \smallskip
+        \item {\blue Capacité infinie} ($c \to \infty$) : $W_q = 0$ exactement, et $L = \lambda\,\E[S]$.
+
+        \smallskip
+        \item {\blue Saturation} ($\lambda > c\mu$ sur un horizon fini) : la file croît à peu près linéairement, au taux $\lambda - c\mu$, et les serveurs sont occupés en permanence.
+    \end{itemize}
+
+    \medskip
+    Dans le notebook : avec $\lambda = 0{,}01$ et $\E[S] = 1$, on teste que l'attente moyenne est inférieure à $0{,}05$.
+
+    \medskip
+    Une trace des événements (\texttt{now(sim)}, entité, état des ressources) aide à écrire ces cas.
 \end{frame}
 
 \begin{frame}{Invariants : vrais sur chaque trajectoire}
-    \begin{block}{À tout instant $t$}
+    Certaines égalités comptables sont vraies {\red exactement}, sur {\red chaque} trajectoire, quel que soit le germe.
+
+    \medskip
+    \begin{proposition}[Invariants d'un n\oe{}ud de service]
+        À tout instant $t$ :
         \begin{enumerate}
-            \item \textbf{Conservation} : arrivées $=$ départs $+$ rejets $+$ en file $+$ en service ;
-            \item \textbf{Non-oisiveté} : file non vide $\Rightarrow$ tous les serveurs occupés ;
-            \item \textbf{Travail} : $\int_0^T B(t)\dd t$ $=$ somme des services accomplis.
+            \item {\blue conservation des entités} : $A(t) = D(t) + R(t) + Q(t) + B(t)$ ;
+            \item {\blue capacité et non-oisiveté} : $0 \le B(t) \le c$, et $Q(t) > 0 \Rightarrow B(t) = c$ ;
+            \item {\blue conservation du travail} : $\int_0^T B(t)\dd t$ est la somme des durées de service accomplies sur $[0, T]$.
         \end{enumerate}
-    \end{block}
-    Indépendants du bruit : ils ne doivent \textbf{jamais} échouer.
-    \begin{exampleblock}{La loi de Little comme test croisé}
-        Sur une trajectoire, $\bar{Q}(T) \approx \hat{\lambda}\,\bar{W}_q$ (à 1\,\% près sur une longue trajectoire). On compare deux collecteurs \textbf{indépendants} : \texttt{m.queue} (temps continu) et \texttt{m.wait} (temps discret). Un écart = un bogue dans l'un des deux.
-    \end{exampleblock}
+    \end{proposition}
+
+    \medskip
+    $A$ : arrivées ; $D$ : départs ; $R$ : rejets et abandons ; $Q$ : entités en file ; $B$ : entités en service.
+\end{frame}
+
+\begin{frame}[fragile]{Invariants : le test}
+    Ces tests ne dépendent pas du bruit statistique : ils ne doivent {\red jamais} échouer.
+
+    \medskip
+    Dans la file M/G/1 du notebook, deux compteurs (arrivées, départs) suffisent :
+\begin{lstlisting}
+for (m, cpt) in reps                   # une trajectoire par réplication
+    en_file, en_service = length(m.res.put_queue), m.res.level
+    @test cpt.arrivees == cpt.departs + en_file + en_service  # conservation
+    @test en_file == 0 || en_service == 1                     # non-oisiveté
+end
+\end{lstlisting}
+
+    Sur l'exemple déterministe, à $t = 2{,}5$ : trois arrivées, aucun départ, deux requêtes en file et une en service. On a bien $3 = 0 + 0 + 2 + 1$.
+
+    \medskip
+    Un seul échec, sur une seule trajectoire, est un bogue certain.
+\end{frame}
+
+\begin{frame}{La loi de Little comme test croisé}
+    Sur une trajectoire, l'aire sous la courbe de la file est la somme des temps d'attente, aux requêtes encore en file à la fin près. Donc
+    {\red
+    \[
+        \bar{Q}(T) \approx \hat{\lambda}\,\bar{W}_q, \qquad \hat{\lambda} = \frac{\text{nombre d'attentes observées}}{T}.
+    \]}
+
+    Exemple déterministe : $\bar{Q}(12) = 6/12 = 0{,}5$ et $\hat{\lambda}\,\bar{W}_q = (3/12) \times 2 = 0{,}5$.
+
+    \medskip
+    Le test compare deux collecteurs {\red indépendants} :
+    \begin{itemize}
+        \item \texttt{m.queue}, à temps continu, donne $\bar{Q}(T)$ ;
+        \item \texttt{m.wait}, à temps discret, donne $\hat{\lambda}$ et $\bar{W}_q$.
+    \end{itemize}
+
+    \medskip
+    Un écart de plus de 1\,\% sur une longue trajectoire signale un bogue dans l'un des deux.
 \end{frame}
 
 \begin{frame}{Pourquoi pas une tolérance fixe ?}
-    Expérience du notebook : 30 simulations \textbf{correctes} d'une file M/G/1 ($T = 20\,000$), écart de $\bar{W}_q$ à la valeur théorique :
+    Idée naïve : simuler une fois, et tester que $\bar{W}_q$ est « à 3\,\% près » de la théorie.
+
+    \smallskip
+    Expérience : 30 simulations {\red correctes} d'une file M/G/1 ($T = 20\,000$, $W_q = 2$).
+
     \begin{center}
-    \begin{tabular}{lc}
-    \toprule
-    Écart médian & 4,6\,\% \\
-    Écart maximal & 16\,\% \\
-    Proportion qui « échoue » à 3\,\% & \textbf{70\,\%} \\
-    \bottomrule
-    \end{tabular}
+    \begin{tikzpicture}
+        \begin{axis}[cours, width=13cm, height=4.6cm,
+            xmin=0, xmax=31, ymin=-11, ymax=18,
+            xlabel={Simulation}, ylabel={Écart relatif (\%)},
+            xtick={1,5,10,15,20,25,30}, ytick={-9,-6,-3,0,3,6,9,12,15},
+            clip=false]
+            \fill[vertCode!18] (axis cs:0,-3) rectangle (axis cs:31,3);
+            \draw[gray] (axis cs:0,0) -- (axis cs:31,0);
+            \addplot[only marks, mark=*, mark size=1.6pt, vertCode] coordinates {
+                (1,0.06) (2,2.80) (4,1.10) (9,2.95) (12,-0.63) (16,-2.68) (18,-2.21) (29,0.88) (30,-2.94)};
+            \addplot[only marks, mark=*, mark size=1.6pt, red] coordinates {
+                (3,3.62) (5,-3.92) (6,5.71) (7,-6.08) (8,5.88) (10,-7.09) (11,-5.12) (13,-5.76)
+                (14,-3.43) (15,-7.69) (17,3.73) (19,-8.55) (20,-6.32) (21,-5.91) (22,-4.25) (23,4.94)
+                (24,-7.06) (25,12.68) (26,16.23) (27,-5.51) (28,3.29)};
+            \node[font=\scriptsize, anchor=west, vertCode] at (axis cs:31.2,0) {$\pm 3\,\%$};
+        \end{axis}
+    \end{tikzpicture}
     \end{center}
-    \begin{exampleblock}{Test de régression statistique}
-        \begin{itemize}
-            \item IC sur $R$ réplications indépendantes (une observation par réplication : i.i.d.) ;
-            \item test : la valeur théorique est-elle dans l'IC à 99\,\% ? Un modèle correct échoue $\approx 1$ fois sur 100 ;
-            \item germe fixé $\Rightarrow$ test \textbf{déterministe}, utilisable en intégration continue.
-        \end{itemize}
-    \end{exampleblock}
+
+    Écart médian $4{,}6\,\%$, maximal $16\,\%$ : le test échouerait {\red 21 fois sur 30} (70\,\%).
 \end{frame}
 
-\begin{frame}[fragile]{Vérification et validation d'une file M/G/1}
-\begin{lstlisting}
-reps = repliquer_mg1(lambda, loi, T, R)     # R réplications, un sous-flux chacune
-th = pk(lambda, loi)                        # Pollaczek-Khinchine
+\begin{frame}{Test de régression statistique}
+    L'écart d'une simulation à la théorie dépend du germe et de la durée. Il faut un test qui {\red mesure le bruit}.
 
-@testset "Vérification : identités exactes sur chaque trajectoire" begin
-    for (m, cpt) in reps
-        en_file, en_service = length(m.res.put_queue), m.res.level
-        @test cpt.arrivees == cpt.departs + en_file + en_service     # conservation
-        @test en_file == 0 || en_service == 1                        # non-oisiveté
-        @test isapprox(timeaverage(m.queue), (nobs(m.wait) / T) * mean(m.wait); rtol = 0.01)
+    \medskip
+    \begin{enumerate}
+        \item On fait $R$ réplications indépendantes. Chacune fournit {\red une} observation $X_r$ (par exemple son attente moyenne) : les $X_r$ sont i.i.d.
+        \item On construit l'intervalle de confiance de niveau $1 - \alpha$ :
+        {\red
+        \[
+            \bar{X}_R \pm t_{R-1,\,1-\alpha/2}\,\frac{S_R}{\sqrt{R}}.
+        \]}
+        \item Le test réussit si la valeur théorique est dans l'intervalle.
+    \end{enumerate}
+
+    \medskip
+    Au niveau 99\,\%, un modèle correct échoue environ une fois sur cent. Un échec isolé appelle une nouvelle campagne ; des échecs répétés signalent un bogue.
+\end{frame}
+
+\begin{frame}[fragile]{Mise en \oe{}uvre : les réplications}
+    \texttt{simuler\_mg1} simule une file M/G/1 sur $[0, T]$ et retourne \texttt{(m, cpt)} : le moniteur du serveur et les compteurs d'arrivées et de départs.
+\begin{lstlisting}
+# R réplications : la réplication r lit le r-ième sous-flux de chaque flux
+function repliquer_mg1(lambda, loi_s, T, R; germe = 2026)
+    g = MRG32k3aGen(germe)
+    ra, rs = next_stream!(g), next_stream!(g)
+    return map(1:R) do _
+        out = simuler_mg1(lambda, loi_s, T, ra, rs)
+        next_substream!(ra); next_substream!(rs)
+        out
     end
 end
 
+lambda, loi = 0.75, Gamma(3.0, 1 / 3)     # Erlang-3, E[S] = 1, rho = 0.75
+T, R = 50_000.0, 10
+reps = repliquer_mg1(lambda, loi, T, R)
+\end{lstlisting}
+    Un flux par source d'aléa (\texttt{ra} : arrivées, \texttt{rs} : services), un sous-flux par réplication (chapitre~5). Le germe est fixé : les tests sont {\blue déterministes}.
+\end{frame}
+
+\begin{frame}{Exemple : la valeur théorique}
+    File M/G/1 avec $\lambda = 0{,}75$ et des services Erlang-3 de moyenne $\E[S] = 1$~ms.
+
+    \medskip
+    \begin{itemize}
+        \item Charge : $\rho = \lambda\,\E[S] = 0{,}75$.
+        \item Variabilité : pour une loi Erlang-$k$, $C_S^2 = 1/k$, donc $C_S^2 = 1/3$.
+    \end{itemize}
+
+    \medskip
+    Formule de Pollaczek-Khinchine (énoncée plus loin) :
+    {\red
+    \[
+        W_q = \frac{\rho\,\E[S]}{1-\rho}\cdot\frac{1 + C_S^2}{2} = \frac{0{,}75}{0{,}25} \times \frac{4/3}{2} = 2 \text{ ms}.
+    \]}
+
+    Loi de Little : $L_q = \lambda W_q = 1{,}5$.
+
+    \medskip
+    Trois cibles pour le test : $W_q = 2$, $L_q = 1{,}5$ et $\rho = 0{,}75$.
+\end{frame}
+
+\begin{frame}[fragile]{Exemple : le test de validation}
+\begin{lstlisting}
+th = pk(lambda, loi)                  # Pollaczek-Khinchine : (rho, Wq, Lq)
+
 @testset "Validation : la théorie est dans l'IC à 99 %" begin
     wq, lq, rho = Tally(), Tally(), Tally()
-    for (m, _) in reps                         # une observation i.i.d. par réplication
-        add!(wq, mean(m.wait)); add!(lq, timeaverage(m.queue)); add!(rho, utilization(m))
+    for (m, _) in reps                # une observation i.i.d. par réplication
+        add!(wq, mean(m.wait))
+        add!(lq, timeaverage(m.queue))
+        add!(rho, utilization(m))
     end
     for (t, cible) in ((wq, th.Wq), (lq, th.Lq), (rho, th.rho))
         lo, hi = confint(t; level = 0.99)
@@ -220,34 +610,113 @@ end
     end
 end
 \end{lstlisting}
+    \begin{itemize}
+        \item Chaque \texttt{Tally} reçoit 10 observations : une moyenne par réplication.
+        \item \texttt{confint} calcule l'intervalle de Student vu plus haut.
+        \item Les attentes successives d'une même réplication sont corrélées : on n'en tire {\red jamais} un intervalle directement (chapitre~11).
+    \end{itemize}
 \end{frame}
 
-\begin{frame}{Tests de mutation : nos tests détectent-ils un bogue ?}
-    \begin{block}{On injecte un bogue réaliste}
-        Les requêtes longues (plus de 3 fois la moyenne, $\approx 6\,\%$) sont servies deux fois plus vite. Le code s'exécute sans erreur.
-    \end{block}
+\begin{frame}{Exemple : les résultats}
+    $R = 10$ réplications de $T = 50\,000$~ms, germe 2026.
+
     \begin{center}
-    \begin{tabular}{lc}
-    \toprule
-    \textbf{Test} & \textbf{Détecte le bogue ?} \\
-    \midrule
-    Conservation, non-oisiveté & non \\
-    Loi de Little & non \\
-    Validation $W_q$ (IC 99\,\% : $[1{,}78;\ 1{,}92]$, théorie 2) & \textbf{oui} \\
-    Validation $L_q$ et $\rho$ & \textbf{oui} \\
-    \bottomrule
+    \begin{tabular}{lcccc}
+        \toprule
+        Mesure & Moyenne des 10 & IC à 99\,\% & Théorie & Test \\
+        \midrule
+        $W_q$ (ms) & $1{,}991$ & $[1{,}917 \ ;\ 2{,}066]$ & $2$ & réussi \\
+        $L_q$ & $1{,}490$ & $[1{,}427 \ ;\ 1{,}553]$ & $1{,}5$ & réussi \\
+        $\rho$ & $0{,}7488$ & $[0{,}7434 \ ;\ 0{,}7543]$ & $0{,}75$ & réussi \\
+        \bottomrule
     \end{tabular}
     \end{center}
-    \begin{alertblock}{Leçon}
-        Il faut les \textbf{deux} familles : vérification (identités exactes) et validation (comparaison statistique à la théorie).
-    \end{alertblock}
+
+    \medskip
+    Les attentes moyennes des dix réplications vont de $1{,}90$ à $2{,}11$ : l'intervalle {\red mesure} cette dispersion au lieu de la deviner.
+
+    \medskip
+    Sur les mêmes trajectoires, les tests de conservation, de non-oisiveté et de Little réussissent : l'écart relatif du test de Little ne dépasse pas $0{,}02\,\%$.
+\end{frame}
+
+\begin{frame}[fragile]{Tests de mutation : nos tests détectent-ils un bogue ?}
+    Un test qui ne peut pas échouer est inutile.
+
+    \medskip
+    {\blue Test de mutation} : on injecte un bogue réaliste, et l'on vérifie que la suite de tests échoue.
+
+    \medskip
+    Dans le notebook, les requêtes longues sont servies deux fois plus vite :
+\begin{lstlisting}
+    s = rand(rng, loi_s)
+    @yield request(m)
+    if bogue && s > 3 * mean(loi_s)     # bogue injecté
+        s /= 2
+    end
+    @yield timeout(sim, s)
+\end{lstlisting}
+
+    Le bogue touche les services de plus de 3~ms : $\Prob(S > 3) = 0{,}6\,\%$ des requêtes.
+
+    \medskip
+    Le code s'exécute sans erreur. Seuls les tests peuvent révéler le bogue.
+\end{frame}
+
+\begin{frame}{Tests de mutation : le verdict}
+    Mêmes germes, mêmes réplications, avec le bogue.
+
+    \begin{center}
+    \begin{tabular}{lccc}
+        \toprule
+        Test & IC à 99\,\% (code bogué) & Théorie & Bogue détecté ? \\
+        \midrule
+        Conservation, non-oisiveté & --- & --- & non \\
+        Loi de Little & --- & --- & non \\
+        Validation de $W_q$ & $[1{,}776 \ ;\ 1{,}919]$ & $2$ & {\red oui} \\
+        Validation de $L_q$ & $[1{,}323 \ ;\ 1{,}443]$ & $1{,}5$ & {\red oui} \\
+        Validation de $\rho$ & $[0{,}7356 \ ;\ 0{,}7463]$ & $0{,}75$ & {\red oui} \\
+        \bottomrule
+    \end{tabular}
+    \end{center}
+
+    \medskip
+    Le bogue ne viole aucune identité comptable : les invariants ne peuvent pas le voir. Il modifie en revanche la loi de service, donc les performances moyennes.
+
+    \medskip
+    Il faut les {\red deux familles} de tests : {\blue vérification} par identités exactes, {\blue validation} par comparaison statistique à la théorie.
+\end{frame}
+
+\begin{frame}{Tests de mutation : lecture graphique}
+    \begin{center}
+    \begin{tikzpicture}
+        \begin{axis}[cours, width=12.5cm, height=4.7cm,
+            xmin=0.4, xmax=3.6, ymin=0.86, ymax=1.06,
+            xtick={1,2,3}, xticklabels={$W_q$, $L_q$, $\rho$},
+            ytick={0.88,0.92,0.96,1,1.04},
+            ylabel={Estimation / théorie},
+            legend pos=south east, legend columns=1]
+            \draw[gray, dashed] (axis cs:0.4,1) -- (axis cs:3.6,1);
+            \addplot[only marks, mark=*, mark size=1.8pt, bleuUni, thick,
+                     error bars/.cd, y dir=both, y explicit, error bar style={thick}]
+                coordinates {(0.85,0.9956) +- (0,0.0372) (1.85,0.9935) +- (0,0.0419) (2.85,0.9984) +- (0,0.0073)};
+            \addlegendentry{code correct}
+            \addplot[only marks, mark=square*, mark size=1.8pt, red, thick,
+                     error bars/.cd, y dir=both, y explicit, error bar style={thick}]
+                coordinates {(1.15,0.9237) +- (0,0.0357) (2.15,0.9218) +- (0,0.0398) (3.15,0.9880) +- (0,0.0071)};
+            \addlegendentry{code bogué}
+        \end{axis}
+    \end{tikzpicture}
+    \end{center}
+
+    Intervalles à 99\,\%, rapportés à la valeur théorique (ligne 1).
+
+    \smallskip
+    Pollaczek-Khinchine avec la loi de service modifiée par le bogue : $\rho = 0{,}742$ et $W_q = 1{,}86$~ms. Le simulateur bogué estime correctement\dots{} {\red un autre modèle}.
 \end{frame}
 
 \begin{frame}[fragile]{Automatiser : \texttt{runtests.jl} et intégration continue}
-    \begin{columns}[T]
-        \begin{column}{0.5\textwidth}
+    Les tests vont dans \texttt{test/runtests.jl} et se lancent par \texttt{Pkg.test()}. Sur GitHub, le fichier \texttt{.github/workflows/CI.yml} les exécute à chaque \texttt{git push} et sur chaque \emph{pull request} :
 \begin{lstlisting}[language={}]
-# .github/workflows/CI.yml
 name: CI
 on: [push, pull_request]
 jobs:
@@ -265,165 +734,611 @@ jobs:
       - uses: julia-actions/julia-buildpkg@v1
       - uses: julia-actions/julia-runtest@v1
 \end{lstlisting}
-        \end{column}
-        \begin{column}{0.46\textwidth}
-            \begin{itemize}
-                \item les tests vont dans \texttt{test/runtests.jl} ;
-                \item en local : \texttt{Pkg.test()} ;
-                \item sur GitHub : à chaque \texttt{push} et \emph{pull request}, sur Julia 1.10 et la dernière version ;
-                \item tests statistiques : \textbf{germes fixés}, \textbf{horizons courts} (quelques minutes de CI).
-            \end{itemize}
-            \vspace{0.2cm}
-            \texttt{SimCollectors.jl} est testé ainsi : sa CI valide les moniteurs sur M/M/1 et M/M/3 contre la théorie.
-        \end{column}
-    \end{columns}
+\end{frame}
+
+\begin{frame}{Intégration continue : précautions}
+    La matrice teste deux versions de Julia : la version de support à long terme (1.10) et la plus récente.
+
+    \medskip
+    Deux précautions propres aux tests statistiques :
+    \begin{itemize}
+        \item {\red fixer les germes} : le test passe ou échoue alors toujours de la même façon, et un échec désigne la dernière modification du code ({\blue test de régression}) ;
+        \item garder des {\red horizons courts}, pour que l'intégration continue tourne en quelques minutes.
+    \end{itemize}
+
+    \medskip
+    \texttt{SimCollectors.jl} est lui-même testé ainsi : son intégration continue valide les moniteurs sur des files M/M/1 et M/M/3 contre la théorie.
+
+    \medskip
+    C'est précisément le sujet de la section suivante.
 \end{frame}
 
 %==============================================================================
-\section{Validation par la théorie des files d'attente}
+\section[Files d'attente]{Validation par la théorie des files d'attente}
 %==============================================================================
+
+\begin{frame}{Réduire le simulateur à un modèle connu}
+    Un simulateur complet (plusieurs classes, pannes, expirations) n'a en général pas de solution analytique.
+
+    \medskip
+    En désactivant ces fonctionnalités, il se réduit souvent à une file classique, dont les performances stationnaires sont connues.
+
+    \medskip
+    C'est le test de validation {\red le plus puissant} dont on dispose.
+
+    \medskip
+    Notation de Kendall : $A/B/c/K$.
+    \begin{itemize}
+        \item $A$ : loi des inter-arrivées ; $B$ : loi des services ($M$ exponentielle, $G$ générale, $D$ déterministe) ;
+        \item $c$ : nombre de serveurs ; $K$ : capacité totale ($\infty$ par défaut) ;
+        \item $\lambda$ : taux d'arrivée ; $\mu = 1/\E[S]$ : taux de service d'un serveur.
+    \end{itemize}
+\end{frame}
 
 \begin{frame}{La loi de Little}
-    \begin{theoreme}[Little]
-        Sur une trajectoire vide en $0$ et en $T$ : $\bar{N}(T) = \lambda(T)\,\bar{W}(T)$. En régime stationnaire : $L = \lambda W$, et de même $L_q = \lambda W_q$, $\E[B] = \lambda\E[S]$.
+    \begin{theoreme}[Loi de Little]
+        Soit un système observé sur $[0, T]$, vide en $0$ et en $T$, dans lequel $A(T)$ entités sont passées, la $i$-ème y restant $W_i$. Alors, sur cette trajectoire,
+        {\red
+        \[
+            \bar{N}(T) = \lambda(T)\,\bar{W}(T),
+        \]}
+        avec $\bar{N}(T) = \frac{1}{T}\int_0^T N(t)\dd t$, \ $\lambda(T) = A(T)/T$ \ et \ $\bar{W}(T) = \frac{1}{A(T)}\sum_i W_i$.
+
+        \smallskip
+        Si de plus les limites $\lambda = \lim A(T)/T$ et $W = \lim \frac{1}{n}\sum_{i \le n} W_i$ existent, alors $L = \lim \bar{N}(T)$ existe et
+        {\red
+        \[
+            L = \lambda W.
+        \]}
     \end{theoreme}
-    \begin{itemize}
-        \item valable quelles que soient les lois, le nombre de serveurs et la discipline ;
-        \item idée : l'aire entre la courbe des arrivées cumulées et celle des départs cumulés se calcule verticalement ($\int N(t)\dd t$) ou horizontalement ($\sum_i W_i$) ;
-        \item démonstration dans l'annexe du chapitre 10 ;
-        \item vérification empirique : le test de Little passe sur les 10 réplications à 1\,\% près.
-    \end{itemize}
-    \begin{alertblock}{Avec rejets ou abandons}
-        Utiliser le taux d'entrée \textbf{effectif} $\lambda_{\text{eff}}$ des entités acceptées.
-    \end{alertblock}
 \end{frame}
 
-\begin{frame}{Résultats de référence : M/M/1 et M/M/c}
-    \begin{block}{M/M/1 ($\rho = \lambda/\mu < 1$)}
-        \[
-        L = \frac{\rho}{1-\rho}, \quad L_q = \frac{\rho^2}{1-\rho}, \quad W = \frac{1}{\mu - \lambda}, \quad W_q = \frac{\rho}{\mu - \lambda}.
-        \]
-    \end{block}
-    \begin{block}{M/M/c (Erlang-C), $a = \lambda/\mu$, $\rho = a/c < 1$}
-        \[
-        \pi_0 = \Bigl[\sum_{n=0}^{c-1}\frac{a^n}{n!} + \frac{a^c}{c!(1-\rho)}\Bigr]^{-1}, \qquad C(c, a) = \frac{a^c}{c!(1-\rho)}\pi_0,
-        \]
-        \[
-        L_q = C(c, a)\frac{\rho}{1-\rho}, \qquad W_q = \frac{L_q}{\lambda}, \qquad L = L_q + a.
-        \]
-    \end{block}
-\end{frame}
-
-\begin{frame}{Serveur à tampon fini (M/M/c/K)}
-    $c = 2$ fils ($\mu = 3$/s), tampon de 3 requêtes ($K = 5$), $\lambda = 5$/s. Système plein $\Rightarrow$ rejet (HTTP 503).
-    \begin{block}{Théorie}
-        $\pi_n = \frac{a^n}{n!}\pi_0$ ($n \le c$), $\pi_n = \frac{a^c}{c!}\rho^{n-c}\pi_0$ ($c < n \le K$) ; rejets : $\pi_K$ (PASTA) ; $\lambda_{\text{eff}} = \lambda(1 - \pi_K)$.
-    \end{block}
+\begin{frame}{Loi de Little : l'idée, sur l'exemple déterministe}
     \begin{center}
-    \small
-    \begin{tabular}{lcc}
-    \toprule
-    & \textbf{Théorie} & \textbf{Simulation} \\
-    \midrule
-    Taux de rejet $\pi_K$ & 0,1151 & 0,1153 \\
-    $\lambda_{\text{eff}}$ & 4,424 & 4,427 \\
-    $W_q$ (s) & 0,1780 & 0,1788 \\
-    $L_q/\lambda$ (\textbf{faux}) & -- & 0,158 \\
-    \bottomrule
+    \begin{tikzpicture}[x=0.95cm, y=0.95cm]
+        \draw[axe] (0,0) -- (12.7,0) node[right, font=\small] {$t$};
+        \draw[axe] (0,0) -- (0,3.6) node[above, font=\small] {Cumul};
+        \fill[bleuUni!12] (0,0) rectangle (3,1);
+        \fill[bleuUni!24] (1,1) rectangle (6,2);
+        \fill[bleuUni!12] (2,2) rectangle (9,3);
+        \draw[very thick, bleuUni] (0,0) -- (0,1) -- (1,1) -- (1,2) -- (2,2) -- (2,3) -- (12,3);
+        \draw[very thick, briqueChaine] (0,0) -- (3,0) -- (3,1) -- (6,1) -- (6,2) -- (9,2) -- (9,3) -- (12,3);
+        \draw[{Stealth[length=2mm]}-{Stealth[length=2mm]}, thick, violetMotCle] (0,0.5) -- (3,0.5) node[midway, fill=bleuUni!12, inner sep=1pt, font=\scriptsize] {$W_1 = 3$};
+        \draw[{Stealth[length=2mm]}-{Stealth[length=2mm]}, thick, violetMotCle] (1,1.5) -- (6,1.5) node[midway, fill=bleuUni!24, inner sep=1pt, font=\scriptsize] {$W_2 = 5$};
+        \draw[{Stealth[length=2mm]}-{Stealth[length=2mm]}, thick, violetMotCle] (2,2.5) -- (9,2.5) node[midway, fill=bleuUni!12, inner sep=1pt, font=\scriptsize] {$W_3 = 7$};
+        \foreach \x in {0,1,...,12} { \draw (\x,0) -- (\x,-0.08) node[below, font=\scriptsize] {$\x$}; }
+        \foreach \y in {1,2,3} { \draw (0,\y) -- (-0.08,\y) node[left, font=\scriptsize] {$\y$}; }
+        \node[bleuUni, font=\bfseries\small, anchor=south] at (4.2, 3.0) {$A(t)$};
+        \node[briqueChaine, font=\bfseries\small, anchor=north west] at (7.6, 1.95) {$D(t)$};
+    \end{tikzpicture}
+    \end{center}
+
+    L'aire entre les arrivées cumulées $A(t)$ et les départs cumulés $D(t)$ se calcule de deux façons :
+    \begin{itemize}
+        \item verticalement : $\int_0^{12} N(t)\dd t = 1 + 2 + 3 + 2 \times 3 + 1 \times 3 = 15$ ;
+        \item horizontalement : $\sum_i W_i = 3 + 5 + 7 = 15$.
+    \end{itemize}
+\end{frame}
+
+\begin{frame}{Loi de Little : portée et précautions}
+    Le résultat ne dépend ni des lois d'arrivée et de service, ni du nombre de serveurs, ni de la discipline de service.
+
+    \medskip
+    Il s'applique à tout « système » que l'on délimite :
+    \begin{center}
+    \begin{tabular}{lll}
+        \toprule
+        Système & Identité & Sur l'exemple déterministe \\
+        \midrule
+        File et serveurs & $L = \lambda W$ & $1{,}25 = 0{,}25 \times 5$ \\
+        File seule & {\red $L_q = \lambda W_q$} & $0{,}5 = 0{,}25 \times 2$ \\
+        Serveurs seuls & $\E[B] = \lambda\,\E[S]$ & $0{,}75 = 0{,}25 \times 3$ \\
+        \bottomrule
     \end{tabular}
     \end{center}
-    Diviser par $\lambda$ au lieu de $\lambda_{\text{eff}}$ sous-estime l'attente de 11\,\%.
+
+    \medskip
+    Précaution : $\lambda$ est le taux des entités qui {\red entrent} dans le système. Avec des rejets ou des abandons, il faut le taux d'entrée effectif $\lambda_{\text{eff}}$ (voir M/M/$c$/$K$).
+
+    \smallskip
+    Démonstration : annexe du chapitre~10 des notes.
+\end{frame}
+
+\begin{frame}{Modèle de référence : M/M/1}
+    Arrivées de Poisson de taux $\lambda$, services exponentiels de taux $\mu$, un serveur.
+
+    \medskip
+    Condition de stabilité : $\rho = \lambda/\mu < 1$.
+
+    \medskip
+    En régime stationnaire, le nombre de clients suit la loi géométrique $\pi_n = (1-\rho)\rho^n$, et
+    {\red
+    \[
+        L = \frac{\rho}{1 - \rho}, \qquad L_q = \frac{\rho^2}{1 - \rho}, \qquad W = \frac{1}{\mu - \lambda}, \qquad W_q = \frac{\rho}{\mu - \lambda}.
+    \]}
+
+    Exemple ($\lambda = 1$, $\mu = 4$) : $\rho = 0{,}25$, \ $L = 1/3$, \ $L_q = 1/12$, \ $W = 1/3$, \ $W_q = 1/12$.
+
+    \medskip
+    On vérifie la loi de Little : $L = \lambda W$ et $L_q = \lambda W_q$, puis $L - L_q = \rho = \lambda\,\E[S]$.
+\end{frame}
+
+\begin{frame}{Modèle de référence : M/M/$c$ (Erlang-C)}
+    $c$ serveurs identiques. On pose $a = \lambda/\mu$ (charge offerte) et $\rho = a/c < 1$.
+
+    \medskip
+    Probabilité que le système soit vide :
+    \[
+        \pi_0 = \Bigl[\,\sum_{n=0}^{c-1}\frac{a^n}{n!} + \frac{a^c}{c!\,(1-\rho)}\Bigr]^{-1}.
+    \]
+
+    Probabilité qu'une arrivée doive attendre ({\blue formule d'Erlang-C}) :
+    {\red
+    \[
+        C(c, a) = \frac{a^c}{c!\,(1 - \rho)}\,\pi_0.
+    \]}
+
+    Mesures de performance :
+    \[
+        L_q = C(c, a)\,\frac{\rho}{1-\rho}, \qquad W_q = \frac{L_q}{\lambda}, \qquad W = W_q + \frac{1}{\mu}, \qquad L = L_q + a.
+    \]
+\end{frame}
+
+\begin{frame}{Modèle de référence : M/M/$c$/$K$ (tampon fini)}
+    Une entité qui trouve $K$ entités présentes est {\blue rejetée} : un serveur web répond alors 503.
+
+    \medskip
+    La chaîne est finie, donc toujours stable, même si $\lambda > c\mu$.
+
+    \begin{center}
+    \begin{tikzpicture}[x=1.9cm]
+        \foreach \n in {0,...,5} { \node[etat] (e\n) at (\n, 0) {$\n$}; }
+        \foreach \i/\j in {0/1, 1/2, 2/3, 3/4, 4/5} {
+            \draw[trans] (e\i) to[bend left=28] node[above, font=\scriptsize] {$\lambda$} (e\j);
+        }
+        \draw[trans] (e1) to[bend left=28] node[below, font=\scriptsize] {$\mu$} (e0);
+        \foreach \i/\j in {2/1, 3/2, 4/3, 5/4} {
+            \draw[trans] (e\i) to[bend left=28] node[below, font=\scriptsize] {$2\mu$} (e\j);
+        }
+        \node[font=\scriptsize, text=red, anchor=west] at (5.3, 0) {plein : rejet};
+    \end{tikzpicture}
+    \end{center}
+
+    Loi stationnaire (ici $c = 2$, $K = 5$) :
+    {\red
+    \[
+        \pi_n = \frac{a^n}{n!}\,\pi_0 \quad (n \le c), \qquad \pi_n = \frac{a^c}{c!}\,\rho^{\,n-c}\,\pi_0 \quad (c < n \le K).
+    \]}
+\end{frame}
+
+\begin{frame}{M/M/$c$/$K$ : rejets et taux d'entrée effectif}
+    Propriété {\blue PASTA} : les arrivées de Poisson voient les moyennes temporelles.
+
+    \medskip
+    Une arrivée trouve donc le système plein avec probabilité $\pi_K$ : c'est la proportion de rejets.
+
+    \medskip
+    Seules les entités acceptées entrent dans le système, au {\blue taux d'entrée effectif}
+    {\red
+    \[
+        \lambda_{\text{eff}} = \lambda\,(1 - \pi_K).
+    \]}
+
+    C'est ce taux qu'il faut utiliser dans la loi de Little :
+    {\red
+    \[
+        W = \frac{L}{\lambda_{\text{eff}}}, \qquad W_q = \frac{L_q}{\lambda_{\text{eff}}}.
+    \]}
+
+    $W$ et $W_q$ sont alors les temps moyens des entités {\red acceptées}.
+\end{frame}
+
+\begin{frame}{M/M/$c$/$K$ : exemple numérique}
+    Serveur à $c = 2$ fils ($\mu = 3$/s chacun), tampon de 3 requêtes ($K = 5$), $\lambda = 5$/s.
+
+    \smallskip
+    Donc $a = 5/3$ et $\rho = 5/6$.
+
+    \begin{center}
+    \begin{tikzpicture}
+        \begin{axis}[cours, ybar, bar width=0.75cm, width=10.5cm, height=4.4cm,
+            xmin=-0.6, xmax=5.6, ymin=0, ymax=0.29,
+            xtick={0,1,2,3,4,5}, ytick={0,0.1,0.2},
+            xlabel={Nombre $n$ de requêtes présentes}, ylabel={$\pi_n$},
+            nodes near coords, nodes near coords style={font=\scriptsize, /pgf/number format/fixed, /pgf/number format/precision=4, /pgf/number format/fixed zerofill}]
+            \addplot[fill=bleuUni!45, draw=bleuUni] coordinates {(0,0.1432) (1,0.2387) (2,0.1989) (3,0.1658) (4,0.1382)};
+            \addplot[fill=red!45, draw=red, bar shift=0pt] coordinates {(5,0.1151)};
+        \end{axis}
+    \end{tikzpicture}
+    \end{center}
+
+    Proportion de rejets : {\red $\pi_5 = 0{,}1151$}. \quad Taux effectif : $\lambda_{\text{eff}} = 5 \times 0{,}8849 = 4{,}424$/s.
+\end{frame}
+
+\begin{frame}{M/M/$c$/$K$ : théorie et simulation}
+    Requêtes en file (états 3, 4 et 5) : $L_q = 1 \times 0{,}1658 + 2 \times 0{,}1382 + 3 \times 0{,}1151 = 0{,}7875$.
+
+    \smallskip
+    Attente des requêtes acceptées : {\red $W_q = L_q / \lambda_{\text{eff}} = 0{,}7875 / 4{,}424 = 0{,}1780$~s}.
+
+    \begin{center}
+    \begin{tabular}{lcc}
+        \toprule
+        & Théorie & Simulation ($T = 200\,000$~s) \\
+        \midrule
+        Taux de rejet $\pi_K$ & $0{,}1151$ & $0{,}1153$ \\
+        Taux effectif $\lambda_{\text{eff}}$ (/s) & $4{,}424$ & $4{,}427$ \\
+        Attente $W_q = L_q / \lambda_{\text{eff}}$ (s) & $0{,}1780$ & $0{,}1788$ \\
+        $L_q / \lambda$ ({\red faux}) & $0{,}1575$ & $0{,}158$ \\
+        \bottomrule
+    \end{tabular}
+    \end{center}
+
+    Diviser par $\lambda$ sous-estime l'attente de 11,5\,\% : les requêtes rejetées n'attendent pas.
+
+    \smallskip
+    Un test de Little écrit avec $\lambda$ échouerait sur un simulateur correct : {\red un test peut être faux, lui aussi}.
 \end{frame}
 
 \begin{frame}{M/G/1 : la formule de Pollaczek-Khinchine}
+    Les temps de service sont rarement exponentiels. On mesure leur variabilité par le {\blue carré du coefficient de variation}
+    \[
+        C_S^2 = \frac{\Var(S)}{\E[S]^2}.
+    \]
+
     \begin{theoreme}[Pollaczek-Khinchine]
-        $\displaystyle W_q = \frac{\lambda\E[S^2]}{2(1-\rho)} = \frac{\rho\,\E[S]}{1-\rho}\cdot\frac{1 + C_S^2}{2}$, \quad $C_S^2 = \Var(S)/\E[S]^2$.
+        Dans une file M/G/1 FIFO avec $\rho = \lambda\,\E[S] < 1$,
+        {\red
+        \[
+            W_q = \frac{\lambda\,\E[S^2]}{2(1 - \rho)} = \frac{\rho\,\E[S]}{1 - \rho} \cdot \frac{1 + C_S^2}{2}, \qquad L_q = \lambda W_q.
+        \]}
     \end{theoreme}
-    $\lambda = 8$/s, $\E[S] = 0{,}1$~s ($\rho = 0{,}8$), mêmes arrivées pour les quatre lois :
-    \begin{center}
-    \small
-    \begin{tabular}{lcccc}
-    \toprule
-    \textbf{Service} & \textbf{$W_q$ théo.} & \textbf{$W_q$ sim.} & \textbf{$L_q$ théo.} & \textbf{$L_q$ sim.} \\
-    \midrule
-    Déterministe ($C_S^2 = 0$) & 0,200 & 0,198 & 1,60 & 1,58 \\
-    Erlang-4 ($C_S^2 = 0{,}25$) & 0,250 & 0,246 & 2,00 & 1,97 \\
-    Exponentielle ($C_S^2 = 1$) & 0,400 & 0,397 & 3,20 & 3,17 \\
-    Gamma ($C_S^2 = 4$) & 1,000 & 0,981 & 8,00 & 7,84 \\
-    \bottomrule
-    \end{tabular}
-    \end{center}
-    À charge égale, l'attente est proportionnelle à $1 + C_S^2$.
+
+    \medskip
+    Idée de preuve : par PASTA, une arrivée attend les services des $L_q$ clients en file, plus le temps résiduel du service en cours. Démonstration : annexe du chapitre~10.
 \end{frame}
 
-\section[Réalisme]{Validation opérationnelle et réalisme}
+\begin{frame}{Pollaczek-Khinchine : vérification par simulation}
+    $\lambda = 8$ requêtes/s, $\E[S] = 0{,}1$~s, donc $\rho = 0{,}8$ et $W_q = 0{,}2\,(1 + C_S^2)$.
 
-\begin{frame}{Le modèle face au système réel}
+    \smallskip
+    $T = 100\,000$~s, arrivées identiques pour les quatre lois.
+
+    \begin{center}
+    \begin{tabular}{lcccc}
+        \toprule
+        Loi de service & $W_q$ théorique & $W_q$ simulé & $L_q$ théorique & $L_q$ simulé \\
+        \midrule
+        Déterministe ($C_S^2 = 0$) & $0{,}200$ & $0{,}198$ & $1{,}60$ & $1{,}58$ \\
+        Erlang-4 ($C_S^2 = 0{,}25$) & $0{,}250$ & $0{,}246$ & $2{,}00$ & $1{,}97$ \\
+        Exponentielle ($C_S^2 = 1$) & $0{,}400$ & $0{,}397$ & $3{,}20$ & $3{,}17$ \\
+        Gamma ($C_S^2 = 4$) & $1{,}000$ & $0{,}981$ & $8{,}00$ & $7{,}84$ \\
+        \bottomrule
+    \end{tabular}
+    \end{center}
+
+    \medskip
+    Les quatre systèmes ont le même taux d'utilisation. L'attente varie pourtant d'un facteur 5. Les valeurs simulées sont à 2\,\% des valeurs théoriques.
+\end{frame}
+
+\begin{frame}{Pollaczek-Khinchine : vérification par simulation (suite)}
+    \begin{center}
+    \begin{tikzpicture}
+        \begin{axis}[cours, width=12cm, height=4.8cm,
+            xmin=0, xmax=4.4, ymin=0, ymax=1.15,
+            xlabel={$C_S^2$}, ylabel={$W_q$ (s)},
+            xtick={0,0.25,1,2,3,4}, xticklabels={$0$, ${0{,}25}$, $1$, $2$, $3$, $4$},
+            ytick={0,0.2,0.4,0.6,0.8,1},
+            legend pos=north west]
+            \addplot[bleuUni, very thick, domain=0:4.3, samples=2] {0.2*(1+x)};
+            \addlegendentry{théorie : $0{,}2\,(1 + C_S^2)$}
+            \addplot[only marks, mark=*, mark size=2.2pt, red] coordinates {(0,0.198) (0.25,0.246) (1,0.397) (4,0.981)};
+            \addlegendentry{simulation}
+            \node[font=\scriptsize, anchor=north west] at (axis cs:0.02,0.17) {déterministe};
+            \node[font=\scriptsize, anchor=north west] at (axis cs:1.05,0.39) {exponentielle};
+            \node[font=\scriptsize, anchor=north east] at (axis cs:3.95,0.93) {gamma};
+        \end{axis}
+    \end{tikzpicture}
+    \end{center}
+
+    À charge égale, l'attente est {\red proportionnelle à $1 + C_S^2$} : divisée par deux pour un service déterministe (M/D/1), multipliée par $2{,}5$ pour $C_S^2 = 4$.
+
+    \smallskip
+    La moyenne des durées de service ne suffit pas à prédire l'attente : il faut aussi leur variance.
+\end{frame}
+
+\begin{frame}{Récapitulatif : résultats utiles pour la validation}
+    \begin{center}
+    \renewcommand{\arraystretch}{1.9}
     \small
-    \begin{itemize}
-        \item Réalisme \textbf{relatif à la question posée} : « tous les modèles sont faux, certains sont utiles » (Box)
-    \end{itemize}
-    \begin{block}{Trois niveaux de validation}
-        \begin{enumerate}
-            \item \textbf{Validité apparente} : traces et animations inspectées par les experts ; test de Turing (Schruben)
-            \item \textbf{Hypothèses} : lois d'entrée ajustées et testées (chapitre 7), indépendance, stationnarité
-            \item \textbf{Sorties} : indicateurs simulés contre indicateurs mesurés, dans les mêmes conditions
-        \end{enumerate}
-    \end{block}
-    \begin{block}{Autres techniques}
-        \begin{itemize}
-            \item \textbf{Sous-modèles} : désactiver les règles complexes pour retrouver M/M/$c$ ou M/G/1
-            \item \textbf{Pilotage par la trace} : rejouer les arrivées et durées réelles ; comparaisons appariées
-            \item \textbf{Calibration / validation croisée} : ne pas valider sur les données d'ajustement
-            \item \textbf{Sensibilité} : M/M/1 à $\rho = 0{,}8$ : $\lambda$ +10\,\% $\Rightarrow$ $W_q$ +83\,\% ; mesurer ce qui compte
-        \end{itemize}
-    \end{block}
+    \begin{tabular}{lll}
+        \toprule
+        Modèle & Stabilité & Formules clés \\
+        \midrule
+        M/M/1 & $\rho = \dfrac{\lambda}{\mu} < 1$ & $L = \dfrac{\rho}{1-\rho}$, \quad $L_q = \dfrac{\rho^2}{1-\rho}$, \quad $W_q = \dfrac{\rho}{\mu - \lambda}$ \\
+        M/M/$c$ & $\rho = \dfrac{\lambda}{c\mu} < 1$ & $L_q = C(c, a)\,\dfrac{\rho}{1-\rho}$, \quad $W_q = \dfrac{L_q}{\lambda}$, \quad $L = L_q + \dfrac{\lambda}{\mu}$ \\
+        M/M/$c$/$K$ & toujours & $\lambda_{\text{eff}} = \lambda(1-\pi_K)$, \quad $L = \lambda_{\text{eff}} W$, \quad $L_q = \lambda_{\text{eff}} W_q$ \\
+        M/G/1 & $\rho = \lambda\,\E[S] < 1$ & $W_q = \dfrac{\rho\,\E[S]\,(1+C_S^2)}{2(1-\rho)}$, \quad $L_q = \lambda W_q$ \\
+        \bottomrule
+    \end{tabular}
+    \end{center}
+\end{frame}
+
+%==============================================================================
+\section[Réalisme]{Validation opérationnelle et réalisme}
+%==============================================================================
+
+\begin{frame}{Vérifié n'est pas validé}
+    Un simulateur qui reproduit parfaitement la file M/M/$c$ quand on désactive ses fonctionnalités est {\blue vérifié}.
+
+    \medskip
+    Il n'est pas encore {\blue validé} : rien ne dit que le système réel se comporte comme le modèle conceptuel.
+
+    \medskip
+    Le réalisme d'un modèle se juge {\red relativement à la question posée} :
+    \begin{center}
+        « tous les modèles sont faux, certains sont utiles » (G.~Box).
+    \end{center}
+
+    \medskip
+    Exemple (chapitre~9) : un modèle fluide suffit pour dimensionner une grappe en surcharge, mais pas pour estimer l'attente en sous-charge.
+\end{frame}
+
+\begin{frame}{Trois niveaux de validation}
+    \begin{enumerate}
+        \item {\blue Validité apparente} (\emph{face validity}). Les experts du système regardent des traces, des animations ou des chronogrammes et jugent si le comportement est plausible.
+
+        \smallskip
+        Test de Turing (Schruben, 1980) : on mélange des rapports réels et simulés, et l'on demande aux experts de les distinguer.
+
+        \medskip
+        \item {\blue Validation des hypothèses.} Chaque loi d'entrée est confrontée aux données (chapitre~7) ; l'indépendance, la stationnarité et la discipline de service sont vérifiées sur les journaux.
+
+        \medskip
+        \item {\blue Validation des sorties.} On compare des indicateurs simulés à ceux mesurés sur le système réel, dans les mêmes conditions.
+    \end{enumerate}
+
+    \medskip
+    Le troisième niveau est le test le plus fort, et le seul qui juge le modèle dans son ensemble.
 \end{frame}
 
 \begin{frame}{Comparer des sorties simulées à des mesures réelles}
+    Les temps d'attente successifs d'une même journée sont {\red corrélés}.
+
+    \medskip
+    Un test de Kolmogorov-Smirnov sur toutes les attentes regroupées est donc invalide (chapitre~11).
+
+    \medskip
+    L'unité statistique est la {\blue période d'observation} :
     \begin{itemize}
-        \item Les attentes d'une même journée sont corrélées : pas de test KS sur les attentes regroupées
-        \item Unité statistique = la \textbf{journée} ; échantillons indépendants $\Rightarrow$ intervalle de \textbf{Welch} sur $\E[X] - \E[Y]$
+        \item une journée réelle fournit une observation $X_j$, par exemple l'attente moyenne de la journée ;
+        \item une réplication simulée dans les mêmes conditions fournit une observation $Y_i$.
     \end{itemize}
-    \begin{center}
-        \small
-        \begin{tabular}{@{}lcc@{}}
-            \toprule
-            $c = 4$, $\lambda = 3{,}2$/s & Attente moyenne (s) & Réel $-$ modèle (IC 95\,\%) \\
-            \midrule
-            Système réel (10 jours, services lognormaux, CV 2) & 1{,}757 & --- \\
-            Modèle A : services exponentiels (30 jours) & 0{,}734 & $+1{,}02 \pm 0{,}60$ \\
-            Modèle B : services lognormaux (30 jours) & 1{,}618 & $+0{,}14 \pm 0{,}61$ \\
-            \bottomrule
-        \end{tabular}
-    \end{center}
-    \begin{alertblock}{Ne pas rejeter n'est pas valider}
-        A est rejeté (Pollaczek-Khinchine : facteur $(1 + C_S^2)/2 = 2{,}5$). B ne l'est pas, mais une erreur de moins de $0{,}6$ s passerait inaperçue : on teste l'\textbf{équivalence} (IC inclus dans $[-\delta, \delta]$).
-    \end{alertblock}
+
+    \medskip
+    On obtient deux échantillons {\red indépendants}, de tailles $n_X$ et $n_Y$ et de variances différentes.
+
+    \medskip
+    La question devient : $\E[X] - \E[Y]$ est-il compatible avec $0$ ?
 \end{frame}
 
-\begin{frame}{Synthèse du chapitre 10}
+\begin{frame}{L'intervalle de Welch}
+    Intervalle de confiance de niveau $1 - \alpha$ pour $\E[X] - \E[Y]$ :
+    {\red
+    \[
+        \bar X - \bar Y \pm t_{\nu,\,1 - \alpha/2}\sqrt{\frac{S_X^2}{n_X} + \frac{S_Y^2}{n_Y}},
+    \]}
+    avec le nombre de degrés de liberté
+    \[
+        \nu = \frac{\bigl(S_X^2/n_X + S_Y^2/n_Y\bigr)^2}{\dfrac{(S_X^2/n_X)^2}{n_X - 1} + \dfrac{(S_Y^2/n_Y)^2}{n_Y - 1}}.
+    \]
+
     \begin{itemize}
-        \item \textbf{Vérification $\neq$ validation} : le code est-il fidèle au modèle ? le modèle est-il fidèle au système ?
-        \item \textbf{Métriques à temps continu} : intégrer l'aire (\texttt{Accumulate}, \texttt{monitor}), jamais moyenner les relevés aux événements.
-        \item \textbf{Tests} : déterministes, cas limites, invariants (dont Little), régression statistique par IC sur des réplications, mutation ; le tout dans \texttt{runtests.jl} et en intégration continue.
-        \item \textbf{Validation} : M/M/1, M/M/c, M/M/c/K ($\lambda_{\text{eff}}$ !), M/G/1 ($1 + C_S^2$).
-        \item \textbf{Réalisme} : comparer aux mesures réelles par journée (Welch), raisonner en équivalence, analyser la sensibilité.
+        \item Les deux variances ne sont pas supposées égales.
+        \item Si l'intervalle exclut $0$, le modèle est rejeté.
     \end{itemize}
+\end{frame}
+
+\begin{frame}{Exemple : un service à quatre serveurs}
+    Un service à $c = 4$ serveurs reçoit $\lambda = 3{,}2$ requêtes/s.
+
+    \medskip
+    On dispose de {\red 10 journées réelles} d'une heure. Deux modèles candidats :
+    \begin{itemize}
+        \item {\blue modèle A} : calibré sur la seule moyenne des durées (1~s), services exponentiels ;
+        \item {\blue modèle B} : ajusté sur les durées observées, services lognormaux.
+    \end{itemize}
+    Chaque modèle est simulé sur {\red 30 journées}.
+
+    \medskip
+    Dans le notebook, le « système réel » est lui-même simulé, avec d'autres germes : ses durées de service suivent une loi lognormale de moyenne 1~s et de coefficient de variation 2.
+
+    \medskip
+    Le modélisateur ne le sait pas : il ne voit que les 10 journées.
+\end{frame}
+
+\begin{frame}{Exemple : les résultats}
+    \begin{center}
+    \begin{tabular}{lcc}
+        \toprule
+        & Attente moyenne (s) & Réel $-$ modèle, IC à 95\,\% \\
+        \midrule
+        Système réel (10 jours) & $1{,}757$ & --- \\
+        Modèle A (exponentiel, 30 jours) & $0{,}734$ & $+1{,}02 \pm 0{,}60$ \\
+        Modèle B (lognormal, 30 jours) & $1{,}618$ & $+0{,}14 \pm 0{,}61$ \\
+        \bottomrule
+    \end{tabular}
+
+    \medskip
+    \begin{tikzpicture}[x=3.2cm, y=0.55cm]
+        \fill[vertCode!15] (-0.5,-0.4) rectangle (0.5,2.4);
+        \draw[axe] (-0.9,-0.4) -- (2.0,-0.4) node[right, font=\scriptsize] {réel $-$ modèle (s)};
+        \foreach \x/\lab in {-0.5/{-0{,}5}, 0/0, 0.5/{0{,}5}, 1/1, 1.5/{1{,}5}} {
+            \draw (\x,-0.4) -- (\x,-0.55) node[below, font=\scriptsize] {$\lab$};
+        }
+        \draw[gray, dashed] (0,-0.4) -- (0,2.4);
+        \draw[very thick, red, |-|] (0.42,1.5) -- (1.62,1.5);
+        \fill[red] (1.02,1.5) circle (2pt);
+        \node[left, font=\scriptsize] at (-0.9,1.5) {Modèle A};
+        \draw[very thick, bleuUni, |-|] (-0.47,0.5) -- (0.75,0.5);
+        \fill[bleuUni] (0.14,0.5) circle (2pt);
+        \node[left, font=\scriptsize] at (-0.9,0.5) {Modèle B};
+        \node[font=\scriptsize, vertCode, anchor=south] at (0,2.4) {$[-\delta, \delta]$, $\delta = 0{,}5$};
+    \end{tikzpicture}
+    \end{center}
+
+    L'intervalle du modèle A exclut $0$ : {\red A est rejeté}. Celui du modèle B contient $0$ : B n'est pas rejeté.
+\end{frame}
+
+\begin{frame}{Pourquoi le modèle A échoue}
+    Le modèle A a la bonne charge : même $\lambda$, même $\E[S]$, donc même taux d'utilisation.
+
+    \medskip
+    Il se trompe sur la {\red variabilité} des services.
+
+    \medskip
+    \begin{itemize}
+        \item Services exponentiels : $C_S^2 = 1$.
+        \item Services réels : coefficient de variation 2, donc $C_S^2 = 4$.
+    \end{itemize}
+
+    \medskip
+    La formule de Pollaczek-Khinchine explique l'écart : le facteur $(1 + C_S^2)/2$ passe de $1$ à $2{,}5$.
+
+    \medskip
+    C'est bien l'ordre de grandeur observé : $1{,}757 / 0{,}734 \approx 2{,}4$.
+
+    \medskip
+    La validation des hypothèses (niveau 2) vise ce type d'erreur : on confronte la loi exponentielle aux durées observées (chapitre~7).
+\end{frame}
+
+\begin{frame}{Ne pas rejeter n'est pas valider}
+    L'intervalle du modèle B contient $0$. Ce n'est pas une preuve de validité.
+
+    \medskip
+    Avec 10 journées, l'intervalle a une demi-largeur de $0{,}6$~s : une erreur de modèle plus petite passerait inaperçue.
+
+    \medskip
+    La bonne question est une question d'{\blue équivalence} :
+    \begin{enumerate}
+        \item on fixe l'écart $\delta$ jugé sans importance pour la décision (par exemple $0{,}5$~s) ;
+        \item on accepte le modèle si {\red tout l'intervalle} est inclus dans $[-\delta, \delta]$.
+    \end{enumerate}
+
+    \medskip
+    Ici, l'intervalle $[-0{,}47 \ ;\ 0{,}75]$ déborde de $[-0{,}5 \ ;\ 0{,}5]$ : on ne peut pas conclure.
+
+    \medskip
+    Il faudrait plus de journées {\red réelles} pour conclure.
+\end{frame}
+
+\begin{frame}{Autres techniques}
+    {\blue Simulation pilotée par la trace} (\emph{trace-driven}). On rejoue dans le simulateur les instants d'arrivée et les durées du journal réel, au lieu de les tirer au hasard.
+    \begin{itemize}
+        \item Sorties simulées et réelles portent sur les mêmes requêtes : leurs différences se comparent comme des données appariées.
+        \item On isole les erreurs de la {\red logique} du modèle de celles des lois d'entrée.
+    \end{itemize}
+
+    \medskip
+    {\blue Calibration et validation croisée.} Comme en apprentissage automatique, on n'évalue pas un modèle sur les données qui ont servi à l'ajuster : on calibre sur une partie des journées et l'on valide sur les autres.
+
+    \medskip
+    {\blue Niveau de détail.} Plus de détail n'est pas plus de réalisme : chaque composante ajoutée doit être alimentée en données et validée. On ajoute un détail quand il {\red change la réponse à la question posée}.
+\end{frame}
+
+\begin{frame}{Autres techniques : analyse de sensibilité}
+    On fait varier chaque paramètre d'entrée dans sa plage d'incertitude, et l'on mesure l'effet sur les sorties.
+
+    \begin{center}
+    \begin{tikzpicture}
+        \begin{axis}[cours, width=11cm, height=4.3cm,
+            xmin=0, xmax=1, ymin=0, ymax=12,
+            xlabel={$\lambda$ \ (file M/M/1, $\mu = 1$)}, ylabel={$W_q$},
+            xtick={0,0.2,0.4,0.6,0.8,0.88,1}, xticklabels={$0$, ${0{,}2}$, ${0{,}4}$, ${0{,}6}$, ${0{,}8}$, ${0{,}88}$, $1$},
+            ytick={0,4,7.33,12}, yticklabels={$0$, $4$, ${7{,}3}$, $12$}]
+            \addplot[bleuUni, very thick, domain=0:0.923, samples=120] {x/(1-x)};
+            \draw[gray, dashed] (axis cs:0.8,0) -- (axis cs:0.8,4) -- (axis cs:0,4);
+            \draw[gray, dashed] (axis cs:0.88,0) -- (axis cs:0.88,7.333) -- (axis cs:0,7.333);
+            \fill[red] (axis cs:0.8,4) circle (2pt);
+            \fill[red] (axis cs:0.88,7.333) circle (2pt);
+            \draw[gray] (axis cs:1,0) -- (axis cs:1,12);
+        \end{axis}
+    \end{tikzpicture}
+    \end{center}
+
+    Près de la saturation, la sensibilité explose : $\lambda$ augmente de 10\,\%, $W_q$ de {\red 83\,\%}.
+
+    \smallskip
+    Les paramètres auxquels la décision est sensible méritent des données supplémentaires ; les autres peuvent rester grossiers.
+\end{frame}
+
+\begin{frame}{À retenir}
+    \begin{itemize}
+        \item {\blue Vérification} : le code est-il fidèle au modèle ? {\blue Validation} : le modèle est-il fidèle au système ?
+        \item Une métrique à temps continu s'obtient en intégrant l'aire (\texttt{Accumulate}, \texttt{monitor}), jamais en moyennant les relevés aux événements.
+        \item Cinq types de tests : déterministes, cas limites, invariants (dont Little), régression statistique, mutation.
+        \item Un test statistique repose sur un intervalle de confiance sur des réplications, avec des germes fixés ; pas sur une tolérance fixe.
+        \item Modèles de référence : M/M/1, M/M/$c$, M/M/$c$/$K$ (avec $\lambda_{\text{eff}}$), M/G/1 (facteur $1 + C_S^2$).
+        \item Face au système réel : comparer par journée (Welch), raisonner en équivalence, analyser la sensibilité.
+    \end{itemize}
+\end{frame}
+
+\begin{frame}{Pour aller plus loin}
+    \begin{itemize}
+        \item Notes de cours, chapitre~10 : exercices (biais de l'échantillonnage, M/M/$c$/$K$, tests de mutation, intégration continue) et démonstrations en annexe.
+        \item Notebook du chapitre~10 : tous les tests et tableaux de cette séance.
+        \item R.~G.~Sargent, « Verification and validation of simulation models », \emph{Journal of Simulation}, 2013.
+        \item A.~M.~Law, \emph{Simulation Modeling and Analysis}, 5\textsuperscript{e} édition, McGraw-Hill, 2015.
+        \item J.~D.~C.~Little, « A proof for the queuing formula $L = \lambda W$ », \emph{Operations Research}, 1961.
+        \item L.~W.~Schruben, « Establishing the credibility of simulations », \emph{Simulation}, 1980.
+    \end{itemize}
+
+    \medskip
+    Suite : le chapitre~11 traite l'analyse des sorties (réchauffement, intervalles de confiance, moyennes par lots).
 \end{frame}
 
 \appendix
 \section{Matériel supplémentaire}
 
 \begin{frame}
-    \suppframetitle{La clinique : le même modèle M/M/c/K}
-    L'exemple classique : $c = 2$ médecins ($\mu = 3$ patients/h), salle d'attente de 3 places ($K = 5$), $\lambda = 5$ patients/h ; un patient qui trouve la salle pleine va ailleurs.
-    \vspace{0.2cm}
+    \suppframetitle{La clinique : le même modèle M/M/$c$/$K$}
+    L'exemple classique de la littérature est une clinique :
     \begin{itemize}
-        \item ce sont exactement les nombres du serveur à tampon fini, en heures ;
-        \item $\pi = (0{,}143;\ 0{,}239;\ 0{,}199;\ 0{,}166;\ 0{,}138;\ 0{,}115)$ ;
-        \item 11,5\,\% des patients sont refusés ; attente moyenne des patients admis : $0{,}178$~h $\approx$ 11~min.
+        \item $c = 2$ médecins, $\mu = 3$ patients/h chacun ;
+        \item une salle d'attente de 3 places, donc $K = 5$ ;
+        \item $\lambda = 5$ patients/h ; un patient qui trouve la salle pleine va dans une autre clinique.
     \end{itemize}
+
+    \medskip
+    Ce sont exactement les nombres du serveur à tampon fini, en heures plutôt qu'en secondes.
+
+    \medskip
+    Probabilités stationnaires :
+    \[
+        \pi = (0{,}143 \ ;\ 0{,}239 \ ;\ 0{,}199 \ ;\ 0{,}166 \ ;\ 0{,}138 \ ;\ 0{,}115).
+    \]
+
+    11,5\,\% des patients sont refusés. L'attente moyenne des patients admis est de $0{,}178$~h, soit environ 11 minutes.
+\end{frame}
+
+\begin{frame}
+    \suppframetitle{Vers quoi converge la moyenne des relevés ?}
+    File M/M/1. Dans l'état $n$, les événements surviennent au taux $q_0 = \lambda$ si $n = 0$, et $q_n = \lambda + \mu$ si $n \ge 1$.
+
+    \medskip
+    À long terme, la proportion des relevés qui valent $n$ est proportionnelle à $\pi_n\,q_n$ : le temps passé dans l'état, multiplié par la fréquence des événements dans cet état.
+
+    \medskip
+    La moyenne des relevés converge donc vers
+    {\red
+    \[
+        \frac{\sum_n n\,\pi_n\,q_n}{\sum_n \pi_n\,q_n} = \frac{(\lambda + \mu)\,L}{2\lambda} = \frac{1 + \rho}{2\rho}\,L \;>\; L.
+    \]}
+
+    Avec $\lambda = 1$ et $\mu = 4$ : $2{,}5 \times 1/3 = 0{,}833$, la valeur observée dans le notebook.
+
+    \medskip
+    Le biais relatif est d'autant plus grand que la charge est faible (exercice~1 des notes).
 \end{frame}
 
 \end{document}

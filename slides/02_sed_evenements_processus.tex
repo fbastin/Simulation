@@ -1,408 +1,1330 @@
-\documentclass[usepdftitle=false,aspectratio=169,10pt]{beamer}
+\documentclass[usepdftitle=false,aspectratio=169,compress]{beamer}
 \input{preamble_beamer.tex}
 
 \subtitle{Chapitre 2 : Simulation à événements discrets (SED) --- Approche par événements vs approche par processus}
 
+% ---------------------------------------------------------------------------
+% Styles et macros propres à cette présentation
+% ---------------------------------------------------------------------------
+\usetikzlibrary{babel,patterns}
+\pgfplotsset{
+    coursaxe/.style={
+        axis lines=left, tick align=outside,
+        tick label style={font=\scriptsize}, label style={font=\footnotesize},
+        legend style={font=\scriptsize, draw=none, fill=none},
+    },
+}
+\tikzset{
+    fleche/.style={-{Stealth[length=2mm]}, thick},
+    boite/.style={rectangle, draw=bleuUni, fill=grisFond, thick, rounded corners=2pt,
+                  align=center, font=\footnotesize},
+    noeudtas/.style={circle, draw=bleuUni, fill=grisFond, thick, inner sep=0pt,
+                     minimum size=7.5mm, font=\scriptsize},
+    casetab/.style={rectangle, draw=bleuUni, thick, minimum width=8.5mm, minimum height=5.5mm,
+                    inner sep=0pt, font=\scriptsize},
+}
+\newcommand{\Oh}{\mathcal{O}}
+
+% Trajectoire N(t) de l'exemple à la main (arrivées 1, 2, 3, 8 ; services 3, 2, 1, 1).
+% #1 : options du premier \fill (aire sous la courbe).
+\newcommand{\trajexemple}[1]{%
+    \fill[#1] (1,0) -- (1,1) -- (2,1) -- (2,2) -- (3,2) -- (3,3) -- (4,3) -- (4,2) -- (6,2)
+        -- (6,1) -- (7,1) -- (7,0) -- cycle;
+    \fill[#1] (8,0) rectangle (9,1);
+    \draw[fleche] (0,0) -- (10.8,0) node[right, font=\footnotesize] {$t$};
+    \draw[fleche] (0,0) -- (0,3.6) node[above, font=\footnotesize] {$N(t)$};
+    \foreach \y in {1,2,3} {
+        \draw (-0.08,\y) -- (0.08,\y) node[left=2pt, font=\scriptsize] {\y};
+        \draw[dotted, gray] (0,\y) -- (10.3,\y);
+    }
+    \foreach \x in {1,...,10} {\draw (\x,0.06) -- (\x,-0.06) node[below, font=\scriptsize] {\x};}
+    \foreach \xa/\xb/\y in {0/1/0, 1/2/1, 2/3/2, 3/4/3, 4/6/2, 6/7/1, 7/8/0, 8/9/1, 9/10/0}
+        {\draw[very thick, bleuUni] (\xa,\y) -- (\xb,\y);}
+    \foreach \x/\ya/\yb in {1/0/1, 2/1/2, 3/2/3, 4/3/2, 6/2/1, 7/1/0, 8/0/1, 9/1/0}
+        {\draw[thin, bleuUni, densely dashed] (\x,\ya) -- (\x,\yb);}
+}
+
 \begin{document}
 
-% Slide 1
 \begin{frame}
     \titlepage
 \end{frame}
 
-% Slide 2
 \begin{frame}{Objectifs et plan de la séance}
-    \begin{block}{Objectifs d'apprentissage du chapitre 2}
-        \begin{itemize}
-            \item Formaliser un système à événements discrets (SED) : état $S(t)$ constant par morceaux, horloge $t$, événements $e \in \mathcal{E}$ et échéancier (FEL).
-            \item Distinguer les moyennes par observation (temps discret) des intégrales temporelles (temps continu).
-            \item Implémenter un moteur orienté événements complet en Julia pur pour un serveur web ($M/M/1$).
-            \item Comparer tas binaire, liste triée et file calendrier : complexité \textbf{et} mesure.
-            \item Comprendre le paradigme orienté processus et la transformation d'une coroutine \texttt{@resumable} en machine à états finis via \texttt{ResumableFunctions.jl}.
-        \end{itemize}
-    \end{block}
-    \vspace{0.2cm}
+    À la fin de ce chapitre, vous saurez :
+    \begin{itemize}
+        \item formaliser un système à événements discrets : état constant par morceaux, horloge, événements, échéancier ;
+        \item comparer trois structures d'échéancier, par la complexité \emph{et} par la mesure ;
+        \item distinguer moyennes par observation et moyennes temporelles ;
+        \item écrire un moteur orienté événements en Julia pur pour un serveur web ($M/M/1$) et le valider ;
+        \item expliquer l'approche par processus et la transformation d'une fonction \texttt{@resumable} en machine à états.
+    \end{itemize}
+    \medskip
     \tableofcontents
 \end{frame}
 
-\section{Formalisme des systèmes à événements discrets (SED)}
+% ===========================================================================
+\section[Formalisme]{Formalisme des systèmes à événements discrets}
+% ===========================================================================
 
-% Slide 3
-\begin{frame}{Trajectoire constante par morceaux et sauts d'événements}
+\begin{frame}{Du modèle statique au modèle dynamique}
+    Au chapitre 1, la simulation de Monte-Carlo portait sur des modèles {\blue statiques} : le temps n'intervenait pas dans la logique du programme.
+
+    \medskip
+
+    La plupart des systèmes informatiques évoluent au contraire au fil du temps : serveurs web, réseaux, ordonnanceurs de processus, grappes de calcul.
+
+    \medskip
+
+    On y retrouve toujours les mêmes ingrédients :
     \begin{itemize}
-        \item Dans un SED, le vecteur d'état $S(t) \in \mathcal{S}$ ne change qu'en une suite dénombrable d'instants $0 = t_0 \le t_1 \le t_2 \le \dots \le t_k \le \dots$
-        \item Sur chaque intervalle $[t_k, t_{k+1})$, l'état reste constant : $S(t) = S(t_k)$ (fonction en escalier \emph{càdlàg}).
+        \item des {\blue entités} qui circulent : requêtes, paquets, tâches ;
+        \item des {\blue ressources} en quantité limitée : processeurs, liens, mémoire tampon ;
+        \item des interactions qui se produisent à des instants précis : une requête arrive, un traitement se termine.
     \end{itemize}
-    \centering
-    \begin{tikzpicture}[scale=0.85]
-        \draw[-{Stealth[length=2mm]}, thick] (0,0) -- (10.2,0) node[right, font=\footnotesize] {Temps $t$};
-        \draw[-{Stealth[length=2mm]}, thick] (0,0) -- (0,2.5) node[above, font=\footnotesize] {$N(t)$};
-        \foreach \y in {0,1,2} {
-            \draw (-0.1, \y*0.8) -- (0.1, \y*0.8) node[left, font=\scriptsize] {\y};
-            \draw[dotted, gray] (0, \y*0.8) -- (9.8, \y*0.8);
-        }
-        \draw[very thick, bleuUni] (0,0) -- (1.5,0); \fill[bleuUni] (0,0) circle (2pt); \draw[bleuUni, fill=white, thick] (1.5,0) circle (2pt);
-        \draw[very thick, bleuUni] (1.5,0.8) -- (3.2,0.8); \fill[bleuUni] (1.5,0.8) circle (2pt); \draw[bleuUni, fill=white, thick] (3.2,0.8) circle (2pt);
-        \draw[very thick, bleuUni] (3.2,1.6) -- (5.0,1.6); \fill[bleuUni] (3.2,1.6) circle (2pt); \draw[bleuUni, fill=white, thick] (5.0,1.6) circle (2pt);
-        \draw[very thick, bleuUni] (5.0,0.8) -- (7.4,0.8); \fill[bleuUni] (5.0,0.8) circle (2pt); \draw[bleuUni, fill=white, thick] (7.4,0.8) circle (2pt);
-        \draw[very thick, bleuUni] (7.4,0) -- (9.5,0); \fill[bleuUni] (7.4,0) circle (2pt);
-        \foreach \x/\lbl in {1.5/$t_1$, 3.2/$t_2$, 5.0/$t_3$, 7.4/$t_4$} {
-            \draw[dashed, gray] (\x, 0) -- (\x, 1.8);
-            \node[below, font=\scriptsize] at (\x, 0) {\lbl};
-        }
-    \end{tikzpicture}
+
+    \medskip
+
+    Entre deux de ces instants, il ne se passe rien. C'est cette observation que formalise la {\blue simulation à événements discrets} (SED).
 \end{frame}
 
-% Slide 4
-\begin{frame}{Avancement de l'horloge et liste d'événements futurs (FEL)}
-    \begin{columns}[T]
-        \begin{column}{0.48\textwidth}
-            \begin{block}{Avancement au prochain événement}
-                \begin{itemize}
-                    \item Pas de discrétisation $\Delta t$ fixe !
-                    \item L'horloge saute directement de $t_k$ à la date $t_{k+1}$ du prochain événement planifié.
-                    \item Aucun calcul inutile pendant les périodes d'inactivité $(t_k, t_{k+1})$.
-                \end{itemize}
-            \end{block}
-        \end{column}
-        \begin{column}{0.48\textwidth}
-            \begin{alertblock}{Échéancier (\emph{Future Event List}, FEL)}
-                \begin{itemize}
-                    \item File de priorité ordonnée par date croissante $t_{e_1} \le t_{e_2} \le \dots \le t_{e_m}$.
-                    \item Implémentée par un \textbf{tas binaire minimal} (\texttt{BinaryMinHeap}).
-                    \item Extraction \texttt{pop!} et insertion \texttt{push!} en temps $\mathcal{O}(\log m)$.
-                \end{itemize}
-            \end{alertblock}
-        \end{column}
-    \end{columns}
-\end{frame}
-
-% Slide 4b
-\begin{frame}{Quelle structure pour la FEL ? Complexité et mesure}
-    \begin{columns}[T]
-        \begin{column}{0.50\textwidth}
-            \footnotesize
-            \begin{tabular}{lcc}
-                \toprule
-                Structure & \texttt{push!} & \texttt{pop!} \\
-                \midrule
-                Liste triée & $\mathcal{O}(m)$ & $\mathcal{O}(1)$ \\
-                Tas binaire & $\mathcal{O}(\log m)$ & $\mathcal{O}(\log m)$ \\
-                File calendrier & $\mathcal{O}(1)$ moy. & $\mathcal{O}(1)$ moy. \\
-                \bottomrule
-            \end{tabular}
-            \vspace{0.2cm}
-            \begin{block}{File calendrier (Brown, 1988)}
-                $B$ seaux (« jours ») de largeur $w$ ; l'événement de date $t$ va dans le seau $\lfloor t/w \rfloor \bmod B$. On parcourt les jours dans l'ordre pour trouver le minimum.
-            \end{block}
-        \end{column}
-        \begin{column}{0.47\textwidth}
-            \begin{exampleblock}{Modèle \emph{hold} : ns par opération}
-                \footnotesize
-                \begin{tabular}{rrrr}
-                    $m$ & tas & liste & calendrier \\
-                    \midrule
-                    $10$ & 31 & 48 & 64 \\
-                    $10^3$ & 56 & 98 & 62 \\
-                    $10^4$ & 70 & 523 & 76 \\
-                    $10^5$ & 90 & -- & 157 \\
-                    $10^6$ & 124 & -- & 382 \\
-                \end{tabular}
-            \end{exampleblock}
-            \begin{alertblock}{Leçon}
-                Tester d'abord que l'ordre des événements est identique, puis \textbf{mesurer} : au-delà de $10^5$ événements, les défauts de cache pénalisent la file calendrier.
-            \end{alertblock}
-        \end{column}
-    \end{columns}
-\end{frame}
-
-% Slide 5
-\begin{frame}{Moyennes par observation vs intégrales temporelles}
-    \begin{columns}[T]
-        \begin{column}{0.44\textwidth}
-            \begin{block}{1. Moyenne à temps discret}
-                Moyenne indexée sur les entités ($j = 1, \dots, K$), ex.\ temps d'attente en file :
-                \[
-                    \bar{W}_q = \frac{1}{K} \sum_{j=1}^K W_{q,j}.
-                \]
-            \end{block}
-        \end{column}
-        \begin{column}{0.52\textwidth}
-            \begin{block}{2. Moyenne à temps continu (Intégrale)}
-                Moyenne temporelle d'une variable d'état $N(t)$ sur $[0, T]$ (méthode des rectangles) :
-                \[
-                    \bar{L}(T) = \frac{1}{T}\int_0^T N(t)\dd t = \frac{1}{T}\sum_{k} N(t_k)(t_{k+1} - t_k).
-                \]
-            \end{block}
-        \end{column}
-    \end{columns}
-    \vspace{0.3cm}
-    \begin{exampleblock}{Règle d'or de l'accumulateur d'aire}
-        À chaque événement à la date $t_{\text{nouv}}$, \textbf{avant} de modifier l'état $N$, on accumule :
-        $\texttt{aire\_N += N * (t\_nouv - t\_dernier)}$, puis on met à jour $\texttt{t\_dernier = t\_nouv}$.
-    \end{exampleblock}
-\end{frame}
-
-\section{Approche orientée événements (\emph{Event-Scheduling})}
-
-% Slide 6
-\begin{frame}{Boucle principale d'un moteur orienté événements}
-    \centering
-    \begin{tikzpicture}[
-        node distance=0.6cm and 1.2cm,
-        stepbox/.style={rectangle, draw=bleuUni, fill=grisFond, thick, rounded corners=3pt, minimum width=4.2cm, minimum height=0.7cm, align=center, font=\footnotesize},
-        arrow/.style={-{Stealth[length=2mm]}, thick, draw=bleuUni}
-    ]
-        \node[stepbox] (init) {1. Initialiser $t \gets 0$, état $S_0$, amorcer la FEL};
-        \node[stepbox, below=0.45cm of init] (pop) {2. Extraire $e = \texttt{pop!(FEL)}$ de date minimale $t_e$};
-        \node[stepbox, below=0.45cm of pop] (area) {3. Accumuler les aires sur $[t, t_e]$ et avancer $t \gets t_e$};
-        \node[stepbox, below=0.45cm of area] (exec) {4. Exécuter la routine $\tau_e$ : modifier $S$ et \texttt{push!(FEL, ...)}};
-
-        \draw[arrow] (init) -- (pop);
-        \draw[arrow] (pop) -- (area);
-        \draw[arrow] (area) -- (exec);
-        \draw[arrow] (exec.east) -- ++(1.5,0) |- node[pos=0.25, right, font=\scriptsize] {Tant que $t_e \le T_{\max}$} (pop.east);
-    \end{tikzpicture}
-\end{frame}
-
-% Slide 7
-\begin{frame}{Application de référence : un serveur web $M/M/1$}
-    \begin{itemize}
-        \item Serveur à un seul fil d'exécution ; requêtes HTTP traitées dans l'ordre d'arrivée.
-        \item Arrivées selon un processus de Poisson de taux $\lambda$ (inter-arrivées $\sim \mathrm{Exponential}(1/\lambda)$).
-        \item Un seul serveur FIFO avec durées de service i.i.d.\ $\sim \mathrm{Exponential}(1/\mu)$.
-        \item Condition de stabilité (ergodicité) : intensité du trafic $\rho = \frac{\lambda}{\mu} < 1$.
-    \end{itemize}
-    \begin{block}{Formules analytiques exactes en régime stationnaire (et Loi de Little)}
+\begin{frame}{Système à événements discrets}
+    \begin{block}{Définition}
+        Un {\blue système à événements discrets} est un système dynamique dont l'état $S(t) \in \mathcal{S}$ ne change qu'en une suite croissante et dénombrable d'instants, aléatoires ou déterministes,
         \[
-            L = \frac{\rho}{1 - \rho}, \qquad L_q = \frac{\rho^2}{1 - \rho}, \qquad W = \frac{L}{\lambda} = \frac{1}{\mu - \lambda}, \qquad W_q = \frac{L_q}{\lambda} = \frac{\rho}{\mu - \lambda}.
+            0 = t_0 \le t_1 \le t_2 \le \dots \le t_k \le \dots
+        \]
+        Entre deux instants consécutifs, l'état reste constant :
+        \[
+            {\red S(t) = S(t_k) = S_k \qquad \text{pour tout } t \in [t_k, t_{k+1}).}
         \]
     \end{block}
+
+    \medskip
+
+    La trajectoire $\{S(t),\ t \ge 0\}$ est donc une fonction en escalier, continue à droite et admettant une limite à gauche en tout point ({\blue càdlàg}).
+
+    \medskip
+
+    Les inégalités sont larges : plusieurs événements peuvent survenir au même instant.
+\end{frame}
+
+\begin{frame}{Une trajectoire en escalier}
+    Exemple : $N(t)$, le nombre de requêtes présentes dans un serveur.
+
+    \begin{center}
+    \begin{tikzpicture}[x=1.15cm, y=0.95cm]
+        \draw[fleche] (0,0) -- (10.6,0) node[right, font=\footnotesize] {$t$};
+        \draw[fleche] (0,0) -- (0,3.5) node[above, font=\footnotesize] {$N(t)$};
+        \foreach \y in {0,1,2,3} {
+            \draw (-0.08,\y) -- (0.08,\y) node[left=2pt, font=\scriptsize] {\y};
+            \draw[dotted, gray] (0,\y) -- (10.1,\y);
+        }
+        \foreach \xa/\xb/\y in {0/1.4/0, 1.4/2.6/1, 2.6/4.2/2, 4.2/5.5/1, 5.5/6.3/2, 6.3/7.8/3, 7.8/9.2/2} {
+            \draw[very thick, bleuUni] (\xa,\y) -- (\xb,\y);
+            \fill[bleuUni] (\xa,\y) circle (2pt);
+            \draw[bleuUni, fill=white, thick] (\xb,\y) circle (2pt);
+        }
+        \draw[very thick, bleuUni] (9.2,1) -- (10,1);
+        \fill[bleuUni] (9.2,1) circle (2pt);
+        \foreach \x/\k/\l in {1.4/1/A, 2.6/2/A, 4.2/3/D, 5.5/4/A, 6.3/5/A, 7.8/6/D, 9.2/7/D} {
+            \draw[dashed, gray] (\x,0) -- (\x,3.1);
+            \node[below, font=\scriptsize] at (\x,-0.02) {$t_\k$};
+            \node[above, font=\scriptsize, gray] at (\x,3.1) {\l};
+        }
+    \end{tikzpicture}
+    \end{center}
+
+    Chaque saut est provoqué par un événement : une arrivée (A, saut de $+1$) ou un départ (D, saut de $-1$). Le point plein indique la valeur prise à l'instant du saut.
+\end{frame}
+
+\begin{frame}{Événement}
+    \begin{block}{Définition}
+        Un {\blue événement} $e \in \mathcal{E}$ est une occurrence instantanée susceptible de modifier l'état $S(t)$ du système, de planifier de nouveaux événements futurs, ou les deux.
+    \end{block}
+
+    \medskip
+
+    Un événement planifié est caractérisé par un couple {\red $(t_e, \tau_e)$} :
     \begin{itemize}
-        \item En approche orientée événements, il suffit de \textbf{deux types d'événements} : $\mathcal{E} = \{\texttt{ARRIVEE}, \texttt{DEPART}\}$.
+        \item $t_e \ge t$ est sa date d'occurrence prévue, où $t$ désigne l'instant courant ;
+        \item $\tau_e$ est son type, accompagné au besoin de données sur l'entité concernée.
+    \end{itemize}
+
+    \medskip
+
+    Dans la trajectoire précédente, deux types suffisent : \texttt{ARRIVEE} et \texttt{DEPART}.
+
+    \medskip
+
+    Un événement n'a pas de durée. Une activité qui dure, par exemple le traitement d'une requête, est représentée par deux événements : son début et sa fin.
+\end{frame}
+
+\begin{frame}{Comment faire avancer le temps ? Le pas fixe}
+    Première idée : avancer l'horloge par pas fixes $\Delta t$ et examiner le système à chaque pas.
+
+    \begin{center}
+    \begin{tikzpicture}[x=1.15cm, y=1cm]
+        % pas de 2
+        \node[anchor=east, font=\footnotesize] at (-0.2,1.5) {$\Delta t = 2$};
+        \draw[thick] (0,1.5) -- (10,1.5);
+        \foreach \x in {0,2,...,10} {\draw[thick] (\x,1.3) -- (\x,1.7);}
+        \foreach \x in {1.4,2.6,4.2,5.5,6.3,7.8,9.2} {\fill[red] (\x,1.5) circle (2.2pt);}
+        \draw[red, thick, rounded corners=3pt] (4.05,1.25) rectangle (5.95,1.75);
+        \draw[red, thick, rounded corners=3pt] (6.05,1.25) rectangle (7.95,1.75);
+        % pas de 0.2
+        \node[anchor=east, font=\footnotesize] at (-0.2,0.3) {$\Delta t = 0{,}2$};
+        \draw[thick] (0,0.3) -- (10,0.3);
+        \foreach \i in {0,...,50} {\draw (\i*0.2,0.18) -- (\i*0.2,0.42);}
+        \foreach \x in {1.4,2.6,4.2,5.5,6.3,7.8,9.2} {\fill[red] (\x,0.3) circle (2.2pt);}
+        \foreach \x in {0,2,...,10} {\node[below, font=\scriptsize] at (\x,0.15) {\x};}
+    \end{tikzpicture}
+    \end{center}
+
+    Sur la trajectoire précédente, avec ses $7$ événements dans $[0, 10]$ :
+    \begin{itemize}
+        \item avec $\Delta t = 2$, deux pas contiennent chacun deux événements : leur ordre est perdu, c'est une {\blue erreur de discrétisation} ;
+        \item avec $\Delta t = 0{,}2$, il faut $50$ pas, dont $43$ ne servent qu'à constater que rien n'a changé.
     \end{itemize}
 \end{frame}
 
-% Slide 8
-\begin{frame}[fragile]{Structures de données de la file $M/M/1$ orientée événements}
+\begin{frame}{Avancement au prochain événement}
+    Puisque rien ne se produit sur l'intervalle ouvert $(t_k, t_{k+1})$, il est inutile de le parcourir.
+
+    \medskip
+
+    La simulation à événements discrets utilise un {\blue mécanisme d'avancement du temps au prochain événement} (\emph{next-event time advance}) :
+    \begin{center}
+        {\red l'horloge de simulation saute directement de $t_k$ à $t_{k+1}$.}
+    \end{center}
+
+    Conséquences :
+    \begin{itemize}
+        \item aucune erreur de discrétisation : les événements sont traités à leur date exacte et dans leur ordre exact ;
+        \item le coût du calcul est proportionnel au nombre d'événements, et non à la durée simulée : une heure d'inactivité se franchit en un seul saut ;
+        \item à tout instant, le moteur doit connaître {\blue le prochain événement} : il lui faut une structure de données qui conserve les événements planifiés et rend le plus proche.
+    \end{itemize}
+\end{frame}
+
+% ===========================================================================
+\section[Échéancier]{La liste d'événements futurs}
+% ===========================================================================
+
+\begin{frame}{La liste d'événements futurs (FEL)}
+    Tout moteur de simulation à événements discrets maintient une {\blue liste d'événements futurs} (\emph{Future Event List}, FEL), aussi appelée {\blue échéancier} :
+    \[
+        {\red \mathrm{FEL} = \{ e_1, e_2, \dots, e_m \}, \qquad t_{e_1} \le t_{e_2} \le \dots \le t_{e_m}.}
+    \]
+
+    À chaque itération, le moteur effectue deux opérations élémentaires :
+    \begin{enumerate}
+        \item \texttt{pop!(FEL)} : extraire l'événement imminent $e^*$, celui de plus petite date $t_{e^*}$ ;
+        \item \texttt{push!(FEL, e)} : insérer un ou plusieurs événements planifiés à des dates futures $t' \ge t_{e^*}$.
+    \end{enumerate}
+
+    \medskip
+
+    La FEL est donc une {\blue file de priorité}, dont la clé est la date.
+
+    \medskip
+
+    Ces deux opérations sont exécutées à chaque événement, des millions de fois par simulation : le choix de la structure de données compte. On note $m$ le nombre moyen d'événements présents dans l'échéancier.
+\end{frame}
+
+\begin{frame}{Première structure : la liste triée}
+    On conserve les événements dans un tableau trié par date (ou une liste chaînée).
+
+    \begin{center}
+    \begin{tikzpicture}[x=1cm, y=1cm]
+        \foreach \v [count=\i] in {{0,3},{1,2},{1,7},{2,5},{3,4},{4,6},{6,1}}
+            {\node[casetab] (c\i) at (\i*0.95,0) {$\v$};}
+        \node[font=\scriptsize, bleuUni, above=1mm of c1] {minimum};
+        \node[casetab, draw=red, text=red] (n) at (3.325,-1.1) {$2{,}0$};
+        \draw[fleche, red] (n.north) -- (3.325,-0.3);
+        \node[font=\scriptsize, red, anchor=west] at (3.9,-1.1) {insertion : décaler les éléments suivants};
+        \draw[fleche, red, thin] (3.8,-0.42) -- (6.9,-0.42);
+    \end{tikzpicture}
+    \end{center}
+
+    \begin{itemize}
+        \item Extraction du minimum : il est à une extrémité, coût {\red $\Oh(1)$}.
+        \item Insertion : il faut trouver la place du nouvel événement, puis décaler les suivants, coût {\red $\Oh(m)$}.
+    \end{itemize}
+
+    \medskip
+
+    Chaque événement traité provoque en général au moins une insertion : le coût par événement croît linéairement avec la taille de l'échéancier.
+\end{frame}
+
+\begin{frame}{Deuxième structure : le tas binaire minimal}
+    Un {\blue tas binaire minimal} (\emph{binary min-heap}) est un arbre binaire complet dans lequel la date de chaque nœud est inférieure ou égale à celles de ses enfants.
+
+    \begin{center}
+    \begin{tikzpicture}[x=1cm, y=1cm]
+        \node[noeudtas] (a) at (0,0) {$0{,}3$};
+        \node[noeudtas] (b) at (-1.6,-1) {$1{,}2$};
+        \node[noeudtas] (c) at (1.6,-1) {$1{,}7$};
+        \node[noeudtas] (d) at (-2.4,-2) {$4{,}6$};
+        \node[noeudtas] (e) at (-0.8,-2) {$2{,}5$};
+        \node[noeudtas] (f) at (0.8,-2) {$6{,}1$};
+        \node[noeudtas] (g) at (2.4,-2) {$3{,}4$};
+        \foreach \p/\q in {a/b, a/c, b/d, b/e, c/f, c/g} {\draw[thick, bleuUni] (\p) -- (\q);}
+        \foreach \n/\i in {a/1, b/2, c/3, d/4, e/5, f/6, g/7}
+            {\node[font=\tiny, gray, anchor=south west, inner sep=0.5pt] at (\n.north east) {\i};}
+        % tableau
+        \foreach \v [count=\i] in {{0,3},{1,2},{1,7},{4,6},{2,5},{6,1},{3,4}} {
+            \node[casetab] (t\i) at (4.6+\i*0.85,-1) {$\v$};
+            \node[font=\tiny, gray] at (4.6+\i*0.85,-1.5) {\i};
+        }
+        \node[font=\scriptsize, anchor=west] at (5.0,-0.3) {rangement dans un tableau :};
+        \node[font=\scriptsize, anchor=west, align=left] at (5.0,-2.2) {enfants du nœud $i$ : $2i$ et $2i+1$};
+    \end{tikzpicture}
+    \end{center}
+
+    \begin{itemize}
+        \item Le minimum est toujours à la racine : sa lecture (\texttt{first}) coûte $\Oh(1)$.
+        \item L'arbre n'est pas trié, seulement ordonné le long de chaque branche : c'est moins exigeant qu'un tri, donc moins coûteux à maintenir.
+    \end{itemize}
+\end{frame}
+
+\begin{frame}{Tas binaire : extraction et insertion}
+    \textbf{Extraction} (\texttt{pop!}) : on retire la racine, on y place le dernier élément, puis on le fait descendre en l'échangeant avec son plus petit enfant tant qu'il lui est supérieur.
+
+    \begin{center}
+    \begin{tikzpicture}[x=0.82cm, y=0.85cm]
+        \begin{scope}
+            \node[noeudtas, draw=red, text=red] (a) at (0,0) {$3{,}4$};
+            \node[noeudtas] (b) at (-1.6,-1) {$1{,}2$};
+            \node[noeudtas] (c) at (1.6,-1) {$1{,}7$};
+            \node[noeudtas] (d) at (-2.4,-2) {$4{,}6$};
+            \node[noeudtas] (e) at (-0.8,-2) {$2{,}5$};
+            \node[noeudtas] (f) at (0.8,-2) {$6{,}1$};
+            \foreach \p/\q in {a/b, a/c, b/d, b/e, c/f} {\draw[thick, bleuUni] (\p) -- (\q);}
+            \draw[fleche, red, bend right=40] (a.west) to (b.north);
+            \draw[fleche, red, bend left=40] (b.east) to (e.north);
+            \node[font=\scriptsize, anchor=north] at (0,-2.55) {$0{,}3$ retiré ; $3{,}4$ doit descendre};
+        \end{scope}
+        \draw[fleche] (3.2,-1) -- (4.4,-1);
+        \begin{scope}[xshift=6.3cm]
+            \node[noeudtas] (a) at (0,0) {$1{,}2$};
+            \node[noeudtas] (b) at (-1.6,-1) {$2{,}5$};
+            \node[noeudtas] (c) at (1.6,-1) {$1{,}7$};
+            \node[noeudtas] (d) at (-2.4,-2) {$4{,}6$};
+            \node[noeudtas, draw=red, text=red] (e) at (-0.8,-2) {$3{,}4$};
+            \node[noeudtas] (f) at (0.8,-2) {$6{,}1$};
+            \foreach \p/\q in {a/b, a/c, b/d, b/e, c/f} {\draw[thick, bleuUni] (\p) -- (\q);}
+            \node[font=\scriptsize, anchor=north] at (0,-2.55) {tas rétabli en deux échanges};
+        \end{scope}
+    \end{tikzpicture}
+    \end{center}
+
+    \textbf{Insertion} (\texttt{push!}) : on ajoute l'élément en dernière position, puis on le fait remonter tant qu'il est inférieur à son parent.
+
+    \medskip
+
+    Dans les deux cas, on parcourt au plus une branche. Un arbre binaire complet de $m$ nœuds a une hauteur $\lfloor \log_2 m \rfloor$ : les deux opérations coûtent {\red $\Oh(\log m)$}.
+\end{frame}
+
+\begin{frame}{Complexité de l'échéancier}
+    \begin{block}{Proposition (complexité algorithmique de la FEL)}
+        Soit $m$ le nombre moyen d'événements simultanément présents dans l'échéancier.
+        \begin{itemize}
+            \item Si la FEL est un tableau trié ou une liste chaînée, l'extraction du minimum coûte $\Oh(1)$ mais l'insertion coûte $\Oh(m)$.
+            \item Si la FEL est un tas binaire minimal, l'extraction \texttt{pop!} et l'insertion \texttt{push!} coûtent toutes deux $\Oh(\log m)$, et la lecture du prochain événement \texttt{first} coûte $\Oh(1)$.
+        \end{itemize}
+    \end{block}
+
+    \medskip
+
+    En Julia, le paquet \texttt{DataStructures.jl} fournit le type \texttt{BinaryMinHeap}.
+
+    \medskip
+
+    Ordre de grandeur : pour $m = 10^6$ événements en attente, $\log_2 m \approx 20$. Une insertion dans le tas demande une vingtaine de comparaisons, contre un décalage de l'ordre de $m$ éléments dans un tableau trié.
+\end{frame}
+
+\begin{frame}[fragile]{Égalité de dates : un ordre déterministe}
+    Deux événements peuvent porter la même date. Si la structure les rend dans un ordre arbitraire, deux exécutions du même programme peuvent diverger.
+
+    \medskip
+
+    Chaque événement reçoit donc un identifiant entier auto-incrémenté $\mathrm{id}_e \in \N$, et l'on compare les couples {\red $(t_e, \mathrm{id}_e)$} dans l'ordre lexicographique :
+
 \begin{lstlisting}
-using RandomDataStreams, Distributions, DataStructures
-
-@enum TypeEvenement ARRIVEE DEPART
-
 struct Evenement
     date::Float64
     id::Int
     type::TypeEvenement
 end
 
-# Relation d'ordre stricte (date, puis id croissant en cas d'egalite)
 Base.isless(e1::Evenement, e2::Evenement) =
     (e1.date < e2.date) || (e1.date == e2.date && e1.id < e2.id)
-
-# Echeancier base sur un tas binaire minimal
-fel = BinaryMinHeap{Evenement}()
-
-# Un flux aleatoire par source d'alea (reproductible)
-gen = MRG32k3aGen(42)
-flux_arr, flux_srv = next_stream!(gen), next_stream!(gen)
 \end{lstlisting}
+
+    À date égale, l'événement planifié le premier est traité le premier : c'est une politique FIFO. La simulation devient exactement reproductible.
 \end{frame}
 
-% Slide 9
-\begin{frame}[fragile]{Boucle événementielle de la file $M/M/1$ en Julia}
-\begin{lstlisting}
-while !isempty(fel)
-    ev = pop!(fel)
-    ev.date > T_max && break
-    aire_n_syst += n_syst * (ev.date - t)
-    t = ev.date
+\begin{frame}{Troisième structure : la file calendrier}
+    La {\blue file calendrier} (\emph{calendar queue}, Brown, 1988) range les événements comme les rendez-vous d'un agenda : $B$ seaux (les « jours ») de largeur $w$, et l'événement de date $t$ va dans le seau
+    \[
+        {\red \lfloor t / w \rfloor \bmod B,}
+    \]
+    où il est trié avec les autres événements du seau.
 
-    if ev.type == ARRIVEE
-        id += 1; push!(fel, Evenement(t + rand(flux_arr, loi_arr), id, ARRIVEE))
-        n_syst += 1
-        if n_syst == 1 # Serveur libre : demarrage immediat du service
-            nb_servis += 1
-            id += 1; push!(fel, Evenement(t + rand(flux_srv, loi_serv), id, DEPART))
-        else
-            push!(attente_dates, t)
-        end
-    elseif ev.type == DEPART
-        n_syst -= 1
-        if n_syst >= 1 # Le client suivant en file commence son service
-            somme_wq += (t - popfirst!(attente_dates))
-            nb_servis += 1
-            id += 1; push!(fel, Evenement(t + rand(flux_srv, loi_serv), id, DEPART))
-        end
-    end
-end
-\end{lstlisting}
+    \begin{center}
+    \begin{tikzpicture}[x=1cm, y=1cm]
+        \foreach \s/\contenu/\jours in {0/{$0{,}3$\quad$4{,}6$}/{$[0,1) \cup [4,5) \cup \dots$},
+                                       1/{$1{,}2$\quad$1{,}7$}/{$[1,2) \cup [5,6) \cup \dots$},
+                                       2/{$2{,}5$\quad$6{,}1$}/{$[2,3) \cup [6,7) \cup \dots$},
+                                       3/{$3{,}4$}/{$[3,4) \cup [7,8) \cup \dots$}} {
+            \node[font=\scriptsize] at (\s*3.2,0.62) {seau \s};
+            \node[boite, minimum width=2.8cm, minimum height=0.7cm] at (\s*3.2,0) {\contenu};
+            \node[font=\tiny, gray] at (\s*3.2,-0.6) {\jours};
+        }
+    \end{tikzpicture}
+    \end{center}
+
+    Ici $B = 4$ et $w = 1$ : une « année » dure $B w = 4$ unités de temps. Les dates $0{,}3$ et $4{,}6$ tombent le même jour, à une année d'écart. (Le code Julia numérote les seaux à partir de $1$.)
 \end{frame}
 
-\section{Paradigme orienté processus et \texttt{ResumableFunctions.jl}}
+\begin{frame}{File calendrier : extraction et coût}
+    Pour extraire le minimum, on parcourt les jours dans l'ordre à partir du jour courant, et l'on prend le premier événement dont la date tombe dans l'année courante.
 
-% Slide 10
-\begin{frame}{Pourquoi passer à l'approche orientée processus ?}
-    \begin{columns}[T]
-        \begin{column}{0.48\textwidth}
-            \begin{alertblock}{Limites de la vue par événements}
-                \begin{itemize}
-                    \item Le parcours d'une requête (répartiteur, cache, base de données, expirations) est \textbf{éclaté} entre 10 ou 20 routines d'événements disjointes.
-                    \item Aucune mémoire locale automatique : il faut stocker manuellement l'état de chaque client dans des dictionnaires ou files globales.
-                \end{itemize}
-            \end{alertblock}
+    \medskip
+
+    Sur l'exemple précédent :
+    \begin{itemize}
+        \item jour $[0,1)$ : le seau $0$ rend $0{,}3$ ;
+        \item l'événement $4{,}6$ reste dans le seau $0$, car $4{,}6 \ge 1$ : il appartient à l'année suivante ;
+        \item on passe au jour $[1,2)$ : le seau $1$ rend $1{,}2$, puis $1{,}7$.
+    \end{itemize}
+
+    \medskip
+
+    Si $w$ est de l'ordre de l'écart moyen entre deux événements consécutifs et $B$ de l'ordre de $m$, chaque seau contient $\Oh(1)$ événements :
+    \begin{center}
+        {\red insertion et extraction en $\Oh(1)$ en moyenne.}
+    \end{center}
+
+    Ce coût dépend du réglage : les implémentations réelles redimensionnent le calendrier ($B$ et $w$) quand $m$ varie. Celle des notes a une taille fixe.
+\end{frame}
+
+\begin{frame}{Comparer des échéanciers : le modèle \emph{hold}}
+    Trois structures, trois complexités. Laquelle choisir ? On mesure.
+
+    \medskip
+
+    Le {\blue modèle \emph{hold}} est le banc d'essai classique : la FEL contient $m$ événements, et l'on répète
+    \begin{enumerate}
+        \item extraire l'événement de date minimale $t_{e^*}$ ;
+        \item insérer un nouvel événement à la date $t_{e^*} + X$, avec $X \sim \mathrm{Exponential}(1)$.
+    \end{enumerate}
+    La taille de l'échéancier reste égale à $m$ : on mesure le temps moyen d'une opération en fonction de $m$.
+
+    \medskip
+
+    {\blue Tester avant de mesurer.} On vérifie d'abord que les trois structures produisent exactement la même suite d'événements, égalités de dates comprises grâce à l'identifiant. Une structure rapide mais fausse ne vaut rien.
+
+    \medskip
+
+    Dans le notebook, ce test porte sur $m = 500$ et $20\,000$ opérations, avant le banc d'essai proprement dit ($200\,000$ opérations par mesure).
+\end{frame}
+
+\begin{frame}[fragile]{Mesures : temps moyen d'une opération \emph{hold}}
+    \begin{columns}[c]
+        \begin{column}{0.42\textwidth}
+            \centering
+            \footnotesize
+            \begin{tabular}{rrrr}
+                \toprule
+                $m$ & tas & liste & calendrier \\
+                \midrule
+                $10$ & 31 & 48 & 64 \\
+                $10^3$ & 56 & 98 & 62 \\
+                $10^4$ & 70 & 523 & 76 \\
+                $10^5$ & 90 & -- & 157 \\
+                $10^6$ & 124 & -- & 382 \\
+                \bottomrule
+            \end{tabular}
+
+            \medskip
+
+            Temps en nanosecondes.\\ Les valeurs exactes dépendent\\ de la machine.
         \end{column}
-        \begin{column}{0.48\textwidth}
-            \begin{exampleblock}{Avantages de la vue par processus}
-                \begin{itemize}
-                    \item On écrit le cycle de vie d'une entité comme une \textbf{seule fonction séquentielle}.
-                    \item Le processus se suspend (\texttt{@yield}) lorsqu'il attend un délai ou une ressource, puis reprend là où il s'était arrêté !
-                \end{itemize}
-            \end{exampleblock}
+        \begin{column}{0.56\textwidth}
+            \centering
+            \begin{tikzpicture}
+                \shorthandoff{;:!?}%
+            \begin{loglogaxis}[coursaxe, width=8.2cm, height=5.6cm,
+                    xlabel={taille $m$ de la FEL}, ylabel={ns par opération},
+                    xmin=5, xmax=2e6, ymin=20, ymax=800,
+                    ytick={25,50,100,200,400,800}, yticklabels={25,50,100,200,400,800},
+                    legend pos=north west, legend cell align=left]
+                    \addplot[bleuUni, very thick, mark=*] coordinates {(10,31) (1e3,56) (1e4,70) (1e5,90) (1e6,124)};
+                    \addplot[red, very thick, mark=square*] coordinates {(10,48) (1e3,98) (1e4,523)};
+                    \addplot[vertCode, very thick, mark=triangle*] coordinates {(10,64) (1e3,62) (1e4,76) (1e5,157) (1e6,382)};
+                    \legend{tas binaire, liste triée, file calendrier}
+                \end{loglogaxis}
+            \end{tikzpicture}
         \end{column}
     \end{columns}
 \end{frame}
 
-% Slide 11
-\begin{frame}{Coroutines avec pile (\emph{stackful}) vs sans pile (\emph{stackless})}
-    Comment suspendre et reprendre une fonction dans un langage compilé ?
-    \vspace{0.2cm}
+\begin{frame}{Lecture des mesures}
+    \begin{itemize}
+        \item La {\blue liste triée} confirme son coût linéaire : son temps est multiplié par plus de $5$ quand $m$ passe de $10^3$ à $10^4$.
+        \item Le {\blue tas binaire} croît lentement, comme $\log m$ : son temps est multiplié par $4$ seulement quand $m$ est multiplié par $10^5$.
+        \item La {\blue file calendrier} est à peu près constante jusqu'à $m = 10^4$, sans être plus rapide que le tas, puis se dégrade.
+    \end{itemize}
+
+    \medskip
+
+    Pourquoi cette dégradation, que l'analyse en $\Oh(1)$ ne prévoit pas ? Un million de petits tableaux dispersés en mémoire ne tiennent plus dans le cache du processeur : chaque opération provoque des {\blue défauts de cache}, que l'analyse asymptotique ignore.
+
+    \medskip
+
+    \begin{center}
+        {\red La complexité guide le choix, mais seule la mesure tranche.}
+    \end{center}
+
+    Le tas binaire, simple et compact en mémoire, est le choix par défaut des moteurs comme \texttt{ConcurrentSim.jl}.
+\end{frame}
+
+% ===========================================================================
+\section[Événements]{Approche orientée événements}
+% ===========================================================================
+
+\begin{frame}{Deux familles d'indicateurs}
+    Que mesure-t-on dans un SED ? Deux familles de statistiques, qui ne se calculent pas de la même façon.
+
+    \medskip
+
+    \textbf{1. Moyennes par observation} (temps discret). Une valeur par entité, par exemple le temps d'attente $W_j$ du $j$\ieme{} client. Pour les $K$ clients ayant commencé leur service :
+    \[
+        {\red \bar{W}_K = \frac{1}{K} \sum_{j=1}^{K} W_j.}
+    \]
+
+    \textbf{2. Moyennes temporelles} (temps continu). Une valeur à chaque instant, par exemple le nombre $N(t)$ de clients dans le système. Sur l'horizon $[0, T]$ :
+    \[
+        {\red \bar{L}(T) = \frac{1}{T} \int_0^T N(t) \dd t.}
+    \]
+
+    Le taux d'occupation du serveur $\bar{U}(T)$ est aussi une moyenne temporelle : celle de l'indicatrice $\ind[N(t) \ge 1]$.
+\end{frame}
+
+\begin{frame}{Moyenne temporelle : un calcul exact}
+    Puisque $N(t)$ est constant sur chaque intervalle $[t_k, t_{k+1})$, l'intégrale est une somme d'aires de rectangles. Aucune approximation numérique n'est nécessaire :
+    \[
+        {\red \bar{L}(T) = \frac{1}{T} \sum_{k=0}^{M(T)-1} N(t_k)\,(t_{k+1} - t_k) \;+\; \frac{1}{T}\, N\bigl(t_{M(T)}\bigr)\,\bigl(T - t_{M(T)}\bigr),}
+    \]
+    où $M(T)$ désigne le nombre d'événements survenus dans $[0, T]$.
+
+    \medskip
+
+    Le dernier terme est le rectangle incomplet, entre le dernier événement et l'horizon $T$. L'oublier est une erreur fréquente.
+
+    \medskip
+
+    \textbf{Méthode de l'accumulateur d'aire.} À chaque événement de date $t_e$, {\blue avant} de modifier l'état :
     \begin{enumerate}
-        \item \textbf{Coroutines avec pile (\emph{stackful}, ex.\ \texttt{Task} de Julia) :}
-        \begin{itemize}
-            \item Chaque processus alloue sa propre pile d'exécution en RAM ($\sim$ plusieurs Ko).
-            \item Coût mémoire et commutation de contexte élevés si $100\,000$ clients attendent simultanément.
-        \end{itemize}
-        \vspace{0.2cm}
-        \item \textbf{Coroutines sans pile (\emph{stackless}) via \texttt{ResumableFunctions.jl} :}
-        \begin{itemize}
-            \item La macro \texttt{@resumable} réécrit l'arbre syntaxique (AST) de la fonction en une \textbf{machine à états finis} (\texttt{mutable struct}) à la compilation !
-            \item Aucun changement de pile processeur : un appel de reprise est un simple appel de fonction Julia standard avec saut \texttt{@goto} vers le point \texttt{\_state}.
-        \end{itemize}
+        \item ajouter à l'aire le rectangle écoulé : $A \gets A + N \times (t_e - t_{\text{dernier}})$ ;
+        \item mémoriser la date : $t_{\text{dernier}} \gets t_e$.
     \end{enumerate}
+    La hauteur du rectangle est l'état qui valait {\blue jusqu'à} $t_e$, et non le nouvel état.
 \end{frame}
 
-% Slide 12
-\begin{frame}[fragile]{Fonctionnement de \texttt{@resumable} et \texttt{@yield}}
+\begin{frame}{L'approche orientée événements}
+    Dans le paradigme {\blue orienté événements} (\emph{event-scheduling}), le modélisateur :
+    \begin{enumerate}
+        \item décompose la dynamique du système en un ensemble fini de types d'événements $\mathcal{E} = \{\tau_1, \dots, \tau_r\}$ ;
+        \item écrit pour chaque type $\tau_i$ une {\blue routine de transition d'état} : comment l'état change, et quels événements futurs sont planifiés.
+    \end{enumerate}
+    Le moteur répète ensuite la même boucle, tant que la FEL n'est pas vide :
+
+    \begin{center}
+    \begin{tikzpicture}[node distance=0.35cm and 1.2cm,
+        etape/.style={boite, minimum width=6.4cm, minimum height=0.62cm}]
+        \node[etape] (init) {Initialiser $t \gets 0$, l'état $S_0$, et amorcer la FEL};
+        \node[etape, below=of init] (pop) {Extraire de la FEL l'événement $e$ de date minimale $t_e$};
+        \node[etape, below=of pop] (aire) {Accumuler les aires sur $[t, t_e]$, puis $t \gets t_e$};
+        \node[etape, below=of aire] (exec) {Exécuter la routine de $\tau_e$ : modifier $S$, alimenter la FEL};
+        \draw[fleche, bleuUni] (init) -- (pop);
+        \draw[fleche, bleuUni] (pop) -- (aire);
+        \draw[fleche, bleuUni] (aire) -- (exec);
+        \draw[fleche, bleuUni] (exec.west) -- ++(-0.8,0) |- (pop.west);
+        \node[boite, right=2.3cm of pop, minimum height=0.62cm] (fin) {Fin : statistiques};
+        \draw[fleche, bleuUni] (pop) -- node[above, font=\scriptsize] {si $t_e > T_{\max}$} (fin);
+    \end{tikzpicture}
+    \end{center}
+\end{frame}
+
+\begin{frame}{Moteur générique orienté événements}
+    \begin{block}{Algorithme}
+        \small
+        \begin{enumerate}
+            \item Initialiser $t \gets 0$, $S \gets S_0$, les accumulateurs $A \gets 0$ et $t_{\text{dernier}} \gets 0$.
+            \item Initialiser $\mathrm{FEL} \gets \varnothing$ et y insérer les événements d'amorçage.
+            \item \textbf{Tant que} $\mathrm{FEL} \neq \varnothing$ :
+            \begin{enumerate}
+                \item extraire $e = (t_e, \tau_e)$, l'événement de date minimale ;
+                \item \textbf{si} $t_e > T_{\max}$, sortir de la boucle ;
+                \item $A \gets A + f(S) \times (t_e - t_{\text{dernier}})$, puis $t_{\text{dernier}} \gets t_e$ ;
+                \item avancer l'horloge : $t \gets t_e$ ;
+                \item exécuter la routine de $\tau_e$ : modifier $S$, insérer les événements engendrés.
+            \end{enumerate}
+            \item Compléter l'aire jusqu'à $T_{\max}$, puis retourner les indicateurs.
+        \end{enumerate}
+    \end{block}
+
+    {\small Ici $f(S)$ est la quantité intégrée : $N$ pour $\bar{L}$, $\max(0, N-1)$ pour la file, $\ind[N \ge 1]$ pour $\bar{U}$.}
+\end{frame}
+
+\begin{frame}{Exemple à la main : les données}
+    Déroulons l'algorithme sur un serveur à un seul fil d'exécution, vide à $t = 0$, qui traite les requêtes dans l'ordre d'arrivée. Les dates sont en minutes.
+
+    \begin{center}
+    \begin{tabular}{lccccc}
+        \toprule
+        Client $j$ & 1 & 2 & 3 & 4 & 5 \\
+        \midrule
+        Date d'arrivée $a_j$ & 1 & 2 & 3 & 8 & 12 \\
+        Durée de service $s_j$ & 3 & 2 & 1 & 1 & 1 \\
+        \bottomrule
+    \end{tabular}
+    \end{center}
+
+    On simule jusqu'à l'horizon $T_{\max} = 10$.
+
+    \medskip
+
+    Deux types d'événements : $A_j$, l'arrivée du client $j$, et $D_j$, son départ. Les routines :
+    \begin{itemize}
+        \item $A_j$ : planifier $A_{j+1}$ ; $N \gets N + 1$ ; si le serveur était libre, planifier $D_j$ à $t + s_j$ ;
+        \item $D_j$ : $N \gets N - 1$ ; s'il reste un client en file, il commence son service : planifier son départ.
+    \end{itemize}
+
+    \medskip
+
+    Amorçage : la FEL contient le seul événement $A_1$, à la date $1$.
+\end{frame}
+
+\begin{frame}{Exemple à la main : la trace de l'échéancier}
+    \begin{center}
+    \small
+    \begin{tabular}{cccccl}
+        \toprule
+        $t$ & événement & $N$ & $N_q$ & aire $A$ & FEL après traitement \\
+        \midrule
+        1 & $A_1$ & 1 & 0 & 0 & $(2, A_2)$, $(4, D_1)$ \\
+        2 & $A_2$ & 2 & 1 & 1 & $(3, A_3)$, $(4, D_1)$ \\
+        3 & $A_3$ & 3 & 2 & 3 & $(4, D_1)$, $(8, A_4)$ \\
+        4 & $D_1$ & 2 & 1 & 6 & $(6, D_2)$, $(8, A_4)$ \\
+        6 & $D_2$ & 1 & 0 & 10 & $(7, D_3)$, $(8, A_4)$ \\
+        7 & $D_3$ & 0 & 0 & 11 & $(8, A_4)$ \\
+        8 & $A_4$ & 1 & 0 & 11 & $(9, D_4)$, $(12, A_5)$ \\
+        9 & $D_4$ & 0 & 0 & 12 & $(12, A_5)$ \\
+        \bottomrule
+    \end{tabular}
+    \end{center}
+
+    $N$ et $N_q = \max(0, N - 1)$ sont les valeurs après l'événement ; $A = \int_0^t N(u) \dd u$ est accumulée avant de modifier l'état.
+
+    \medskip
+
+    L'événement suivant, $(12, A_5)$, dépasse $T_{\max} = 10$ : la boucle s'arrête. Le rectangle final, de hauteur $N = 0$ sur $[9, 10]$, n'ajoute rien : $A = 12$.
+\end{frame}
+
+\begin{frame}{Exemple à la main : la trajectoire}
+    \begin{center}
+    \begin{tikzpicture}[x=1.05cm, y=0.85cm]
+        \trajexemple{bleuUni!18}
+        \foreach \x/\l in {1/$A_1$, 2/$A_2$, 3/$A_3$, 4/$D_1$, 6/$D_2$, 7/$D_3$, 8/$A_4$, 9/$D_4$}
+            {\node[font=\scriptsize, gray] at (\x,3.75) {\l};}
+        \foreach \x/\y/\v in {1.5/0.5/1, 2.5/1/2, 3.5/1.5/3, 5/1/4, 6.5/0.5/1, 8.5/0.5/1}
+            {\node[font=\scriptsize] at (\x,\y) {\v};}
+    \end{tikzpicture}
+    \end{center}
+
+    L'aire sous la trajectoire est la somme des rectangles :
+    \[
+        \int_0^{10} N(t) \dd t = 1 + 2 + 3 + 4 + 1 + 1 = 12.
+    \]
+    L'horloge n'a pris que $8$ valeurs entre $0$ et $10$ : une par événement.
+\end{frame}
+
+\begin{frame}{Exemple à la main : les moyennes temporelles}
+    Sur l'horizon $T = 10$, trois intégrales, trois accumulateurs d'aire.
+
+    \medskip
+
+    \textbf{Nombre moyen de clients dans le système :}
+    \[
+        {\red \bar{L}(T) = \frac{12}{10} = 1{,}2.}
+    \]
+
+    \textbf{Nombre moyen de clients en file.} On intègre $N_q(t) = \max(0, N(t) - 1)$, qui vaut $1$ sur $[2,3)$, $2$ sur $[3,4)$ et $1$ sur $[4,6)$ :
+    \[
+        {\red \bar{L}_q(T) = \frac{1 + 2 + 2}{10} = 0{,}5.}
+    \]
+
+    \textbf{Taux d'occupation du serveur.} Il est occupé sur $[1,7)$ et sur $[8,9)$ :
+    \[
+        {\red \bar{U}(T) = \frac{6 + 1}{10} = 0{,}7.}
+    \]
+
+    On vérifie que $\bar{L} = \bar{L}_q + \bar{U}$ : un client présent est soit en file, soit en service.
+\end{frame}
+
+\begin{frame}{Exemple à la main : les moyennes par observation}
+    Pour chaque client servi, on relève le début de service, le départ, l'attente en file $W_{q,j}$ et le temps de séjour $W_j = W_{q,j} + s_j$.
+
+    \begin{center}
+    \begin{tabular}{cccccc}
+        \toprule
+        Client $j$ & arrivée $a_j$ & début de service & départ & $W_{q,j}$ & $W_j$ \\
+        \midrule
+        1 & 1 & 1 & 4 & 0 & 3 \\
+        2 & 2 & 4 & 6 & 2 & 4 \\
+        3 & 3 & 6 & 7 & 3 & 4 \\
+        4 & 8 & 8 & 9 & 0 & 1 \\
+        \bottomrule
+    \end{tabular}
+    \end{center}
+
+    Les moyennes portent sur les $K = 4$ clients servis :
+    \[
+        {\red \bar{W}_q = \frac{0 + 2 + 3 + 0}{4} = 1{,}25, \qquad \bar{W} = \frac{3 + 4 + 4 + 1}{4} = 3.}
+    \]
+
+    Le moteur doit se souvenir de la date d'arrivée de chaque client en attente : c'est le rôle de la file \texttt{attente\_dates} du programme Julia.
+\end{frame}
+
+\begin{frame}{Exemple à la main : la relation de Little}
+    \begin{center}
+    \begin{tikzpicture}[x=1.05cm, y=0.36cm]
+        \draw[fleche] (0,0) -- (10.8,0) node[right, font=\footnotesize] {$t$};
+        \foreach \x in {1,...,10} {\draw (\x,0.12) -- (\x,-0.12) node[below, font=\scriptsize] {\x};}
+        \foreach \j/\a/\d/\f in {1/1/1/4, 2/2/4/6, 3/3/6/7, 4/8/8/9} {
+            \node[font=\scriptsize, anchor=east] at (0,\j) {client \j};
+            \fill[pattern=north east lines, pattern color=red] (\a,\j-0.32) rectangle (\d,\j+0.32);
+            \fill[bleuUni!45] (\d,\j-0.32) rectangle (\f,\j+0.32);
+            \draw[thick, bleuUni] (\a,\j-0.32) rectangle (\f,\j+0.32);
+        }
+        \fill[pattern=north east lines, pattern color=red] (6.6,4.4) rectangle (7.1,5.0);
+        \draw[thick, bleuUni] (6.6,4.4) rectangle (7.1,5.0);
+        \node[font=\scriptsize, anchor=west] at (7.15,4.7) {attente};
+        \fill[bleuUni!45] (8.6,4.4) rectangle (9.1,5.0);
+        \draw[thick, bleuUni] (8.6,4.4) rectangle (9.1,5.0);
+        \node[font=\scriptsize, anchor=west] at (9.15,4.7) {service};
+    \end{tikzpicture}
+    \end{center}
+
+    À chaque instant, $N(t)$ compte les barres traversées. L'aire sous $N(t)$ est donc la somme des longueurs des barres, c'est-à-dire des temps de séjour : $3 + 4 + 4 + 1 = 12$.
+
+    Avec le taux d'arrivée observé $\hat{\lambda}_T = K / T = 0{,}4$ :
+    \[
+        {\red \bar{L}(T) = \frac{1}{T} \sum_{j=1}^{K} W_j = \hat{\lambda}_T\, \bar{W}}, \qquad \text{soit } 1{,}2 = 0{,}4 \times 3.
+    \]
+    De même pour la file : $\bar{L}_q(T) = \hat{\lambda}_T\, \bar{W}_q$, soit $0{,}5 = 0{,}4 \times 1{,}25$. L'identité est exacte dès que le système est vide en $0$ et en $T$ : c'est la {\blue loi de Little}, vérifiée ici sur une trajectoire.
+\end{frame}
+
+% ===========================================================================
+\section[Serveur $M/M/1$]{Un serveur web $M/M/1$ en Julia}
+% ===========================================================================
+
+\begin{frame}{Application de référence : un serveur web}
+    Un serveur web à un seul fil d'exécution : les requêtes HTTP (les « clients ») attendent dans une file FIFO, puis sont traitées une à la fois.
+
+    \begin{center}
+    \begin{tikzpicture}[x=1cm, y=1cm]
+        \draw[fleche] (-2.6,0) -- node[above, font=\footnotesize] {arrivées, taux $\lambda$} (0,0);
+        \draw[thick, bleuUni] (0,0.4) -- (3.2,0.4) -- (3.2,-0.4) -- (0,-0.4);
+        \foreach \x in {1.4,2.0,2.6} {\draw[thick, bleuUni, fill=grisFond] (\x,-0.3) rectangle (\x+0.5,0.3);}
+        \node[font=\scriptsize] at (1.6,-0.7) {file FIFO};
+        \draw[thick, bleuUni, fill=bleuUni!18] (4.2,0) circle (0.55);
+        \node[font=\footnotesize] at (4.2,0) {$\mu$};
+        \node[font=\scriptsize] at (4.2,-0.85) {serveur};
+        \draw[fleche] (3.2,0) -- (3.65,0);
+        \draw[fleche] (4.75,0) -- node[above, font=\footnotesize] {départs} (6.8,0);
+    \end{tikzpicture}
+    \end{center}
+
+    C'est la file d'attente {\blue $M/M/1$} :
+    \begin{itemize}
+        \item arrivées selon un processus de Poisson de taux $\lambda$ : temps inter-arrivées i.i.d.\ de loi $\mathrm{Exponential}(1/\lambda)$, de moyenne $1/\lambda$ ;
+        \item un serveur unique, discipline FIFO ;
+        \item durées de service i.i.d.\ de loi $\mathrm{Exponential}(1/\mu)$, de moyenne $1/\mu$.
+    \end{itemize}
+
+    \medskip
+
+    Comme dans \texttt{Distributions.jl}, le paramètre de $\mathrm{Exponential}$ est la {\blue moyenne}, pas le taux.
+\end{frame}
+
+\begin{frame}{Ce que dit la théorie}
+    L'{\blue intensité du trafic} est $\rho = \lambda / \mu$. Lorsque {\red $\rho < 1$}, la chaîne de Markov à temps continu associée est ergodique, et le régime stationnaire est connu exactement :
+    \[
+        {\red L = \frac{\rho}{1 - \rho}, \qquad L_q = \frac{\rho^2}{1 - \rho}, \qquad W = \frac{1}{\mu - \lambda}, \qquad W_q = \frac{\rho}{\mu - \lambda}.}
+    \]
+    Ces quantités sont liées par la loi de Little : $L = \lambda W$ et $L_q = \lambda W_q$.
+
+    \medskip
+
+    Pour $\lambda = 0{,}8$ et $\mu = 1$, donc $\rho = 0{,}8$ :
+    \[
+        L = 4, \qquad L_q = 3{,}2, \qquad W = 5, \qquad W_q = 4.
+    \]
+
+    \medskip
+
+    Pourquoi simuler un système dont on connaît la solution ? Pour {\blue valider le simulateur} : si le programme ne retrouve pas ces valeurs, il est faux. Une fois validé, on l'étend à des systèmes sans formule (voir chapitre 10).
+\end{frame}
+
+\begin{frame}{État, événements et routines}
+    \textbf{État.} $S(t) = (N(t),\ \text{dates d'arrivée des clients en file})$. Les dates servent à calculer l'attente de chaque client.
+
+    \medskip
+
+    \textbf{Événements.} Deux types suffisent : $\mathcal{E} = \{\texttt{ARRIVEE}, \texttt{DEPART}\}$.
+
+    \medskip
+
+    \textbf{Routine \texttt{ARRIVEE}} à l'instant $t$ :
+    \begin{enumerate}
+        \item planifier l'arrivée suivante à $t + {}$une durée de loi $\mathrm{Exponential}(1/\lambda)$ ;
+        \item $N \gets N + 1$ ;
+        \item si $N = 1$, le serveur était libre : planifier un \texttt{DEPART} à $t + {}$une durée de service ; sinon, mémoriser $t$ dans la file.
+    \end{enumerate}
+
+    \textbf{Routine \texttt{DEPART}} à l'instant $t$ :
+    \begin{enumerate}
+        \item $N \gets N - 1$ ;
+        \item si $N \ge 1$, retirer le premier client de la file, enregistrer son attente, et planifier son \texttt{DEPART}.
+    \end{enumerate}
+
+    \medskip
+
+    La FEL contient donc au plus deux événements : la prochaine arrivée et le départ en cours.
+\end{frame}
+
+\begin{frame}[fragile]{Code Julia : sources d'aléa, état et échéancier}
+    Avec le type \texttt{Evenement} et son ordre $(t_e, \mathrm{id}_e)$ déjà définis, la fonction \texttt{simuler\_mm1\_evenements(lambda, mu, T\_max; seed=42)} commence ainsi :
+
 \begin{lstlisting}
-using ResumableFunctions
+gen = MRG32k3aGen(seed)
+flux_arr = next_stream!(gen)   # flux dédié aux inter-arrivées
+flux_srv = next_stream!(gen)   # flux dédié aux durées de service
+loi_arr  = Exponential(1.0 / lambda)
+loi_serv = Exponential(1.0 / mu)
 
-@resumable function parcours_client(id::Int, t_arr::Float64)
-    println("Client ", id, " arrive a t = ", t_arr)
-    t_debut_service = @yield :attente_guichet   # Suspension 1 (_state = 0x01)
-    attente = t_debut_service - t_arr
-    println("Client ", id, " servi apres une attente de ", attente)
-    t_fin = @yield :en_service                  # Suspension 2 (_state = 0x02)
-    return t_fin - t_arr                        # Fin (_state = 0xff)
-end
+t = 0.0; t_dernier = 0.0; n_syst = 0
+attente_dates = Vector{Float64}()   # dates d'arrivée des clients en file
+fel = BinaryMinHeap{Evenement}()
+compteur_id = 0
+aire_n_syst = 0.0; aire_n_file = 0.0; somme_wq = 0.0; nb_servis = 0
 
-# Instanciation de la machine a etats :
-c = parcours_client(1, 2.0)
-etat1 = c()      # Execute jusqu'au 1er @yield -> retourne :attente_guichet
-etat2 = c(5.5)   # Reprend en injectant 5.5 dans t_debut_service -> retourne :en_service
-total = c(8.0)   # Reprend en injectant 8.0 dans t_fin -> retourne 6.0
+compteur_id += 1                    # amorçage : la première arrivée
+push!(fel, Evenement(rand(flux_arr, loi_arr), compteur_id, ARRIVEE))
 \end{lstlisting}
+
+    Un flux aléatoire par source d'aléa (\texttt{RandomDataStreams.jl}) : les inter-arrivées et les services ne puisent pas dans la même suite de nombres. Nous verrons au chapitre 5 pourquoi cette séparation est essentielle.
 \end{frame}
 
-% Slide 13
-\begin{frame}[fragile]{Sous le capot : la machine à états finis générée}
-    La macro \texttt{@resumable} génère automatiquement un foncteur typé équivalent à :
-\begin{lstlisting}[basicstyle=\ttfamily\tiny]
-mutable struct ParcoursClientFSM
-    _state::UInt8
-    id::Int
-    t_arr::Float64
-    t_debut_service::Float64
-    attente::Float64
-    t_fin::Float64
-    ParcoursClientFSM(id, t_arr) = new(0x00, id, t_arr, 0.0, 0.0, 0.0)
-end
-
-function (fsm::ParcoursClientFSM)(_arg::Any = nothing)
-    if fsm._state == 0x00
-        fsm._state = 0x01
-        return :attente_guichet
-    elseif fsm._state == 0x01
-        fsm.t_debut_service = _arg
-        fsm.attente = fsm.t_debut_service - fsm.t_arr
-        fsm._state = 0x02
-        return :en_service
-    elseif fsm._state == 0x02
-        fsm.t_fin = _arg; fsm._state = 0xff
-        return fsm.t_fin - fsm.t_arr
+\begin{frame}[fragile]{Code Julia : la boucle principale}
+\begin{lstlisting}
+while !isempty(fel)
+    ev = pop!(fel)
+    if ev.date > T_max
+        break
+    end
+    dt = ev.date - t_dernier            # aires sur [t_dernier, ev.date]
+    aire_n_syst += n_syst * dt
+    aire_n_file += max(0, n_syst - 1) * dt
+    t = ev.date
+    t_dernier = t
+    if ev.type == ARRIVEE
+        # ... routine d'arrivée
+    elseif ev.type == DEPART
+        # ... routine de départ
     end
 end
 \end{lstlisting}
-    \footnotesize Vérifiable avec \texttt{fieldnames(typeof(c))} : les variables locales deviennent des champs, souvent de type \texttt{Any} (coût en performance, voir chapitre 8).
+
+    On reconnaît les étapes 3.a à 3.e de l'algorithme. Les aires sont accumulées avec l'ancienne valeur de \texttt{n\_syst}, {\blue avant} l'exécution de la routine.
 \end{frame}
 
-% Slide 14
-\begin{frame}{Communication bidirectionnelle entre l'ordonnanceur et la coroutine}
-    \centering
-    \begin{tikzpicture}[
-        node distance=3.5cm,
-        box/.style={rectangle, draw=bleuUni, fill=grisFond, very thick, rounded corners=4pt, minimum width=4.0cm, minimum height=1.3cm, align=center, font=\small\bfseries},
-        arrow/.style={-{Stealth[length=2.8mm]}, very thick}
-    ]
-        \node[box] (proc) {Processus coroutine\\(\texttt{@resumable function})};
-        \node[box, right=3.8cm of proc] (sched) {Ordonnanceur SED\\(FEL + Horloge $t$)};
+\begin{frame}[fragile]{Code Julia : la routine d'arrivée}
+\begin{lstlisting}
+if ev.type == ARRIVEE
+    # 1. Planifier la prochaine arrivée
+    compteur_id += 1
+    push!(fel, Evenement(t + rand(flux_arr, loi_arr), compteur_id, ARRIVEE))
+    # 2. Mettre à jour l'état
+    n_syst += 1
+    if n_syst == 1
+        # Serveur libre : le service commence tout de suite (Wq = 0)
+        nb_servis += 1
+        compteur_id += 1
+        push!(fel, Evenement(t + rand(flux_srv, loi_serv),
+                             compteur_id, DEPART))
+    else
+        # Serveur occupé : le client rejoint la file FIFO
+        push!(attente_dates, t)
+    end
+\end{lstlisting}
 
-        \draw[arrow, bleuUni] ([yshift=3mm]proc.east) -- node[above, font=\footnotesize] {1. \texttt{@yield ev} (retourne l'événement attendu)} ([yshift=3mm]sched.west);
-        \draw[arrow, violetMotCle] ([yshift=-3mm]sched.west) -- node[below, font=\footnotesize] {2. \texttt{fsm(ev.value)} à $t = t_{\text{ev}}$ (reprise)} ([yshift=-3mm]proc.east);
+    Chaque arrivée planifie la suivante : à tout instant, une seule arrivée future est dans la FEL. On ne génère jamais toutes les arrivées à l'avance.
+\end{frame}
+
+\begin{frame}[fragile]{Code Julia : la routine de départ et la clôture}
+\begin{lstlisting}
+elseif ev.type == DEPART
+    n_syst -= 1
+    if n_syst >= 1      # le premier client en file commence son service
+        t_arr_client = popfirst!(attente_dates)
+        somme_wq += (t - t_arr_client)
+        nb_servis += 1
+        compteur_id += 1
+        push!(fel, Evenement(t + rand(flux_srv, loi_serv),
+                             compteur_id, DEPART))
+    end
+end
+\end{lstlisting}
+
+    Après la boucle, on complète les aires jusqu'à l'horizon et l'on forme les estimateurs :
+
+\begin{lstlisting}
+dt_fin = T_max - t_dernier
+aire_n_syst += n_syst * dt_fin;  aire_n_file += max(0, n_syst - 1) * dt_fin
+L_est = aire_n_syst / T_max;  Lq_est = aire_n_file / T_max
+Wq_est = somme_wq / nb_servis
+\end{lstlisting}
+\end{frame}
+
+\begin{frame}[fragile]{Une trajectoire simulée}
+    Début de la trajectoire produite par le simulateur pour $\lambda = 0{,}8$, $\mu = 1$ (germe $2026$) :
+
+    \begin{center}
+    \begin{tikzpicture}
+        \shorthandoff{;:!?}%
+            \begin{axis}[coursaxe, width=13.5cm, height=5.2cm,
+            xlabel={temps $t$}, ylabel={$N(t)$},
+            xmin=0, xmax=28, ymin=0, ymax=5.6, ytick={0,1,...,5},
+            clip=true]
+            \addplot[const plot, bleuUni, very thick] coordinates {(0.0,0) (3.39,1) (3.394,2) (3.901,3) (4.314,4) (4.771,3) (5.318,4) (5.64,5) (5.809,4) (5.919,3) (6.271,4) (6.91,5) (9.126,4) (10.873,3) (12.016,4) (12.476,3) (13.347,2) (14.721,1) (14.849,0) (16.868,1) (16.999,0) (17.137,1) (18.51,2) (20.341,3) (20.921,2) (22.269,1) (23.526,0) (24.544,1) (25.406,0) (25.856,1) (26.01,0) (27.288,1) (28.586,2)};
+        \end{axis}
     \end{tikzpicture}
-    \vspace{0.3cm}
+    \end{center}
+
+    La première requête arrive à $t \approx 3{,}39$. Le système se remplit, se vide vers $t \approx 14{,}8$, puis repart : la file alterne périodes d'activité et périodes d'inactivité.
+\end{frame}
+
+\begin{frame}{Validation : simulation contre théorie}
+    Une seule longue simulation (version du notebook, qui accumule aussi $U$ et $W$) : $\lambda = 0{,}8$, $\mu = 1$, $T_{\max} = 200\,000$, germe $2026$, soit $159\,569$ services commencés.
+
+    \begin{center}
+    \begin{tabular}{lccc}
+        \toprule
+        Indicateur & simulé & théorique & loi de Little \\
+        \midrule
+        $U$ & $0{,}7982$ & $0{,}8$ & \\
+        $L$ & $3{,}9387$ & $4$ & $\lambda \bar{W} = 3{,}9493$ \\
+        $L_q$ & $3{,}1405$ & $3{,}2$ & $\lambda \bar{W}_q = 3{,}1489$ \\
+        $W$ & $4{,}9366$ & $5$ & \\
+        $W_q$ & $3{,}9362$ & $4$ & \\
+        \bottomrule
+    \end{tabular}
+    \end{center}
+
     \begin{itemize}
-        \item La coroutine délègue la gestion du temps et des files d'attente à l'ordonnanceur.
-        \item L'ordonnanceur reste un moteur à événements discrets standard piloté par une FEL !
+        \item Les estimations sont proches des valeurs théoriques, mais pas égales : ce sont des {\blue variables aléatoires}. Les chapitres 10 et 11 leur associeront un intervalle de confiance.
+        \item La loi de Little n'est ici qu'approchée : le taux d'arrivée observé diffère de $\lambda$, et le système n'est pas vide en $T_{\max}$.
     \end{itemize}
 \end{frame}
 
-% Slide 15
-\begin{frame}{Comparaison synthétique : Événements vs Processus}
-    \begin{table}
-        \centering
-        \footnotesize
-        \begin{tabularx}{\textwidth}{lXX}
-            \toprule
-            \textbf{Critère} & \textbf{Approche par événements} & \textbf{Approche par processus} \\
-            \midrule
-            Modélisation & Routines de transition par type d'événement. & Scénario chronologique par entité active. \\
-            \addlinespace
-            Variables locales & Stockage manuel dans des structures globales. & Conservées automatiquement dans la coroutine. \\
-            \addlinespace
-            Lisibilité & Faible dès que le réseau a plusieurs étapes. & Très haute (proche du langage naturel métier). \\
-            \addlinespace
-            Coût d'exécution & Minimal (référence absolue). & Quasi-identique grâce aux machines à états (\emph{stackless}). \\
-            \bottomrule
-        \end{tabularx}
-    \end{table}
+\begin{frame}[fragile]{La convergence est lente}
+    Estimation $\bar{L}(T)$ en fonction de l'horizon $T$, pour quatre germes différents :
+
+    \begin{center}
+    \begin{tikzpicture}
+        \shorthandoff{;:!?}%
+            \begin{semilogxaxis}[coursaxe, width=13cm, height=5.3cm,
+            xlabel={horizon $T$ (échelle logarithmique)}, ylabel={$\bar{L}(T)$},
+            xmin=10, xmax=2e5, ymin=0, ymax=7]
+            \addplot[black, dashed, thick, domain=10:2e5, samples=2] {4};
+            \addplot[bleuUni, thick] coordinates {(10.0,2.649) (11.828,2.777) (13.989,2.798) (16.546,2.462) (19.57,2.267) (23.147,2.213) (27.377,1.925) (32.381,1.989) (38.299,2.809) (45.299,3.574) (53.578,4.097) (63.37,3.761) (74.952,3.276) (88.651,3.961) (104.85,5.409) (124.02,5.711) (146.68,5.106) (173.49,4.482) (205.2,4.173) (242.7,3.874) (287.06,3.909) (339.53,3.721) (401.58,3.601) (474.98,3.285) (561.79,3.885) (664.46,5.419) (785.9,4.973) (929.54,5.221) (1099.4,5.783) (1300.4,5.809) (1538.0,5.905) (1819.1,6.43) (2151.6,6.189) (2544.8,5.71) (3010.0,5.272) (3560.1,5.219) (4210.7,5.308) (4980.3,5.222) (5890.5,4.862) (6967.1,4.562) (8240.5,4.812) (9746.6,4.664) (11528.0,4.621) (13635.0,4.46) (16127.0,4.267) (19074.0,4.129) (22560.0,4.12) (26684.0,4.258) (31560.0,4.222) (37329.0,4.134) (44151.0,4.112) (52220.0,4.004) (61764.0,4.062) (73053.0,4.052) (86404.0,4.01) (102200.0,4.005) (120870.0,3.987) (142970.0,3.956) (169100.0,3.949)};
+            \addplot[red, thick] coordinates {(10.0,1.226) (11.828,1.166) (13.989,1.295) (16.546,1.522) (19.57,1.432) (23.147,1.242) (27.377,1.186) (32.381,1.128) (38.299,1.537) (45.299,1.846) (53.578,1.776) (63.37,1.636) (74.952,1.498) (88.651,1.545) (104.85,1.551) (124.02,1.62) (146.68,2.045) (173.49,1.887) (205.2,1.8) (242.7,1.89) (287.06,3.375) (339.53,5.471) (401.58,5.818) (474.98,6.262) (561.79,5.677) (664.46,5.088) (785.9,4.606) (929.54,4.219) (1099.4,3.958) (1300.4,4.285) (1538.0,4.426) (1819.1,4.555) (2151.6,4.828) (2544.8,5.047) (3010.0,4.821) (3560.1,4.663) (4210.7,4.403) (4980.3,4.119) (5890.5,3.995) (6967.1,4.01) (8240.5,3.941) (9746.6,3.757) (11528.0,3.681) (13635.0,3.771) (16127.0,3.772) (19074.0,4.178) (22560.0,4.565) (26684.0,4.482) (31560.0,4.294) (37329.0,4.229) (44151.0,4.035) (52220.0,4.055) (61764.0,4.134) (73053.0,4.067) (86404.0,4.037) (102200.0,3.967) (120870.0,3.935) (142970.0,3.961) (169100.0,3.907)};
+            \addplot[vertCode, thick] coordinates {(10.0,1.286) (11.828,1.225) (13.989,1.488) (16.546,1.998) (19.57,2.359) (23.147,2.629) (27.377,2.586) (32.381,2.455) (38.299,2.134) (45.299,1.945) (53.578,1.824) (63.37,2.157) (74.952,1.986) (88.651,1.714) (104.85,1.496) (124.02,1.565) (146.68,2.172) (173.49,2.268) (205.2,2.232) (242.7,2.316) (287.06,3.527) (339.53,3.925) (401.58,3.603) (474.98,3.242) (561.79,3.339) (664.46,3.187) (785.9,3.008) (929.54,2.911) (1099.4,2.836) (1300.4,3.315) (1538.0,3.397) (1819.1,3.749) (2151.6,3.907) (2544.8,3.845) (3010.0,4.058) (3560.1,4.082) (4210.7,3.963) (4980.3,3.878) (5890.5,3.873) (6967.1,4.211) (8240.5,4.487) (9746.6,4.357) (11528.0,4.127) (13635.0,4.069) (16127.0,4.065) (19074.0,3.975) (22560.0,4.114) (26684.0,4.108) (31560.0,4.022) (37329.0,4.116) (44151.0,4.11) (52220.0,4.142) (61764.0,4.313) (73053.0,4.221) (86404.0,4.156) (102200.0,4.06) (120870.0,4.035) (142970.0,4.006) (169100.0,3.933)};
+            \addplot[orange, thick] coordinates {(10.0,0.659) (11.828,0.616) (13.989,0.703) (16.546,0.7) (19.57,0.658) (23.147,0.579) (27.377,0.573) (32.381,0.586) (38.299,0.823) (45.299,1.335) (53.578,1.772) (63.37,1.742) (74.952,1.889) (88.651,2.555) (104.85,3.274) (124.02,3.352) (146.68,3.075) (173.49,2.73) (205.2,2.526) (242.7,2.28) (287.06,2.211) (339.53,2.401) (401.58,2.26) (474.98,2.209) (561.79,2.105) (664.46,2.187) (785.9,2.263) (929.54,3.012) (1099.4,3.877) (1300.4,3.825) (1538.0,3.519) (1819.1,4.176) (2151.6,3.91) (2544.8,3.741) (3010.0,3.453) (3560.1,3.864) (4210.7,4.016) (4980.3,3.848) (5890.5,3.766) (6967.1,3.781) (8240.5,3.774) (9746.6,3.896) (11528.0,3.842) (13635.0,3.752) (16127.0,3.947) (19074.0,4.151) (22560.0,4.212) (26684.0,4.057) (31560.0,3.968) (37329.0,3.941) (44151.0,3.893) (52220.0,3.789) (61764.0,4.152) (73053.0,4.032) (86404.0,4.1) (102200.0,4.121) (120870.0,4.026) (142970.0,4.018) (169100.0,4.052)};
+            \node[font=\scriptsize, anchor=south west] at (axis cs:11,4) {$L = 4$};
+        \end{semilogxaxis}
+    \end{tikzpicture}
+    \end{center}
+
+    Pour $T = 1\,000$, soit environ $800$ requêtes, les estimations s'étalent encore entre $3$ et $6$. Les valeurs successives de $N(t)$ sont fortement corrélées : c'est l'objet du chapitre 11.
 \end{frame}
 
-% Slide 16
-\begin{frame}{Synthèse du chapitre 2 et travaux pratiques}
-    \begin{block}{Points clés à retenir}
-        \begin{itemize}
-            \item Tout moteur SED repose sur un échéancier (FEL) ; le tas binaire ($\mathcal{O}(\log m)$) est le choix par défaut, et la mesure confirme ce choix.
-            \item Les moyennes temporelles $\bar{L}(T) = \frac{1}{T}\int_0^T N(t)\dd t$ se calculent exactement par intégration de fonctions en escalier.
-            \item \texttt{ResumableFunctions.jl} transforme une écriture séquentielle avec \texttt{@yield} en une machine à états finis ultra-performante, formant la brique de base de \texttt{ConcurrentSim.jl}.
-        \end{itemize}
+% ===========================================================================
+\section[Processus]{Approche orientée processus et \texttt{ResumableFunctions.jl}}
+% ===========================================================================
+
+\begin{frame}{Les limites de l'approche par événements}
+    L'approche par événements est très rapide à l'exécution, et parfaite pour deux ou trois types d'événements. Mais considérons une requête plus réaliste. Elle
+    \begin{itemize}
+        \item passe par le répartiteur de charge, puis attend un fil d'exécution ;
+        \item interroge un cache et, en cas d'échec, attend une connexion à la base de données ;
+        \item peut expirer à chaque étape ;
+        \item renvoie enfin sa réponse.
+    \end{itemize}
+
+    \medskip
+
+    Dans un moteur purement événementiel :
+    \begin{itemize}
+        \item l'histoire continue d'une requête est {\blue fragmentée} entre une multitude de routines d'événements disjointes ;
+        \item il n'y a aucune mémoire locale : le contexte de chaque entité doit être sauvegardé à la main dans des structures globales, comme \texttt{attente\_dates} dans notre $M/M/1$.
+    \end{itemize}
+\end{frame}
+
+\begin{frame}{L'approche orientée processus}
+    \begin{block}{Définition}
+        Dans le paradigme {\blue orienté processus} (\emph{process-interaction}), on décrit le système du point de vue du cycle de vie séquentiel d'une entité active, appelée {\blue processus}.
+
+        \smallskip
+
+        Un processus est écrit comme une fonction unique dont l'exécution peut se {\blue suspendre} lorsqu'elle attend l'écoulement d'un délai ou la disponibilité d'une ressource, puis {\blue reprendre} exactement à l'instruction suivante lorsque l'événement attendu se réalise, en conservant toutes ses variables locales.
     \end{block}
-    \begin{exampleblock}{Au programme du Notebook Jupyter (\texttt{02\_sed\_mm1\_resumable.ipynb})}
-        Serveur web $M/M/1$ par événements, validation avec les formules théoriques et la loi de Little, banc d'essai des structures de FEL, machine à états générée par \texttt{@resumable}, grappe $M/M/c/K$ avec rejets.
-    \end{exampleblock}
+
+    \medskip
+
+    On change de point de vue :
+    \begin{itemize}
+        \item par événements, on se place à un instant et l'on demande : « que se passe-t-il dans le système ? » ;
+        \item par processus, on suit une entité et l'on demande : « que lui arrive-t-il ensuite ? ».
+    \end{itemize}
+
+    \medskip
+
+    Le moteur sous-jacent ne change pas : c'est toujours une horloge et une FEL.
 \end{frame}
 
+\begin{frame}{Deux découpages du même modèle}
+    \begin{center}
+    \begin{tikzpicture}[
+        evbox/.style={boite, minimum width=4.4cm, minimum height=0.75cm},
+        procbox/.style={boite, draw=violetMotCle, minimum width=5.8cm, minimum height=0.7cm}]
+        \node[font=\bfseries\small, bleuUni] at (0,2.5) {Vue orientée événements};
+        \node[evbox] (e1) at (0,1.6) {Routine \texttt{on\_arrivee(S)}};
+        \node[evbox] (e2) at (0,0.4) {Routine \texttt{on\_debut\_service(S)}};
+        \node[evbox] (e3) at (0,-0.8) {Routine \texttt{on\_fin\_service(S)}};
+        \draw[fleche, dashed, bleuUni] (e1.east) to[bend left=40] node[right, font=\scriptsize] {FEL} (e2.east);
+        \draw[fleche, dashed, bleuUni] (e2.east) to[bend left=40] node[right, font=\scriptsize] {FEL} (e3.east);
+
+        \node[font=\bfseries\small, violetMotCle] at (7.6,2.5) {Vue orientée processus};
+        \node[procbox] (p1) at (7.6,1.6) {1. Arrivée : \texttt{t\_arr = now(sim)}};
+        \node[procbox] (p2) at (7.6,0.6) {2. \texttt{@yield request(serveur)} : suspension};
+        \node[procbox] (p3) at (7.6,-0.4) {3. \texttt{@yield timeout(sim, d)} : service};
+        \node[procbox] (p4) at (7.6,-1.4) {4. \texttt{@yield release(serveur)} et départ};
+        \draw[fleche, violetMotCle] (p1) -- (p2);
+        \draw[fleche, violetMotCle] (p2) -- (p3);
+        \draw[fleche, violetMotCle] (p3) -- (p4);
+    \end{tikzpicture}
+    \end{center}
+
+    À gauche, des routines indépendantes, reliées seulement par l'échéancier. À droite, une seule fonction, qui se lit de haut en bas comme l'histoire d'un client.
+\end{frame}
+
+\begin{frame}{Coroutines : avec ou sans pile}
+    Une fonction capable de suspendre son exécution à un point de cession (\emph{yield}) et d'être reprise plus tard s'appelle une {\blue coroutine}. Deux manières de l'implémenter :
+
+    \smallskip
+
+    \textbf{1. Coroutines avec pile} (\emph{stackful}), comme les \texttt{Task} natives de Julia.
+    \begin{itemize}
+        \item Chaque coroutine alloue sa propre pile d'exécution : plusieurs kilooctets.
+        \item Une commutation change le contexte du processeur.
+        \item Avec des centaines de milliers de processus simultanés, le coût en mémoire et en temps devient prohibitif.
+    \end{itemize}
+
+    \medskip
+
+    \textbf{2. Coroutines sans pile} (\emph{stackless}), comme dans \texttt{ResumableFunctions.jl}, sur lequel repose \texttt{ConcurrentSim.jl}.
+    \begin{itemize}
+        \item La macro \texttt{@resumable} réécrit la fonction, à la compilation, en une {\blue machine à états finis}.
+        \item Reprendre la coroutine est un appel de fonction ordinaire : aucune commutation de pile.
+    \end{itemize}
+\end{frame}
+
+\begin{frame}[fragile]{Une première fonction résumable}
+\begin{lstlisting}
+using ResumableFunctions
+
+@resumable function chronometre_etapes(t0::Float64, dt1::Float64,
+                                       dt2::Float64)
+    t = t0
+    @yield t          # point de suspension 1
+    t += dt1
+    @yield t          # point de suspension 2
+    t += dt2
+    return t          # fin de la coroutine
+end
+
+gen = chronometre_etapes(10.0, 2.5, 5.0)
+println("Appel 1 : ", gen())   # affiche 10.0
+println("Appel 2 : ", gen())   # affiche 12.5
+println("Appel 3 : ", gen())   # affiche 17.5
+\end{lstlisting}
+
+    L'appel \texttt{chronometre\_etapes(...)} n'exécute rien : il construit un objet. Chaque appel \texttt{gen()} exécute le code jusqu'au prochain \texttt{@yield} et rend la valeur. La variable locale \texttt{t} survit d'un appel à l'autre.
+\end{frame}
+
+\begin{frame}{Ce que fait la macro \texttt{@resumable}}
+    La macro analyse l'arbre syntaxique abstrait (AST) de la fonction et la réécrit sous la forme d'une \texttt{mutable struct} appelable (un {\blue foncteur}), qui contient :
+    \begin{itemize}
+        \item un champ entier \texttt{\_state::UInt8}, qui mémorise le numéro du point de suspension atteint ;
+        \item un champ pour chacun des arguments et chacune des variables locales de la fonction.
+    \end{itemize}
+
+    \begin{center}
+    \begin{tikzpicture}[etat/.style={circle, draw=bleuUni, fill=grisFond, thick, minimum size=1.15cm, font=\scriptsize\ttfamily, inner sep=0pt}]
+        \node[etat] (s0) at (0,0) {0x00};
+        \node[etat] (s1) at (3.6,0) {0x01};
+        \node[etat] (s2) at (7.2,0) {0x02};
+        \node[etat, double] (sf) at (10.8,0) {0xff};
+        \draw[fleche, bleuUni] (s0) -- node[above, font=\scriptsize] {appel 1} node[below, font=\scriptsize] {rend \texttt{t0}} (s1);
+        \draw[fleche, bleuUni] (s1) -- node[above, font=\scriptsize] {appel 2} node[below, font=\scriptsize] {rend \texttt{t0+dt1}} (s2);
+        \draw[fleche, bleuUni] (s2) -- node[above, font=\scriptsize] {appel 3} node[below, font=\scriptsize] {rend \texttt{t0+dt1+dt2}} (sf);
+        \node[font=\scriptsize, below=1mm of s0] {créée};
+        \node[font=\scriptsize, below=1mm of sf] {terminée};
+    \end{tikzpicture}
+    \end{center}
+
+    Appeler l'objet : lire \texttt{\_state}, sauter à l'étiquette correspondante (\texttt{@goto}), exécuter le code jusqu'au prochain \texttt{@yield}, mettre à jour \texttt{\_state}, rendre la valeur. Aucune pile n'est sauvegardée : ce qui doit survivre à la suspension est dans les champs.
+\end{frame}
+
+\begin{frame}[fragile]{La machine à états équivalente}
+    Équivalent conceptuel, écrit à la main, de ce que la macro génère pour \texttt{chronometre\_etapes} :
+
+\begin{lstlisting}
+mutable struct ChronometreFSM
+    _state::UInt8
+    t0::Float64;  dt1::Float64;  dt2::Float64
+    t::Float64
+    ChronometreFSM(t0, dt1, dt2) = new(0x00, t0, dt1, dt2, 0.0)
+end
+
+function (fsm::ChronometreFSM)(_arg::Any = nothing)
+    if fsm._state == 0x00
+        fsm.t = fsm.t0;      fsm._state = 0x01;  return fsm.t
+    elseif fsm._state == 0x01
+        fsm.t += fsm.dt1;    fsm._state = 0x02;  return fsm.t
+    elseif fsm._state == 0x02
+        fsm.t += fsm.dt2;    fsm._state = 0xff;  return fsm.t
+    else
+        error("La fonction resumable est deja terminee (_state = 0xff).")
+    end
+end
+\end{lstlisting}
+\end{frame}
+
+\begin{frame}[fragile]{\texttt{@yield} communique dans les deux sens}
+    L'expression \texttt{val = @yield expr} est {\blue bidirectionnelle} : à la suspension, la coroutine rend la valeur de \texttt{expr} ; à la reprise par \texttt{c(resultat)}, l'argument devient la valeur \texttt{val}.
+
+\begin{lstlisting}
+@resumable function cycle_client_demo(id::Int, t_arrivee::Float64)
+    t_debut_srv = @yield :attente_serveur
+    attente = t_debut_srv - t_arrivee
+    t_fin_srv = @yield :en_cours_de_service
+    sejour = t_fin_srv - t_arrivee
+    return sejour
+end
+
+c1 = cycle_client_demo(1, 2.0)
+etat1 = c1()        # rend :attente_serveur
+etat2 = c1(5.5)     # injecte 5.5 dans t_debut_srv ; rend :en_cours_de_service
+total = c1(8.0)     # injecte 8.0 dans t_fin_srv ; rend 6.0
+\end{lstlisting}
+
+    Version du notebook, sans ses affichages \texttt{@printf}. L'attente vaut $5{,}5 - 2 = 3{,}5$ et le séjour $8 - 2 = 6$.
+\end{frame}
+
+\begin{frame}{Le dialogue entre l'ordonnanceur et la coroutine}
+    \begin{center}
+    \begin{tikzpicture}[x=1cm, y=1cm]
+        \node[boite, minimum width=3.6cm, minimum height=0.7cm] (o) at (0,0) {Appelant (ordonnanceur)};
+        \node[boite, draw=violetMotCle, minimum width=3.6cm, minimum height=0.7cm] (c) at (8,0) {Coroutine \texttt{c1}};
+        \draw[thick, bleuUni] (0,-0.35) -- (0,-4.5);
+        \draw[thick, violetMotCle] (8,-0.35) -- (8,-4.5);
+        \draw[fleche, bleuUni] (0,-0.9) -- node[above, font=\scriptsize] {\texttt{c1()}} (8,-0.9);
+        \draw[fleche, violetMotCle] (8,-1.5) -- node[above, font=\scriptsize] {\texttt{@yield :attente\_serveur}} (0,-1.5);
+        \draw[fleche, bleuUni] (0,-2.4) -- node[above, font=\scriptsize] {\texttt{c1(5.5)} : le service commence à $t = 5{,}5$} (8,-2.4);
+        \draw[fleche, violetMotCle] (8,-3.0) -- node[above, font=\scriptsize] {\texttt{@yield :en\_cours\_de\_service}} (0,-3.0);
+        \draw[fleche, bleuUni] (0,-3.9) -- node[above, font=\scriptsize] {\texttt{c1(8.0)} : le service finit à $t = 8$} (8,-3.9);
+        \draw[fleche, violetMotCle] (8,-4.4) -- node[above, font=\scriptsize] {\texttt{return 6.0}} (0,-4.4);
+        \node[font=\scriptsize, anchor=west, align=left] at (8.3,-1.95) {suspendue :\\attente $= 5{,}5 - 2 = 3{,}5$};
+        \node[font=\scriptsize, anchor=west, align=left] at (8.3,-3.45) {suspendue :\\séjour $= 8 - 2 = 6$};
+    \end{tikzpicture}
+    \end{center}
+
+    C'est ainsi que \texttt{ConcurrentSim.jl} fonctionne : le processus rend à l'ordonnanceur l'événement qu'il attend ; l'ordonnanceur le reprend, à la date de cet événement, en lui transmettant sa valeur (ou en levant une exception d'interruption, chapitre 4).
+\end{frame}
+
+\begin{frame}[fragile]{Ce que génère réellement \texttt{@resumable}}
+    On inspecte le type produit avec \texttt{fieldnames} et \texttt{fieldtypes}. Pour \texttt{cycle\_client\_demo} :
+
+\begin{lstlisting}[language={}]
+_state           :: UInt8
+t_debut_srv_0    :: Any
+t_fin_srv_2      :: Any
+t_arrivee        :: Float64
+id               :: Int64
+sejour_3         :: Any
+attente_1        :: Any
+\end{lstlisting}
+
+    \begin{itemize}
+        \item On retrouve \texttt{\_state}, les arguments avec leur type déclaré, et les variables locales (la macro leur ajoute un suffixe, qui dépend de sa version).
+        \item Les variables locales sont de type {\red \texttt{Any}} : la macro ne connaît pas leur type au moment où elle réécrit le code, et le compilateur ne peut plus spécialiser.
+        \item Le chapitre 8 montrera qu'annoter les variables locales (\texttt{attente::Float64 = ...}) corrige ce problème.
+    \end{itemize}
+\end{frame}
+
+\begin{frame}[fragile]{Aperçu : le serveur $M/M/1$ vu par un client}
+    Avec \texttt{ConcurrentSim.jl} (chapitre 3), le cycle de vie d'une requête tient en une fonction :
+
+\begin{lstlisting}
+@resumable function client_mm1(sim::Environment, serveur::Resource,
+                               duree_service::Float64,
+                               attentes::Vector{Float64})
+    t_arrivee = now(sim)
+    @yield request(serveur)              # attente en file FIFO si occupé
+    push!(attentes, now(sim) - t_arrivee)
+    @yield timeout(sim, duree_service)   # exécution du service
+    @yield release(serveur)              # libération du serveur
+end
+\end{lstlisting}
+
+    \begin{itemize}
+        \item Plus de types d'événements, plus de file \texttt{attente\_dates} : la date d'arrivée est une {\blue variable locale}, et la file d'attente est gérée par la ressource.
+        \item Chaque \texttt{@yield} rend un événement à l'ordonnanceur, qui reprendra le client quand cet événement se réalisera.
+    \end{itemize}
+\end{frame}
+
+\begin{frame}{Événements ou processus ?}
+    \begin{center}
+    \footnotesize
+    \begin{tabularx}{\textwidth}{>{\raggedright\arraybackslash}p{2.5cm}>{\raggedright\arraybackslash}X>{\raggedright\arraybackslash}X}
+        \toprule
+        \textbf{Critère} & \textbf{Approche par événements} & \textbf{Approche par processus} \\
+        \midrule
+        Unité de modélisation & Routine de réaction à un événement ponctuel. & Cycle de vie complet d'une entité active. \\
+        \addlinespace
+        État local & Manuel : structures globales. & Automatique : variables locales conservées dans la machine à états. \\
+        \addlinespace
+        Lisibilité & Excellente pour 2 ou 3 événements ; difficile avec des branchements imbriqués. & Très élevée : le code se lit comme l'histoire d'un client ou d'une machine. \\
+        \addlinespace
+        Synchronisation complexe & Drapeaux booléens et vérifications dans plusieurs routines. & Ressources, conteneurs et opérateurs d'événements (\texttt{\&}, \texttt{|}). \\
+        \addlinespace
+        Performance & Maximale : aucune couche au-dessus du tas binaire. & Très proche, grâce aux coroutines sans pile. \\
+        \bottomrule
+    \end{tabularx}
+    \end{center}
+
+    Dans la suite du cours, nous modélisons par processus ; l'approche par événements reste ce que le moteur exécute réellement.
+\end{frame}
+
+\begin{frame}{À retenir}
+    \begin{itemize}
+        \item Dans un SED, l'état est constant entre deux événements : l'horloge {\blue saute} d'un événement au suivant, sans pas de temps.
+        \item Tout moteur repose sur un {\blue échéancier} (FEL), file de priorité ordonnée par $(t_e, \mathrm{id}_e)$. Le tas binaire, en $\Oh(\log m)$, est le choix par défaut ; la mesure le confirme face à la file calendrier.
+        \item Les {\blue moyennes temporelles} se calculent exactement par accumulation d'aires de rectangles, avant chaque changement d'état, sans oublier le rectangle final.
+        \item Un moteur par événements se réduit à une boucle : extraire, accumuler, avancer l'horloge, exécuter la routine. On le {\blue valide} sur un modèle dont la solution est connue, comme la file $M/M/1$.
+        \item L'approche par {\blue processus} décrit le cycle de vie d'une entité dans une seule fonction. \texttt{@resumable} la compile en machine à états sans pile : c'est la brique de base de \texttt{ConcurrentSim.jl}.
+    \end{itemize}
+\end{frame}
+
+\begin{frame}{Pour aller plus loin}
+    \begin{itemize}
+        \item Notes de cours, chapitre 2 : listing complet du simulateur $M/M/1$, code de la file calendrier, exercices.
+        \item Notebook \texttt{02\_sed\_mm1\_resumable.ipynb} : validation du serveur $M/M/1$, banc d'essai des échéanciers, machine à états de \texttt{@resumable}, grappe $M/M/c/K$ avec rejets.
+        \item A. M. Law, \emph{Simulation Modeling and Analysis}, 5\ieme{} édition, McGraw-Hill, 2015.
+        \item R. Brown, « Calendar queues: a fast $O(1)$ priority queue implementation for the simulation event set problem », \emph{Communications of the ACM}, 1988.
+        \item W. T. Tang, R. S. M. Goh et I. L.-J. Thng, « Ladder queue: an $O(1)$ priority queue structure for large-scale discrete event simulation », \emph{ACM Transactions on Modeling and Computer Simulation}, 2005.
+        \item Documentation des paquets \texttt{ResumableFunctions.jl} (B. Lauwens), \texttt{DataStructures.jl} et \texttt{ConcurrentSim.jl}.
+    \end{itemize}
+
+    \medskip
+
+    Prochain chapitre : les fondements de \texttt{ConcurrentSim.jl}, c'est-à-dire l'environnement de simulation, les processus, les événements composés et l'abandon de clients.
+\end{frame}
+
+% ===========================================================================
 \appendix
 \section{Matériel supplémentaire}
+% ===========================================================================
 
 \begin{frame}
-    \suppframetitle{Le même raisonnement hors informatique : un service d'urgences}
+    \suppframetitle{Hors informatique : un service d'urgences}
+    Le raisonnement s'applique à tout système de service. Parcours d'un patient :
     \begin{itemize}
-        \item Parcours d'un patient : triage, attente d'un lit, soin infirmier interruptible, examen radiologique, retour chez le médecin.
-        \item Par événements : une dizaine de routines (fin de triage, libération d'un lit, interruption\ldots) partageant l'état du patient dans des structures globales.
-        \item Par processus : une seule fonction séquentielle, un \texttt{@yield} à chaque attente.
-        \item Cas d'étude complet : chapitre 16 des notes.
+        \item triage ;
+        \item attente d'un lit ;
+        \item soin infirmier, qui peut être interrompu par une urgence plus grave ;
+        \item attente d'un examen radiologique ;
+        \item retour chez le médecin.
     \end{itemize}
+
+    \medskip
+
+    \textbf{Par événements :} une dizaine de routines (fin de triage, libération d'un lit, interruption, fin d'examen\ldots) qui partagent l'état du patient par des structures globales.
+
+    \medskip
+
+    \textbf{Par processus :} une seule fonction séquentielle, avec un \texttt{@yield} à chaque attente.
+
+    \medskip
+
+    Le chapitre 16 des notes développe ce cas d'étude complet.
+\end{frame}
+
+\begin{frame}
+    \suppframetitle{Autres structures d'échéancier}
+    Les moteurs de simulation de réseaux à très grande échelle utilisent d'autres variantes :
+    \begin{itemize}
+        \item files calendrier à {\blue redimensionnement dynamique} : $B$ et $w$ s'adaptent quand $m$ varie (voir l'exercice du chapitre 2 des notes) ;
+        \item {\blue \emph{ladder queues}} (Tang, Goh et Thng, 2005) ;
+        \item {\blue tas $d$-aires} : chaque nœud a $d$ enfants, l'arbre est moins haut, et les données sont plus favorables au cache que celles du tas binaire.
+    \end{itemize}
+
+    \medskip
+
+    Leur comparaison suit toujours la même méthode :
+    \begin{enumerate}
+        \item tester que l'ordre des événements est identique à celui d'une structure de référence ;
+        \item mesurer sur le modèle \emph{hold}, pour plusieurs tailles $m$.
+    \end{enumerate}
+\end{frame}
+
+\begin{frame}
+    \suppframetitle{Vers plusieurs serveurs et un tampon fini : $M/M/c/K$}
+    Une grappe de $c$ serveurs identiques de taux $\mu$, et au plus $K \ge c$ requêtes présentes, en traitement ou en attente. Une requête qui arrive lorsque $N(t) = K$ est rejetée (réponse HTTP 503).
+
+    \medskip
+
+    Le moteur par événements ne change que sur trois points :
+    \begin{itemize}
+        \item \texttt{ARRIVEE} : si $N = K$, compter un rejet et ne pas modifier l'état ; sinon $N \gets N + 1$ et, si $N \le c$, un serveur était libre : planifier un \texttt{DEPART} ;
+        \item \texttt{DEPART} : $N \gets N - 1$ ; si $N \ge c$, un client attendait : planifier son \texttt{DEPART} ;
+        \item la FEL contient maintenant jusqu'à $c + 1$ événements.
+    \end{itemize}
+
+    \medskip
+
+    On estime la probabilité de rejet $P_K$ par la proportion d'arrivées rejetées, et le taux d'arrivée effectif par $\lambda_{\text{eff}} = \lambda (1 - P_K)$. La loi de Little s'écrit alors $\bar{L} \approx \lambda_{\text{eff}}\, \bar{W}$.
+
+    \medskip
+
+    Cas traité dans le notebook : $\lambda = 6$, $\mu = 2$, $c = 3$, $K = 8$.
 \end{frame}
 
 \end{document}

@@ -1,7 +1,20 @@
-\documentclass[usepdftitle=false,aspectratio=169,10pt]{beamer}
+\documentclass[usepdftitle=false,aspectratio=169,compress]{beamer}
 \input{preamble_beamer.tex}
 
 \subtitle{Chapitre 16 : Synthèse, étude de cas intégrée et guide du projet}
+
+% Listings : colonnes flexibles, pour que les lignes longues du modèle tiennent sans coupure
+\lstset{columns=fullflexible, keepspaces=true}
+
+% Styles TikZ propres à cette présentation
+\tikzset{
+    etape/.style={rectangle, rounded corners=3pt, draw=bleuUni, fill=bleuUni!10, thick,
+                  text width=3.7cm, align=center, font=\scriptsize, minimum height=0.95cm},
+    fleche/.style={->, >=Stealth, thick, bleuUni},
+    poste/.style={draw=black!70, minimum width=0.62cm, minimum height=0.62cm, inner sep=0pt,
+                  font=\scriptsize},
+    jalon/.style={circle, fill=bleuUni, inner sep=1.6pt}
+}
 
 \begin{document}
 
@@ -9,55 +22,82 @@
     \titlepage
 \end{frame}
 
+\begin{frame}{Objectifs de la séance}
+    Ce dernier chapitre n'ajoute pas de technique : il {\blue assemble} celles des chapitres 1 à 15.
+
+    \medskip
+    À la fin de la séance, vous devriez pouvoir :
+    \begin{itemize}
+        \item situer chaque chapitre du cours dans le {\blue cycle de vie} d'une étude de simulation ;
+        \item suivre une étude complète, de la question posée à la recommandation, sur un système du fil rouge : une grappe de serveurs avec mise à l'échelle automatique ;
+        \item reconnaître les erreurs qui invalident une étude sans faire planter le programme ;
+        \item organiser votre projet de session : livrables, grille d'évaluation, échéances.
+    \end{itemize}
+
+    \mbox{}
+
+    Deux études de cas d'autres domaines (urgences hospitalières, vélos en libre-service) sont en matériel supplémentaire.
+\end{frame}
+
 \begin{frame}{Plan de la séance}
     \tableofcontents
 \end{frame}
 
-\section{Le cycle d'une étude de simulation}
+% ==============================================================================
+\section{Cycle d'une étude}
 
-\begin{frame}{Vue d'ensemble du cours}
-    \begin{columns}[T]
-        \begin{column}{0.48\textwidth}
-            \begin{block}{Modéliser et programmer (chap.\ 1--9)}
-                \begin{itemize}
-                    \item Monte-Carlo, événements discrets, coroutines.
-                    \item \texttt{ConcurrentSim.jl} : processus, \texttt{Resource} avec priorités, \texttt{Container}, \texttt{Store}, interruptions, abandons.
-                    \item Flux MRG32k3a (\texttt{RandomDataStreams.jl}), génération de variables, NHPP.
-                    \item Modèles d'entrée ; architecture et performance.
-                    \item Simulation continue et hybride : EDO, Gillespie, EDS, événements d'état.
-                \end{itemize}
-            \end{block}
-        \end{column}
-        \begin{column}{0.48\textwidth}
-            \begin{block}{Valider, analyser et décider (chap.\ 10--15)}
-                \begin{itemize}
-                    \item Vérification, validation, réalisme, tests automatisés.
-                    \item Analyse des sorties : réplications, réchauffement, lots.
-                    \item Réduction de variance, CRN.
-                    \item Comparaison, Rinott, plans $2^k$, optimisation (grille, SPSA).
-                \end{itemize}
-            \end{block}
-        \end{column}
-    \end{columns}
+\begin{frame}{Ce que le cours a construit}
+    \textbf{Modéliser et programmer} (chapitres 1 à 9)
+    \begin{itemize}
+        \item Monte-Carlo, événements discrets, processus concurrents (\texttt{ConcurrentSim.jl}) : ressources à priorités, conteneurs, interruptions, abandons.
+        \item Générateurs à flux multiples (MRG32k3a, \texttt{RandomDataStreams.jl}), lois non uniformes, processus de Poisson non homogènes, modèles d'entrée ajustés sur des données.
+        \item Architecture et performance d'un simulateur ; simulation continue et hybride.
+    \end{itemize}
+
+    \mbox{}
+
+    \textbf{Valider, analyser et décider} (chapitres 10 à 15)
+    \begin{itemize}
+        \item Vérification et validation, tests automatisés.
+        \item Analyse des sorties : réplications, réchauffement, moyennes par lots.
+        \item Réduction de variance, nombres aléatoires communs (CRN).
+        \item Comparaison de systèmes, plans $2^k$, optimisation par simulation.
+    \end{itemize}
 \end{frame}
 
-\begin{frame}{Cycle de vie d'une étude}
+\begin{frame}{Une étude de simulation, c'est plus qu'un modèle}
+    Une étude utile ne se résume ni à un modèle ni à une analyse statistique.
+
+    \mbox{}
+
+    C'est d'abord un {\blue logiciel}, qui doit être
+    \begin{itemize}
+        \item correct et vérifié ;
+        \item reproductible ;
+        \item maintenable.
+    \end{itemize}
+
+    \mbox{}
+
+    C'est ensuite une {\blue décision} : les résultats doivent la soutenir, {\red avec une incertitude chiffrée}.
+
+    \mbox{}
+
+    Le cycle de vie qui suit ordonne les étapes ; la vérification et la validation n'y sont pas une étape finale, mais des boucles de contrôle permanentes.
+\end{frame}
+
+\begin{frame}{Le cycle de vie d'une étude}
     \centering
-    \begin{tikzpicture}[
-        node distance=0.55cm and 1.0cm,
-        etape/.style={rectangle, rounded corners=3pt, draw=bleuUni, fill=bleuUni!10, thick,
-                      text width=3.4cm, align=center, font=\scriptsize\bfseries, minimum height=0.75cm},
-        fleche/.style={->, >=Stealth, thick, bleuUni}
-    ]
-        \node[etape] (e1) {1. Formulation \& indicateurs};
-        \node[etape, right=of e1] (e2) {2. Modèles d'entrée};
-        \node[etape, right=of e2] (e3) {3. Modèle conceptuel};
-        \node[etape, below=of e3] (e4) {4. Code, tests, dépôt git};
-        \node[etape, left=of e4] (e5) {5. Vérification \& validation};
-        \node[etape, left=of e5] (e6) {6. Sorties \& variance (CRN)};
-        \node[etape, below=of e6] (e7) {7. Comparaison \& plans $2^k$};
-        \node[etape, right=of e7] (e8) {8. Optimisation};
-        \node[etape, right=of e8] (e9) {9. Décision \& limites};
+    \begin{tikzpicture}[node distance=0.95cm and 0.9cm]
+        \node[etape] (e1) {\textbf{1. Formulation et indicateurs}};
+        \node[etape, right=of e1] (e2) {\textbf{2. Données et lois d'entrée}\\ (ch.\ 5 à 7)};
+        \node[etape, right=of e2] (e3) {\textbf{3. Modèle conceptuel}\\ (ch.\ 2 et 9)};
+        \node[etape, below=of e3] (e4) {\textbf{4. Architecture et code}\\ (ch.\ 3, 4 et 8)};
+        \node[etape, left=of e4] (e5) {\textbf{5. Vérification et validation}\\ (ch.\ 10)};
+        \node[etape, left=of e5] (e6) {\textbf{6. Sorties et variance}\\ (ch.\ 11 à 13)};
+        \node[etape, below=of e6] (e7) {\textbf{7. Comparaison, plans $2^k$}\\ (ch.\ 14)};
+        \node[etape, right=of e7] (e8) {\textbf{8. Optimisation}\\ (ch.\ 15)};
+        \node[etape, right=of e8] (e9) {\textbf{9. Décision et sensibilité}};
         \draw[fleche] (e1) -- (e2);
         \draw[fleche] (e2) -- (e3);
         \draw[fleche] (e3) -- (e4);
@@ -66,223 +106,889 @@
         \draw[fleche] (e6) -- (e7);
         \draw[fleche] (e7) -- (e8);
         \draw[fleche] (e8) -- (e9);
-        \draw[fleche, dashed, briqueChaine] (e5.north) to[bend left=22] node[above, font=\tiny] {Validation} (e3.south west);
-        \draw[fleche, dashed, briqueChaine] (e5.south) to[bend right=22] node[below, font=\tiny] {Vérification} (e4.south west);
+        \draw[fleche, dashed, briqueChaine] (e5.north) to[bend left=22]
+            node[midway, fill=white, inner sep=1.5pt, font=\scriptsize] {recalibrage} (e3.south west);
+        \draw[fleche, dashed, briqueChaine] (e5.south) to[bend right=22]
+            node[midway, fill=white, inner sep=1.5pt, font=\scriptsize] {correction des bogues} (e4.south west);
     \end{tikzpicture}
-    \vspace{0.2cm}
-    \begin{itemize}
-        \item Pas d'expérience (7--8) avant d'avoir \textbf{vérifié} et \textbf{validé} le simulateur (5).
-        \item Chaque résultat doit être régénéré par \textbf{une commande} : environnement figé, germes fixés.
-    \end{itemize}
+
+    \medskip
+    Aucune expérience (étapes 6 à 8) avant d'avoir {\red vérifié et validé} le simulateur (étape 5).
 \end{frame}
 
-\begin{frame}{Les pièges classiques}
+\begin{frame}{Les étapes : de la question au code}
     \begin{enumerate}
-        \item \textbf{Moyenne temporelle ou par client ?} La file moyenne est $\frac{1}{T}\int_0^T Q(t)\dd t$ (\texttt{Accumulate}), pas la moyenne de $Q$ aux arrivées.
-        \item \textbf{CRN cassés :} un générateur global partagé, ou des tirages faits à l'entrée en service, désynchronisent les configurations.
-        \item \textbf{Non-stationnarité ignorée :} remplacer $\lambda(t)$ par sa moyenne sous-estime la congestion au pic.
-        \item \textbf{Censure :} arrêter la simulation à l'horizon exclut les clients qui attendent encore, et biaise les attentes vers le bas.
-        \item \textbf{Moyenne seule :} suivre aussi quantiles et probabilités de dépassement (SLA).
-        \item \textbf{IC naïf :} \texttt{confint} sur des observations corrélées d'une même trajectoire sous-estime l'incertitude.
+        \item \textbf{Formulation et indicateurs.} Définir le périmètre, les décisions possibles $x \in \mathcal{X}$ et les indicateurs. Une moyenne ne suffit presque jamais : suivre aussi des {\blue quantiles} et des {\blue probabilités de dépassement} d'un seuil (le SLA d'un service web en est une).
+        \item \textbf{Données et modèles d'entrée.} Identifier les sources d'aléa indépendantes, ajuster des lois (\texttt{fit\_mle}, diagrammes Q-Q, tests d'adéquation), modéliser la non-stationnarité des arrivées par un processus de Poisson non homogène.
+        \item \textbf{Modèle conceptuel.} Choisir le paradigme (événements discrets, continu, hybride) et le niveau de détail. Un modèle trop fin coûte en calcul et en validation sans améliorer la décision ; un modèle fluide peut suffire pour un premier dimensionnement.
+        \item \textbf{Architecture logicielle.} Séparer paramètres immuables, état dynamique et collecteurs ; un flux par source d'aléa, un sous-flux par réplication ; tirages faits à l'arrivée des entités.
     \end{enumerate}
 \end{frame}
 
-\section{Étude de cas : grappe avec mise à l'échelle automatique}
+\begin{frame}{Les étapes : du code à la décision}
+    \begin{enumerate}
+        \setcounter{enumi}{4}
+        \item \textbf{Vérification et validation.} Tests unitaires, cas limites, loi de Little, comparaison à un modèle analytique ($M/M/c$) dans un cas particulier ; tests de régression statistiques exécutés par l'intégration continue ; confrontation aux mesures du système réel quand elles existent.
+        \item \textbf{Analyse des sorties et réduction de variance.} Horizon fini ou régime stationnaire, réchauffement, intervalles de confiance ; CRN pour toute comparaison.
+        \item \textbf{Comparaison et optimisation.} Intervalles appariés, Bonferroni, Rinott, plans $2^k$, grille avec CRN, SPSA.
+        \item \textbf{Décision.} Une recommandation chiffrée, avec ses incertitudes et ses {\blue limites} : hypothèses du modèle, sensibilité aux paramètres d'entrée.
+    \end{enumerate}
 
-\begin{frame}{Le problème}
+    \mbox{}
+
+    {\footnotesize La figure précédente sépare comparaison (7) et optimisation (8), d'où ses neuf cases.}
+\end{frame}
+
+\begin{frame}{Le logiciel fait partie de la méthode}
+    Chaque résultat du rapport doit pouvoir être {\red régénéré par une seule commande}.
+
+    \mbox{}
+
+    Cela suppose :
     \begin{itemize}
-        \item API à requêtes lourdes : service exponentiel de moyenne 2~s ; serveurs loués 0,50~\$/h.
-        \item Trafic non homogène sur 4~h, pic au milieu :
+        \item un dépôt git ;
+        \item un environnement figé : \texttt{Project.toml} \emph{et} \texttt{Manifest.toml} ;
+        \item des germes fixés, et des flux \texttt{RandomDataStreams.jl} attribués à chaque source d'aléa.
+    \end{itemize}
+
+    \mbox{}
+
+    Un résultat qu'on ne peut pas reproduire ne peut pas non plus être {\blue vérifié}.
+
+    \mbox{}
+
+    C'est pourquoi le projet est évalué autant sur le logiciel que sur l'analyse.
+\end{frame}
+
+\begin{frame}{Six erreurs qui ne font pas planter le programme}
+    \begin{enumerate}
+        \item \textbf{Moyenne temporelle ou par client ?} La longueur moyenne d'une file est
         \[
-            \lambda(t) = 1 + 5 \exp\!\Bigl(-\tfrac{1}{2}\bigl(\tfrac{t - 7200}{1800}\bigr)^2\Bigr) \ \text{requêtes/s}.
+            {\red \bar Q = \frac{1}{T}\int_0^T Q(t)\dd t}
         \]
-        Charge offerte : 2 serveurs hors pointe, 12 au sommet du pic.
-        \item Abandon après 15~s d'attente ; SLA : réponse en moins de 10~s ; 0,02~\$ par requête hors SLA ou abandonnée.
-    \end{itemize}
-    \begin{alertblock}{Question}
-        Grappe fixe dimensionnée pour le pic, ou autoscaler ? Avec quel réglage ?
-    \end{alertblock}
+        (collecteur \texttt{Accumulate}), et non la moyenne de $Q$ observée aux instants d'arrivée.
+        \item \textbf{CRN cassés.} Un générateur global partagé, ou des tirages faits à l'entrée en service, désynchronisent les configurations comparées (chapitre 13).
+        \item \textbf{Non-stationnarité ignorée.} Remplacer $\lambda(t)$ par sa moyenne sous-estime la congestion au pic (chapitre 6).
+    \end{enumerate}
 \end{frame}
 
-\begin{frame}{Choix de modélisation}
+\begin{frame}{Six erreurs qui ne font pas planter le programme (suite)}
+    \begin{enumerate}
+        \setcounter{enumi}{3}
+        \item \textbf{Censure.} Arrêter la simulation à l'horizon exclut les clients qui attendent encore : les attentes sont biaisées vers le bas.
+        \item \textbf{Moyenne seule.} Un temps de réponse moyen acceptable peut cacher une queue de distribution inacceptable : suivre aussi quantiles et probabilités de dépassement.
+        \item \textbf{Intervalle de confiance naïf.} Appliquer \texttt{confint} aux observations corrélées d'une même trajectoire sous-estime l'incertitude (chapitre 11) : utiliser des réplications ou des moyennes par lots.
+    \end{enumerate}
+
+    \mbox{}
+
+    Dans les six cas, le programme s'exécute et produit des nombres plausibles. Seules la méthode et les tests protègent contre ces erreurs.
+
+    \mbox{}
+
+    L'étude de cas qui suit les rencontre presque toutes.
+\end{frame}
+
+% ==============================================================================
+\section{Étude de cas : modèle}
+
+\begin{frame}{Étude de cas : une grappe d'API sous un pic de trafic}
+    Un service d'API traite des requêtes lourdes (génération de rapports).
     \begin{itemize}
-        \item \textbf{Arrivées :} amincissement ($\lambda_{\max} = 6$) ; durée tirée à l'arrivée sur son propre flux (CRN).
-        \item \textbf{Capacité variable :} \texttt{Resource(sim, 16)} ; un serveur désactivé est pris par un \textbf{bloqueur} de priorité $-1$ (servi avant les requêtes). Il attend la fin de la requête en cours : arrêt gracieux.
-        \item \textbf{Autoscaler :} toutes les 30~s, voulu $= \lceil n / \text{cible} \rceil$ borné à $[2, 16]$ ; démarrage en 60~s (déjà facturé) ; on retire un serveur à la fois.
-        \item \textbf{Abandons :} \texttt{req | timeout}, test \texttt{state(req) == ConcurrentSim.idle}, \texttt{cancel}.
-        \item \textbf{Collecteurs :} \texttt{Accumulate(sim, ...)} pour les serveurs facturés (serveurs-heures), \texttt{Tally} pour les temps de réponse.
-        \item \textbf{Pas de censure :} facturation arrêtée à l'horizon, mais les requêtes arrivées se terminent.
+        \item \textbf{Service :} durée exponentielle de moyenne 2~s.
+        \item \textbf{Serveurs :} loués à l'heure, 0,50~\$ par serveur-heure.
+        \item \textbf{Trafic :} processus de Poisson non homogène sur une fenêtre de 4~h, avec un pic au milieu.
+        \item \textbf{Abandon :} un client qui attend plus de 15~s renonce (délai d'expiration).
+        \item \textbf{Engagement de service (SLA) :} réponse en moins de 10~s.
+        \item \textbf{Pénalité :} 0,02~\$ par requête abandonnée ou servie hors délai.
+    \end{itemize}
+
+    \mbox{}
+
+    {\blue Question.} Vaut-il mieux louer une grappe fixe dimensionnée pour le pic, ou utiliser un \emph{autoscaler} qui ajoute et retire des serveurs selon la charge ? Et avec quel réglage ?
+\end{frame}
+
+\begin{frame}{Le trafic : de 2 à 12 serveurs de charge offerte}
+    \vspace{-2mm}
+    \[
+        {\red \lambda(t) = 1 + 5 \exp\!\Bigl( -\tfrac{1}{2}\bigl(\tfrac{t - 7200}{1800}\bigr)^2 \Bigr)\ \text{requêtes/s}}, \qquad t \in [0,\ 14\,400]\ \text{s}.
+    \]
+    \vspace{-4mm}
+    \begin{center}
+    \begin{tikzpicture}
+        \begin{axis}[
+            width=11.5cm, height=4.6cm,
+            xmin=0, xmax=4, ymin=0, ymax=15,
+            xlabel={temps (h)}, ylabel={serveurs},
+            xtick={0,1,2,3,4}, ytick={0,2,6,10,12,14},
+            tick label style={font=\scriptsize}, label style={font=\scriptsize},
+            axis lines=left, clip=false,
+        ]
+            \addplot[bleuUni, very thick, domain=0:4, samples=200]
+                {2*(1 + 5*exp(-0.5*((x-2)/0.5)^2))};
+            \addplot[briqueChaine, dashed, thick, domain=0:4, samples=2] {12};
+            \addplot[briqueChaine, dashed, thick, domain=0:4, samples=2] {14};
+            \node[font=\scriptsize, briqueChaine, anchor=west] at (axis cs:4.02,14) {grappe fixe, 14};
+            \node[font=\scriptsize, briqueChaine, anchor=west] at (axis cs:4.02,12) {grappe fixe, 12};
+            \node[font=\scriptsize, bleuUni, anchor=west] at (axis cs:2.55,7.6) {charge offerte $2\,\lambda(t)$};
+        \end{axis}
+    \end{tikzpicture}
+    \end{center}
+    \vspace{-3mm}
+    La {\blue charge offerte} $\lambda(t) \times 2$~s est le nombre moyen de serveurs occupés si personne n'attendait : 2 hors pointe, {\red 12 au sommet du pic}. Elle dépasse 10 serveurs pendant 40~minutes.
+\end{frame}
+
+\begin{frame}{Ce que l'on minimise}
+    Le coût d'une fenêtre de 4~h additionne la location et les pénalités :
+    \[
+        {\red \text{coût} = 0{,}50 \times (\text{serveurs-heures}) + 0{,}02 \times (\text{requêtes hors SLA ou abandonnées})}.
+    \]
+
+    Deux ordres de grandeur, avant toute simulation :
+    \begin{itemize}
+        \item Le nombre moyen de requêtes par fenêtre est
+        \[
+            \int_0^{14\,400} \lambda(t)\dd t \approx 14\,400 + 5 \times 1800\sqrt{2\pi} \approx 36\,958 .
+        \]
+        \item Une grappe fixe de $c$ serveurs coûte $0{,}50 \times 4 \times c = 2c$ dollars de location : 28~\$ pour 14 serveurs, 24~\$ pour 12.
+    \end{itemize}
+
+    \mbox{}
+
+    Un point de pénalité (1\,\% des requêtes) coûte donc environ $0{,}02 \times 370 \approx 7{,}40$~\$, soit près de 4 serveurs sur toute la fenêtre : l'arbitrage n'est pas évident.
+\end{frame}
+
+\begin{frame}[fragile]{Arrivées : amincissement, durée tirée à l'arrivée}
+    Candidats de taux $\lambda_{\max} = 6$ ; un candidat à l'instant $t$ est accepté avec probabilité $\lambda(t)/\lambda_{\max}$ (chapitre 6).
+\begin{lstlisting}
+@resumable function arrivees(sim::Simulation, grappe::Resource, ch::Charge, e::Etat, flux)
+    f_arr, f_srv = flux
+    lam_max = ch.lam_pic
+    while true
+        @yield timeout(sim, randexp(f_arr) / lam_max)
+        now(sim) > ch.horizon && break
+        # amincissement (thinning) ; duree tiree a l'arrivee, sur son flux (CRN)
+        u = rand(f_arr)
+        d = ch.service * randexp(f_srv)
+        if u <= lambda(now(sim), ch) / lam_max
+            @process requete(sim, grappe, d, ch, e)
+        end
+    end
+end
+\end{lstlisting}
+    La durée est tirée sur son propre flux, {\red pour chaque candidat}, accepté ou non : les politiques comparées voient les mêmes requêtes, avec les mêmes durées.
+\end{frame}
+
+\begin{frame}{Une grappe à capacité variable}
+    \texttt{ConcurrentSim.jl} ne permet pas de changer la capacité d'une \texttt{Resource}.
+
+    \mbox{}
+
+    On crée donc une ressource de capacité maximale $c_{\max} = 16$, et chaque serveur {\blue désactivé} est occupé par un processus « bloqueur ».
+
+    \begin{center}
+    \begin{tikzpicture}
+        \foreach \i in {1,...,16} {
+            \ifnum\i<5
+                \node[poste, fill=bleuUni!55] (p\i) at (0.7*\i,0) {R};
+            \else\ifnum\i<7
+                \node[poste, fill=white] (p\i) at (0.7*\i,0) {};
+            \else
+                \node[poste, fill=black!25] (p\i) at (0.7*\i,0) {B};
+            \fi\fi
+        }
+        \draw[thick] (0.39,0.45) -- node[above, font=\scriptsize] {6 serveurs actifs : 4 occupés (R), 2 libres} (4.51,0.45);
+        \draw[thick] (0.39,0.45) -- (0.39,0.38) (4.51,0.45) -- (4.51,0.38);
+        \draw[thick] (4.59,-0.45) -- node[below, font=\scriptsize] {10 serveurs désactivés, tenus par des bloqueurs (B)} (11.51,-0.45);
+        \draw[thick] (4.59,-0.45) -- (4.59,-0.38) (11.51,-0.45) -- (11.51,-0.38);
+    \end{tikzpicture}
+    \end{center}
+
+    \begin{itemize}
+        \item Le bloqueur demande un poste avec la priorité $-1$ : il passe {\red avant} les requêtes (priorité 0).
+        \item Il prend le prochain poste libre, sans interrompre de requête en cours : {\blue arrêt gracieux}.
+        \item Il rend le poste quand on réactive le serveur.
     \end{itemize}
 \end{frame}
 
-\begin{frame}[fragile]{Le bloqueur et l'autoscaler}
+\begin{frame}[fragile]{Le bloqueur}
 \begin{lstlisting}
 @resumable function bloqueur(sim::Simulation, grappe::Resource, reactiver::Event)
-    @yield request(grappe; priority = -1)   # avant les requetes (priorite 0)
+    @yield request(grappe; priority = -1)
     if state(reactiver) == ConcurrentSim.idle
-        @yield reactiver                     # jusqu'a la reactivation
+        @yield reactiver
     end
     @yield release(grappe)
 end
+\end{lstlisting}
 
+    \begin{itemize}
+        \item \texttt{reactiver} est un événement créé par celui qui désactive le serveur, et conservé dans \texttt{e.bloqueurs} ; le déclencher (\texttt{succeed}) réactive le serveur.
+        \item Le bloqueur peut attendre son poste longtemps, si tous les serveurs sont occupés. Si la réactivation est survenue entre-temps, il ne doit pas attendre un événement déjà déclenché : d'où le test \texttt{state(reactiver) == ConcurrentSim.idle}.
+        \item Aucune requête n'est interrompue : le serveur visé termine son service, puis le bloqueur, prioritaire, le prend avant la requête suivante.
+    \end{itemize}
+\end{frame}
+
+\begin{frame}[fragile]{Descendre et monter}
+\begin{lstlisting}
+function desactiver!(sim, grappe, e::Etat)
+    ev = Event(sim)
+    push!(e.bloqueurs, ev)
+    @process bloqueur(sim, grappe, ev)
+    e.actifs -= 1
+    update!(e.factures, e.actifs + e.en_demarrage)
+end
+
+@resumable function demarrer(sim::Simulation, e::Etat, delai::Float64)
+    e.en_demarrage += 1
+    update!(e.factures, e.actifs + e.en_demarrage)
+    @yield timeout(sim, delai)
+    e.en_demarrage -= 1
+    e.actifs += 1
+    succeed(pop!(e.bloqueurs))   # libere un poste de la grappe
+end
+\end{lstlisting}
+    Un serveur désactivé cesse d'être facturé tout de suite ; un serveur en démarrage est {\red facturé pendant les 60~s où il ne sert pas encore}. Le collecteur \texttt{e.factures} suit le nombre de serveurs facturés.
+\end{frame}
+
+\begin{frame}{L'autoscaler : une règle de suivi de cible}
+    Toutes les 30~s, l'autoscaler observe le nombre $n$ de requêtes présentes (en attente ou en service) et calcule
+    \[
+        {\red \text{voulu} = \min\bigl\{16,\ \max\{2,\ \lceil n / \text{cible} \rceil\}\bigr\}}.
+    \]
+    \vspace{-4mm}
+    \begin{itemize}
+        \item La {\blue cible} est le nombre de requêtes visé par serveur actif : faible, elle garde de la marge ; élevée, elle économise des serveurs.
+        \item \textbf{Monter :} s'il manque des serveurs, on les démarre tous aussitôt.
+        \item \textbf{Descendre :} s'il y en a trop, on en retire {\blue un seul}, et seulement si l'excédent dépasse un serveur (hystérésis).
+    \end{itemize}
+
+    \textbf{Exemple} avec cible $= 0{,}7$ et 10 serveurs actifs, aucun en démarrage :
+    \begin{center}
+    \small
+    \begin{tabular}{@{}cccl@{}}
+        \toprule
+        $n$ observé & $n / 0{,}7$ & voulu & décision \\
+        \midrule
+        9 & 12,86 & 13 & démarrer 3 serveurs (actifs dans 60~s) \\
+        6 & 8,57 & 9 & rien : $9 \not< 10 - 1$ \\
+        4 & 5,71 & 6 & désactiver 1 serveur \\
+        \bottomrule
+    \end{tabular}
+    \end{center}
+\end{frame}
+
+\begin{frame}[fragile]{L'autoscaler : le code}
+\begin{lstlisting}
 @resumable function autoscaler(sim::Simulation, grappe::Resource, e::Etat,
                                pol::Politique, horizon::Float64)
     while now(sim) < horizon
         @yield timeout(sim, pol.periode)
+        # Suivi de cible : nombre de serveurs voulu pour la charge observee
         voulu = clamp(ceil(Int, e.n_sys / pol.cible), pol.c_min, pol.c_max)
-        for _ in 1:(voulu - e.actifs - e.en_demarrage)   # monter tout de suite
+        for _ in 1:(voulu - e.actifs - e.en_demarrage)   # monter : tout de suite
             @process demarrer(sim, e, pol.demarrage)
         end
-        if voulu < e.actifs - 1                         # descendre un a la fois
+        if voulu < e.actifs - 1                         # descendre : un a la fois
             desactiver!(sim, grappe, e)
         end
     end
 end
 \end{lstlisting}
+    \begin{itemize}
+        \item Les serveurs en démarrage comptent : sinon on en relancerait à chaque période.
+        \item L'autoscaler ne consomme {\red aucun nombre aléatoire} : il ne peut pas désynchroniser les flux.
+    \end{itemize}
 \end{frame}
+
+\begin{frame}[fragile]{Une requête : le motif d'abandon du chapitre 3}
+\begin{lstlisting}
+@resumable function requete(sim::Simulation, grappe::Resource, duree::Float64,
+                            ch::Charge, e::Etat)
+    t0 = now(sim)
+    e.n_sys += 1
+    req = request(grappe)
+    @yield req | timeout(sim, ch.patience)
+    if state(req) == ConcurrentSim.idle      # delai expire : le client abandonne
+        cancel(grappe, req)
+        e.abandons += 1
+        e.hors_sla += 1
+    else
+        @yield timeout(sim, duree)
+        @yield release(grappe)
+        r = now(sim) - t0
+        add!(e.reponse, r)
+        e.servies += 1
+        e.hors_sla += r > ch.sla
+    end
+    e.n_sys -= 1
+end
+\end{lstlisting}
+\end{frame}
+
+\begin{frame}[fragile]{Mesurer sans censurer}
+    La fin de \texttt{simuler\_grappe} sépare deux horizons :
+\begin{lstlisting}
+    run(sim, ch.horizon)
+    # On cesse de facturer a l'horizon, mais on laisse les requetes deja arrivees
+    # se terminer pour ne pas censurer leurs temps de reponse.
+    heures_serveur = integral(e.factures) / 3600
+    run(sim)
+    n = e.servies + e.abandons
+    return (heures = heures_serveur, frac_hors_sla = e.hors_sla / n,
+            abandons = e.abandons / n, reponse = mean(e.reponse), n = n)
+end
+
+cout(res; prix = 0.5, penalite = 0.02) = prix * res.heures + penalite * res.frac_hors_sla * res.n
+\end{lstlisting}
+    \begin{itemize}
+        \item \texttt{e.factures} : \texttt{Accumulate} lié à l'horloge (serveurs-secondes) ; \texttt{e.reponse} : \texttt{Tally}.
+        \item Le second \texttt{run(sim)} vide le système : {\blue toutes} les requêtes arrivées sont comptées.
+    \end{itemize}
+\end{frame}
+
+% ==============================================================================
+\section{Vérification}
 
 \begin{frame}{Vérifier avant d'expérimenter}
-    \begin{block}{Cas connu : $M/M/10$}
-        Charge constante $\lambda = 4$/s, 10 serveurs fixes (6 bloqueurs au départ), clients patients :
-        \begin{itemize}
-            \item simulé (10 réplications de 20\,000~s) : $2{,}413 \pm 0{,}032$~s ;
-            \item théorique (Erlang C) : $2{,}409$~s.
-        \end{itemize}
-    \end{block}
+    Le simulateur complet n'a pas de solution analytique. Mais un {\blue cas particulier} en a une.
+
+    \mbox{}
+
+    On neutralise tout ce qui sort du cadre markovien classique :
     \begin{itemize}
-        \item Ce test exerce les bloqueurs, l'amincissement et les collecteurs : il entre dans la suite de tests du projet (\texttt{test/runtests.jl}) et dans l'intégration continue.
-        \item Autres tests : loi de Little sur une fenêtre complète, conservation (servies + abandons = arrivées), cas déterministes.
+        \item charge constante : $\lambda(t) = 4$ requêtes/s ;
+        \item grappe statique de 10 serveurs (pas d'autoscaler) ;
+        \item clients infiniment patients (pas d'abandon).
+    \end{itemize}
+
+    \mbox{}
+
+    Il reste une file {\red $M/M/10$} avec $\lambda = 4$ et $\mu = 1/2$ par seconde, de charge
+    \[
+        \rho = \frac{\lambda}{c\,\mu} = \frac{4}{10 \times 0{,}5} = 0{,}8 .
+    \]
+
+    Son temps de réponse moyen se calcule par la formule d'Erlang~C (chapitre 10).
+\end{frame}
+
+\begin{frame}{Le calcul de référence : Erlang C}
+    Avec $a = \lambda/\mu = 8$ et $c = 10$, la probabilité qu'une requête doive attendre est
+    \[
+        {\red C(c, a) = \frac{\dfrac{a^c}{c!}\,\dfrac{1}{1-\rho}}{\displaystyle\sum_{k=0}^{c-1} \frac{a^k}{k!} + \frac{a^c}{c!}\,\frac{1}{1-\rho}}} \approx 0{,}409 .
+    \]
+
+    L'attente moyenne en file et le temps de réponse moyen s'en déduisent :
+    \[
+        W_q = \frac{C(c,a)}{c\,\mu - \lambda} = \frac{0{,}409}{5 - 4} = 0{,}409\ \text{s},
+        \qquad
+        {\red W = W_q + \frac{1}{\mu} \approx 2{,}409\ \text{s}} .
+    \]
+
+    Quatre requêtes sur dix attendent, mais peu de temps : l'attente n'ajoute que 20\,\% à la durée de service.
+\end{frame}
+
+\begin{frame}{Le résultat du test}
+    Sur 10 réplications de $20\,000$~s, le simulateur donne
+    \[
+        {\red \bar W = 2{,}413 \pm 0{,}032\ \text{s}} \qquad \text{pour une valeur théorique de } 2{,}409\ \text{s}.
+    \]
+
+    \begin{center}
+    \begin{tikzpicture}[x=60cm]
+        \draw[->, thick] (2.37,0) -- (2.455,0) node[right, font=\scriptsize] {$W$ (s)};
+        \foreach \x in {2.38,2.40,2.42,2.44}
+            \draw (\x,0.07) -- (\x,-0.07) node[below, font=\scriptsize] {\pgfmathprintnumber[use comma, fixed, precision=2, zerofill]{\x}};
+        \draw[bleuUni, very thick, |-|] (2.381,0.45) -- (2.445,0.45);
+        \fill[bleuUni] (2.413,0.45) circle (2pt) node[above, font=\scriptsize] {simulé};
+        \draw[briqueChaine, thick, dashed] (2.409,-0.07) -- (2.409,0.95) node[above, font=\scriptsize] {Erlang C};
+    \end{tikzpicture}
+    \end{center}
+
+    L'intervalle à 95\,\% contient la valeur théorique : le test passe.
+
+    \mbox{}
+
+    Ce test n'est pas un test jouet. Il exerce
+    \begin{itemize}
+        \item les {\blue bloqueurs} : 6 des 16 postes sont désactivés au départ ;
+        \item les arrivées par amincissement et les collecteurs.
     \end{itemize}
 \end{frame}
 
-\begin{frame}{Résultats ($R = 20$ fenêtres, CRN)}
-    \begin{table}
-        \centering
-        \begin{tabular}{@{}lcccc@{}}
-            \toprule
-            Politique & Serveurs-h & Hors SLA & Abandons & Coût (\$) \\
-            \midrule
-            Statique, 14 & 56,0 & 0,74\,\% & 0,000\,\% & $33{,}45 \pm 0{,}19$ \\
-            Statique, 12 & 48,0 & 4,80\,\% & 0,051\,\% & $59{,}49 \pm 10{,}61$ \\
-            Auto, cible 0,6 & 42,5 & 0,75\,\% & 0,000\,\% & $26{,}84 \pm 0{,}34$ \\
-            Auto, cible 0,7 & 40,5 & 0,84\,\% & 0,001\,\% & $\mathbf{26{,}45 \pm 0{,}41}$ \\
-            Auto, cible 0,8 & 38,6 & 1,06\,\% & 0,013\,\% & $27{,}13 \pm 0{,}86$ \\
-            Auto, cible 0,9 & 37,1 & 1,23\,\% & 0,018\,\% & $27{,}66 \pm 1{,}59$ \\
-            \bottomrule
-        \end{tabular}
-    \end{table}
+\begin{frame}{Des tests qui restent dans le dépôt}
+    Le test $M/M/10$ entre dans la suite de tests (\texttt{test/runtests.jl}), exécutée par l'intégration continue à chaque poussée.
+
+    \mbox{}
+
+    D'autres vérifications, peu coûteuses, s'y ajoutent :
     \begin{itemize}
-        \item 12 serveurs fixes = charge de pointe : la file explose au pic.
-        \item Autoscaler : environ $-30\,\%$ de serveurs-heures, même qualité ; cible 0,8 $-$ statique 14 $= -6{,}32 \pm 0{,}86$~\$.
-        \item Cible 0,7 $-$ cible 0,8 $= -0{,}68 \pm 0{,}69$~\$ : non tranché ; corrélation CRN de 0,5 à 0,6 seulement (décisions différentes). Prochaine étape : Rinott ou grille sur la cible.
+        \item \textbf{Conservation :} requêtes servies $+$ abandons $=$ requêtes arrivées.
+        \item \textbf{Loi de Little sur une fenêtre complète :} le système part vide et finit vide, donc
+        \[
+            {\red \int_0^{\infty} n(t)\dd t = \sum_{i=1}^{N} (\text{temps de séjour de la requête } i)},
+        \]
+        abandons compris. C'est une identité exacte, trajectoire par trajectoire.
+        \item \textbf{Cas déterministes}, dont on connaît la trajectoire à la main.
+    \end{itemize}
+
+    \mbox{}
+
+    Ces tests relèvent de la {\blue vérification} (le code fait ce que dit le modèle), non de la validation (le modèle ressemble au système réel).
+\end{frame}
+
+% ==============================================================================
+\section{Résultats et décision}
+
+\begin{frame}[fragile]{Le protocole : six politiques, les mêmes requêtes}
+    On compare 2 grappes fixes et 4 réglages de l'autoscaler sur $R = 20$ fenêtres, avec CRN : la réplication $r$ de chaque politique rejoue {\red les mêmes requêtes}.
+\begin{lstlisting}
+flux = Tuple(next_stream!(MRG32k3aGen(germe), 2))    # arrivees, durees de service
+couts = zeros(R, length(politiques))
+for r in 1:R
+    for (k, pol) in enumerate(politiques)
+        couts[r, k] = cout(simuler_grappe(pol, flux))
+        foreach(reset_substream!, flux)   # la politique suivante rejoue la fenetre r
+    end
+    foreach(next_substream!, flux)        # fenetre suivante
+end
+\end{lstlisting}
+    \begin{itemize}
+        \item Un sous-flux par fenêtre : \texttt{reset\_substream!} revient au début de la fenêtre $r$, \texttt{next\_substream!} passe à la suivante (chapitre 13).
+        \item Les politiques : \texttt{Politique(c\_init = 14, statique = true)}, \texttt{Politique(cible = 0.7)}, etc.
     \end{itemize}
 \end{frame}
 
-\section{Projet de session et travaux pratiques}
+\begin{frame}{Les résultats}
+    \begin{center}
+    \begin{tabular}{@{}lcccc@{}}
+        \toprule
+        Politique & Serveurs-heures & Hors SLA & Abandons & Coût (\$) \\
+        \midrule
+        Statique, 14 serveurs & 56,0 & 0,74\,\% & 0,000\,\% & $33{,}45 \pm 0{,}19$ \\
+        Statique, 12 serveurs & 48,0 & 4,80\,\% & 0,051\,\% & $59{,}49 \pm 10{,}61$ \\
+        Autoscaler, cible 0,6 & 42,5 & 0,75\,\% & 0,000\,\% & $26{,}84 \pm 0{,}34$ \\
+        Autoscaler, cible 0,7 & 40,5 & 0,84\,\% & 0,001\,\% & ${\red 26{,}45 \pm 0{,}41}$ \\
+        Autoscaler, cible 0,8 & 38,6 & 1,06\,\% & 0,013\,\% & $27{,}13 \pm 0{,}86$ \\
+        Autoscaler, cible 0,9 & 37,1 & 1,23\,\% & 0,018\,\% & $27{,}66 \pm 1{,}59$ \\
+        \bottomrule
+    \end{tabular}
+    \end{center}
 
-\begin{frame}{Projet de session (équipes de 2 ou 3)}
-    \textbf{Système :} de préférence informatique (microservices, ordonnanceur de grappe, routeur, stockage répliqué, cache de contenu) ; autres domaines avec accord.
-    \begin{block}{Livrables}
-        \begin{enumerate}
-            \item \textbf{Dépôt git} : module Julia structuré ; \texttt{Project.toml} \emph{et} \texttt{Manifest.toml} ; tests (\texttt{Pkg.test()}) dont un test statistique contre un modèle analytique ; intégration continue ; script unique qui régénère figures et tableaux ; \texttt{README}.
-            \item \textbf{Rapport} de 12 à 15 pages.
-            \item \textbf{Présentation} de 10 à 15 minutes avec démonstration (jeudi de la semaine 14) ; rapport et code une semaine après.
-        \end{enumerate}
-    \end{block}
+    {\footnotesize $R = 20$ fenêtres, CRN ; demi-largeur de l'intervalle à 95\,\% sur le coût. « Hors SLA » compte les requêtes servies en plus de 10~s et les abandons.}
+
+    \mbox{}
+
+    Trois lectures : le coût se décompose ; la grappe « juste suffisante » est la pire ; les réglages de l'autoscaler se distinguent mal.
 \end{frame}
 
-\begin{frame}{Grille d'évaluation du projet}
-    \begin{table}
-        \centering
-        \footnotesize
-        \begin{tabular}{@{}lc@{}}
-            \toprule
-            \textbf{Rubrique} & \textbf{Points} \\
-            \midrule
-            1. Formulation et modèles d'entrée (NHPP ou loi ajustée sur données) & 10 \\
-            2. Modèle et architecture (\texttt{ConcurrentSim.jl}, flux par source, performance) & 20 \\
-            3. Génie logiciel et reproductibilité (git, Manifest, tests, CI, une commande) & 20 \\
-            4. Vérification et validation (cas limites, Little, analytique, tests statistiques) & 15 \\
-            5. Analyse des sorties et réduction de variance (CRN + une autre technique) & 15 \\
-            6. Comparaison et optimisation (IC appariés, Rinott, plan $2^k$, grille ou SPSA) & 15 \\
-            7. Communication (rapport, figures, présentation, limites) & 5 \\
-            \bottomrule
-        \end{tabular}
-    \end{table}
-\end{frame}
-
-\begin{frame}{Les trois travaux pratiques (équipes de 2 ou 3)}
+\begin{frame}{Lecture 1 : location contre pénalités}
+    \begin{center}
+    \begin{tikzpicture}
+        \begin{axis}[
+            xbar stacked, width=11cm, height=4.4cm, bar width=6pt,
+            xmin=0, xmax=62, xlabel={coût moyen par fenêtre (\$)},
+            symbolic y coords={a9,a8,a7,a6,s12,s14}, ytick=data,
+            yticklabels={Autoscaler 0{,}9, Autoscaler 0{,}8, Autoscaler 0{,}7, Autoscaler 0{,}6, Statique 12, Statique 14},
+            tick label style={font=\scriptsize}, label style={font=\scriptsize},
+            legend style={font=\scriptsize, at={(0.97,0.95)}, anchor=north east, draw=none},
+            axis lines=left, enlarge y limits=0.12, reverse legend,
+        ]
+            \addplot[fill=bleuUni!70, draw=bleuUni] coordinates
+                {(18.55,a9) (19.30,a8) (20.25,a7) (21.25,a6) (24.00,s12) (28.00,s14)};
+            \addplot[fill=briqueChaine!55, draw=briqueChaine] coordinates
+                {(9.11,a9) (7.83,a8) (6.20,a7) (5.59,a6) (35.49,s12) (5.45,s14)};
+            \legend{location, pénalités}
+        \end{axis}
+    \end{tikzpicture}
+    \end{center}
+    \vspace{-3mm}
     \begin{itemize}
-        \item \textbf{TP 1 : chapitres 1--4, remise en semaine 5}
-        \begin{itemize}
-            \item Monte-Carlo (stockage répliqué 2 sur 3), serveur web avec file finie et délais d'expiration, pannes (\texttt{interrupt}) et priorités.
-        \end{itemize}
-        \item \textbf{TP 2 : chapitres 5--10, remise en semaine 11}
-        \begin{itemize}
-            \item Flux MRG32k3a, ajustement de lois sur un journal d'accès (\texttt{HypothesisTests.jl}), amincissement, architecture avec \texttt{SimCollectors.jl}, tests et intégration continue, profilage, modèle fluide contre simulateur.
-        \end{itemize}
-        \item \textbf{TP 3 : chapitres 11--13, remise en semaine 14}
-        \begin{itemize}
-            \item Welch et moyennes par lots, variables antithétiques et de contrôle, comparaison de deux politiques par IC apparié avec CRN. Bonferroni, Rinott et plans $2^k$ : dans le projet.
-        \end{itemize}
+        \item Location $= 0{,}50 \times$ serveurs-heures ; pénalités $=$ coût $-$ location.
+        \item Les pénalités ont un {\blue plancher} : une requête dont le service seul dépasse 10~s est hors SLA, avec probabilité $e^{-10/2} \approx 0{,}67\,\%$, soit $0{,}02 \times 0{,}0067 \times 36\,958 \approx {\red 4{,}98~\$}$ par fenêtre.
     \end{itemize}
 \end{frame}
 
-\begin{frame}{Conclusion du cours}
-    \begin{block}{Trois piliers}
-        \begin{enumerate}
-            \item \textbf{Un logiciel correct et reproductible :} modèle \texttt{ConcurrentSim.jl} lisible, un flux par source d'aléa, tests automatisés, environnement figé.
-            \item \textbf{De la rigueur statistique :} jamais d'estimation sans intervalle de confiance ; CRN et réduction de variance pour obtenir des intervalles utiles.
-            \item \textbf{Des décisions argumentées :} comparaison, sélection, plans d'expériences et optimisation, avec leurs limites.
-        \end{enumerate}
-    \end{block}
-    \centering
-    \vspace{0.2cm}
-    \textbf{\textcolor{bleuUni}{Bon succès dans vos projets !}}
+\begin{frame}{Lecture 2 : la grappe « juste suffisante » est la pire}
+    \textbf{Statique, 12 serveurs.} La capacité égale la charge offerte au sommet du pic.
+    \begin{itemize}
+        \item Au sommet, $\rho \approx 1$ : la file explose, 4,80\,\% des requêtes sont hors SLA.
+        \item Les pénalités (35,49~\$) dépassent la location (24~\$).
+        \item La demi-largeur de 10,61~\$ traduit une forte variabilité d'une fenêtre à l'autre.
+    \end{itemize}
+
+    \medskip
+
+    \textbf{Statique, 14 serveurs.} Deux serveurs de marge suffisent : les pénalités (5,45~\$) sont presque au plancher de 4,98~\$. Mais on paie 14 serveurs pendant 4~h pour un pic de 40~minutes.
+
+    \mbox{}
+
+    \textbf{Autoscaler.} Qualité comparable à la grappe de 14, avec {\red 24 à 34\,\% de serveurs-heures en moins} selon la cible (de 42,5 à 37,1 contre 56,0).
+
+    \mbox{}
+
+    {\blue Dimensionner pour la charge moyenne au pic, c'est oublier la variabilité.}
 \end{frame}
 
+\begin{frame}{Une fenêtre vue de près}
+    \begin{center}
+    \begin{tikzpicture}
+        \begin{axis}[
+            width=13cm, height=5.6cm,
+            xmin=0, xmax=4, ymin=0, ymax=17,
+            xlabel={temps (h)}, ylabel={serveurs},
+            xtick={0,1,2,3,4}, ytick={0,2,4,8,12,16},
+            tick label style={font=\scriptsize}, label style={font=\scriptsize},
+            legend style={font=\scriptsize, at={(0.02,0.97)}, anchor=north west, draw=none, fill=none},
+            axis lines=left,
+        ]
+            \addplot[briqueChaine, thick, const plot] coordinates {
+%%TRAJ%%
+            };
+            \addplot[bleuUni, very thick, domain=0:4, samples=200]
+                {2*(1 + 5*exp(-0.5*((x-2)/0.5)^2))};
+            \legend{serveurs facturés (une réplication), charge offerte $2\,\lambda(t)$}
+        \end{axis}
+    \end{tikzpicture}
+    \end{center}
+    \vspace{-3mm}
+    Autoscaler, cible 0,7, une fenêtre simulée (relevé toutes les minutes). La capacité {\blue suit} la charge avec une marge, et redescend un serveur à la fois : c'est l'aire sous la courbe rouge que l'on paie.
+\end{frame}
+
+\begin{frame}{Lecture 3 : les différences appariées}
+    Avec CRN, on compare deux politiques par les différences $D_r = C_r^{(A)} - C_r^{(B)}$, fenêtre par fenêtre :
+    \[
+        {\red \bar D \pm t_{R-1,\,0{,}975}\, \frac{S_D}{\sqrt{R}}}, \qquad t_{19,\,0{,}975} = 2{,}093 .
+    \]
+    \vspace{-5mm}
+    \begin{center}
+    \begin{tikzpicture}[x=1.25cm]
+        \draw[->, thick] (-7.8,0) -- (1.2,0) node[right, font=\scriptsize] {\$ par fenêtre};
+        \foreach \x in {-7,-6,-5,-4,-3,-2,-1,0,1}
+            \draw (\x,0.07) -- (\x,-0.07) node[below, font=\scriptsize] {$\x$};
+        \draw[briqueChaine, dashed, thick] (0,-0.07) -- (0,1.45);
+        \draw[bleuUni, very thick, |-|] (-7.18,1.0) -- (-5.46,1.0);
+        \fill[bleuUni] (-6.32,1.0) circle (2pt);
+        \node[font=\scriptsize, anchor=west] at (-5.3,1.0) {cible 0,8 $-$ statique 14 : $-6{,}32 \pm 0{,}86$};
+        \draw[bleuUni, very thick, |-|] (-1.37,0.45) -- (0.01,0.45);
+        \fill[bleuUni] (-0.68,0.45) circle (2pt);
+        \node[font=\scriptsize, anchor=east] at (-1.55,0.45) {cible 0,7 $-$ cible 0,8 : $-0{,}68 \pm 0{,}69$};
+    \end{tikzpicture}
+    \end{center}
+    \vspace{-2mm}
+    \begin{itemize}
+        \item L'autoscaler bat la grappe fixe de 14 serveurs : l'intervalle est loin de zéro.
+        \item Entre les cibles 0,7 et 0,8, l'intervalle $[-1{,}37 ;\ 0{,}01]$ contient zéro : {\red non tranché}.
+        \item La corrélation induite par les CRN n'est que de 0,5 à 0,6 : les politiques prennent des décisions différentes, ce qui désynchronise les trajectoires. Avec des échantillons indépendants, la demi-largeur serait d'environ $\sqrt{0{,}41^2 + 0{,}86^2} \approx 0{,}95$.
+    \end{itemize}
+\end{frame}
+
+\begin{frame}{Décision, limites et suite}
+    \textbf{Recommandation.} Un autoscaler plutôt qu'une grappe fixe : environ 6~\$ de moins par fenêtre, à qualité de service comparable. Le réglage de la cible entre 0,6 et 0,8 n'est pas encore départagé.
+
+    \mbox{}
+
+    \textbf{Pour choisir la cible :} procédure de Rinott, ou recherche sur grille avec CRN et davantage de réplications (chapitres 14 et 15).
+
+    \mbox{}
+
+    \textbf{Limites du modèle.}
+    \begin{itemize}
+        \item Services exponentiels, indépendants de la charge.
+        \item Démarrage d'un serveur de durée fixe.
+        \item Pic de forme connue.
+    \end{itemize}
+
+    \mbox{}
+
+    Avant une mise en production, une {\blue analyse de sensibilité} sur la hauteur du pic et le délai de démarrage est indispensable : un pic plus raide pénalise davantage l'autoscaler, qui réagit avec retard.
+\end{frame}
+
+% ==============================================================================
+\section{Projet et évaluation}
+
+\begin{frame}{Le projet de session}
+    En équipe de 2 ou 3, vous appliquez {\blue toute la démarche} à un système réaliste. Le projet compte pour 25\,\% de la note finale.
+
+    \mbox{}
+
+    Le système est de préférence informatique :
+    \begin{itemize}
+        \item grappe ou microservices avec mise à l'échelle ;
+        \item ordonnanceur de tâches d'une grappe de calcul ;
+        \item routeur avec tampon fini et pertes de paquets ;
+        \item système de stockage répliqué avec pannes de disques ;
+        \item réseau de diffusion de contenu avec caches.
+    \end{itemize}
+
+    \mbox{}
+
+    D'autres domaines (logistique, santé, transport) sont acceptés avec l'accord de l'enseignant.
+
+    \mbox{}
+
+    Trois livrables : un {\red dépôt git}, un {\red rapport}, une {\red présentation orale}.
+\end{frame}
+
+\begin{frame}{Livrable 1 : le dépôt git}
+    Sur GitHub ou GitLab, avec un historique de commits {\blue réparti entre les membres} de l'équipe. Il contient :
+    \begin{itemize}
+        \item un paquet ou module Julia structuré : paramètres, état, processus, collecteurs ;
+        \item \texttt{Project.toml} \emph{et} \texttt{Manifest.toml} versionnés, pour figer l'environnement ;
+        \item une suite de tests (\texttt{test/runtests.jl}, exécutée par \texttt{Pkg.test()}) : tests unitaires, cas limites déterministes, et {\red au moins un test de validation statistique contre un modèle analytique} ;
+        \item un fichier d'intégration continue (GitHub Actions ou équivalent) qui exécute les tests à chaque poussée ;
+        \item un script unique (\texttt{julia --project scripts/experiences.jl}) qui régénère toutes les figures et tous les tableaux du rapport, avec des germes fixés ;
+        \item un \texttt{README} : comment installer, tester et reproduire.
+    \end{itemize}
+\end{frame}
+
+\begin{frame}{Livrables 2 et 3, et échéances}
+    \begin{itemize}
+        \item \textbf{Rapport} de 12 à 15 pages (\LaTeX{} recommandé).
+        \item \textbf{Présentation orale} de 10 à 15 minutes, avec démonstration.
+    \end{itemize}
+
+    \begin{center}
+    \begin{tikzpicture}
+        \draw[->, thick] (-0.6,0) -- (12.6,0);
+        \foreach \s/\haut/\bas in {
+            0/{TP 1}/{sem.\ 5},
+            2/{\textbf{proposition}}/{sem.\ 6},
+            4.2/{intra}/{23 févr.},
+            6.4/{TP 2}/{sem.\ 11},
+            9.2/{TP 3, \textbf{présentation}}/{15 avril (sem.\ 14)},
+            11.6/{\textbf{rapport, code}}/{23 avril}} {
+            \node[jalon] at (\s,0) {};
+            \node[above=3pt, font=\scriptsize] at (\s,0) {\haut};
+            \node[below=3pt, font=\scriptsize] at (\s,0) {\bas};
+        }
+    \end{tikzpicture}
+    \end{center}
+
+    \begin{itemize}
+        \item La présentation a lieu le jeudi de la semaine 14, pendant la séance de travaux pratiques.
+        \item Le rapport et le code sont remis au plus tard le 23~avril.
+    \end{itemize}
+
+    \mbox{}
+
+    Rappel de l'évaluation : travaux pratiques 25\,\%, projet 25\,\%, intra 20\,\%, final 30\,\%. L'examen final porte sur les chapitres 1 à 14, et sur le chapitre 15 pour ce qui en a été vu en classe.
+\end{frame}
+
+\begin{frame}{Grille d'évaluation du projet (sur 100 points)}
+    \footnotesize
+    \begin{center}
+    \begin{tabularx}{\textwidth}{@{}l>{\raggedright\arraybackslash}Xc@{}}
+        \toprule
+        \textbf{Rubrique} & \textbf{Critères} & \textbf{Points} \\
+        \midrule
+        1. Formulation et entrées & indicateurs clairs ; au moins un NHPP ou une loi ajustée sur des données & 10 \\
+        2. Modèle et architecture & \texttt{ConcurrentSim.jl} idiomatique ; paramètres, état, collecteurs séparés ; un flux par source ; types stables & 20 \\
+        3. Génie logiciel & dépôt propre et partagé ; environnement figé ; tests en intégration continue ; une commande & 20 \\
+        4. Vérification et validation & cas limites, loi de Little, comparaison analytique, tests de régression statistiques & 15 \\
+        5. Sorties et variance & régime, intervalles de confiance, gain chiffré des CRN et d'au moins une autre technique & 15 \\
+        6. Comparaison et optimisation & IC appariés, Bonferroni ou Rinott ; plan $2^k$ ou optimisation (grille, SPSA) & 15 \\
+        7. Communication & rapport, figures, présentation ; recommandation et limites explicites & 5 \\
+        \bottomrule
+    \end{tabularx}
+    \end{center}
+    \vspace{-2mm}
+    Le code et sa reproductibilité (rubriques 2 et 3) pèsent {\red 40 points}, presque autant que l'analyse statistique (rubriques 4 à 6, 45 points).
+\end{frame}
+
+\begin{frame}{Les trois travaux pratiques}
+    En équipe de 2 ou 3 ; chaque remise comprend un dépôt git (code, tests, \texttt{Project.toml}) et un court rapport d'analyse.
+
+    \medskip
+
+    \textbf{TP 1} (chapitres 1 à 4, semaine 5) : processus, ressources et nombres aléatoires.
+    \begin{itemize}
+        \item Monte-Carlo sur un stockage répliqué « 2 sur 3 » ; serveur web à file finie avec abandons ; pannes (\texttt{interrupt}) et requêtes prioritaires.
+    \end{itemize}
+
+    \textbf{TP 2} (chapitres 5 à 10, semaine 11) : générateurs, entrées, architecture, vérification.
+    \begin{itemize}
+        \item Flux MRG32k3a ; ajustement de lois sur un journal d'accès, arrivées par amincissement ; tests et intégration continue, profilage ; modèle fluide contre simulateur.
+    \end{itemize}
+
+    \textbf{TP 3} (chapitres 11 à 13, semaine 14) : sorties, variance, comparaison.
+    \begin{itemize}
+        \item Welch et moyennes par lots ; variables antithétiques et de contrôle ; deux politiques comparées par intervalle apparié, avec et sans CRN.
+        \item Plus de deux configurations (Bonferroni, Rinott, plans $2^k$) : réservé au projet.
+    \end{itemize}
+\end{frame}
+
+\begin{frame}{Trois exercices de synthèse sur la grappe}
+    \textbf{Loi de Little.} Ajoutez un \texttt{Accumulate} du nombre de requêtes présentes $n(t)$. Quelle relation lie son intégrale, le nombre de requêtes et leur temps de séjour moyen ? Faites-en un test automatisé.
+
+    \mbox{}
+
+    \textbf{Synchronisation des CRN.} La durée de service est tirée pour chaque candidat, même rejeté par l'amincissement. Pourquoi cela ne change-t-il rien à la loi du modèle ? Que deviendrait la corrélation entre deux politiques si la durée était tirée à l'obtention d'un serveur ?
+
+    \mbox{}
+
+    \textbf{Régler l'autoscaler.} On veut choisir la cible dans $[0{,}5 ;\ 1{,}0]$ et le délai entre deux décisions dans $[10,\ 120]$~s. Proposez un plan $2^2$ avec point central. La réponse est-elle continue en la cible sur un scénario fixé ? Qu'en déduire pour SPSA, comparé à une grille ?
+
+    \medskip
+
+    {\footnotesize Énoncés complets dans les notes, chapitre 16.}
+\end{frame}
+
+\begin{frame}{À retenir}
+    \begin{itemize}
+        \item Une étude de simulation est un {\blue cycle} : formulation, entrées, modèle, code, vérification et validation, analyse, comparaison, décision.
+        \item {\red Vérifier avant d'expérimenter} : un cas particulier à solution connue ($M/M/c$), la loi de Little, la conservation, dans une suite de tests automatisée.
+        \item Un flux par source d'aléa, un sous-flux par réplication, des tirages faits à l'arrivée : c'est ce qui rend les CRN possibles.
+        \item Jamais d'estimation sans intervalle de confiance ; pour comparer, des {\blue différences appariées}.
+        \item Une différence non significative est un résultat : elle dit qu'il faut d'autres réplications ou une autre procédure, pas qu'il faut choisir quand même.
+        \item Une recommandation s'accompagne de ses limites et d'une analyse de sensibilité.
+        \item Tout résultat se régénère par une commande, dans un environnement figé.
+    \end{itemize}
+
+    \begin{center}
+        {\blue Bon succès dans vos projets !}
+    \end{center}
+\end{frame}
+
+\begin{frame}{Pour aller plus loin}
+    \textbf{Ouvrages de référence du cours}
+    \begin{itemize}
+        \item A.~M. Law, \emph{Simulation Modeling and Analysis}, 5\ieme{} édition, McGraw-Hill, 2015.
+        \item B.~L. Nelson, \emph{Foundations and Methods of Stochastic Simulation: A First Course}, Springer, 2013.
+        \item S.~Asmussen et P.~W. Glynn, \emph{Stochastic Simulation: Algorithms and Analysis}, Springer, 2007.
+    \end{itemize}
+
+    \medskip
+
+    \textbf{Dans les notes du cours}
+    \begin{itemize}
+        \item Chapitre 16 : listing complet de la grappe, énoncés des travaux pratiques, exercices.
+        \item Chapitres 10 (vérification), 13 (CRN), 14 et 15 (Rinott, plans $2^k$, grille, SPSA).
+    \end{itemize}
+
+    \medskip
+
+    \textbf{Logiciel}
+    \begin{itemize}
+        \item Documentation de \texttt{ConcurrentSim.jl} : \url{https://juliadynamics.github.io/ConcurrentSim.jl/stable/}
+    \end{itemize}
+\end{frame}
+
+% ==============================================================================
 \appendix
 \section{Matériel supplémentaire}
 
 \begin{frame}
-    \suppframetitle{Étude de cas : service d'urgences hospitalières}
+    \suppframetitle{Urgences hospitalières : le système}
+    \vspace{-3mm}
+    \begin{center}
+    \begin{tikzpicture}
+        \begin{axis}[
+            width=10.5cm, height=3.9cm,
+            xmin=0, xmax=24, ymin=0, ymax=22,
+            xlabel={heure de la journée}, ylabel={patients/h},
+            xtick={0,4,8,12,16,20,24}, ytick={0,5,10,15,20},
+            tick label style={font=\scriptsize}, label style={font=\scriptsize},
+            axis lines=left, clip=false,
+        ]
+            \addplot[bleuUni, very thick, domain=0:24, samples=200]
+                {12 + 6*sin(15*(x-6)) + 2.5*cos(30*(x-10))};
+            \addplot[briqueChaine, dashed, thick, domain=0:24, samples=2] {20.5};
+            \node[font=\scriptsize, briqueChaine, anchor=west] at (axis cs:24.2,20.5) {majorant $20{,}5$};
+            \node[font=\scriptsize, bleuUni, anchor=west] at (axis cs:24.2,11) {$\lambda(t)$};
+        \end{axis}
+    \end{tikzpicture}
+    \end{center}
+    \vspace{-4mm}
+    \small
+    Arrivées : NHPP journalier, $\lambda(t) = 12 + 6 \sin\!\bigl(\tfrac{2\pi (t - 360)}{1440}\bigr) + 2{,}5 \cos\!\bigl(\tfrac{4\pi (t - 600)}{1440}\bigr)$ patients/h, $t$ en minutes.
     \begin{itemize}
-        \item NHPP journalier (amincissement, $\lambda_{\max} = 20{,}5$ patients/h) ; trois catégories de gravité : critique (8\,\%, 45~min), urgent (37\,\%, triage puis 20~min), non urgent (55\,\%, triage puis 10~min).
-        \item Médecins : \texttt{request(medecins; priority = cat)} ; quarts de 8~h modélisés par des bloqueurs de priorité 0.
-        \item 48~h simulées, statistiques sur les patients du 2\textsuperscript{e} jour ; les quarts continuent ensuite jusqu'à ce que tous ces patients soient vus (pas de censure).
-        \item Question : quel horaire de 12 médecins-quarts minimise $\Prob(W_2 > 30\ \text{min})$ ?
+        \item \textbf{Critique} (8\,\%) : médecin tout de suite, priorité 1, stabilisation de moyenne 45~min.
+        \item \textbf{Urgent} (37\,\%) : triage (2 infirmiers, 5 à 10~min), puis médecin, priorité 2, moyenne 20~min. Objectif : attente $W_2$ d'au plus 30~min.
+        \item \textbf{Non urgent} (55\,\%) : triage, puis médecin, priorité 3, moyenne 10~min.
     \end{itemize}
 \end{frame}
 
 \begin{frame}
-    \suppframetitle{Urgences : résultats ($R = 50$, CRN)}
-    \begin{table}
-        \centering
-        \begin{tabular}{@{}lcccc@{}}
-            \toprule
-            Horaire (nuit, jour, soir) & $\bar W_1$ & $\bar W_2$ & $\bar W_3$ (min) & $\widehat{\Prob}(W_2 > 30)$ \\
-            \midrule
-            $(4, 4, 4)$ & 3,5 & 11,0 & 138,9 & $10{,}6\,\% \pm 4{,}2\,\%$ \\
-            $(2, 6, 4)$ & 3,1 & 7,2 & 38,5 & $6{,}9\,\% \pm 1{,}7\,\%$ \\
-            $(2, 5, 5)$ & 3,7 & 8,3 & 78,2 & $7{,}9\,\% \pm 1{,}9\,\%$ \\
-            $(3, 5, 4)$ & 2,6 & 5,5 & 52,1 & $\mathbf{3{,}7\,\% \pm 1{,}7\,\%}$ \\
-            $(1, 7, 4)$ & 6,4 & 23,2 & 84,7 & $20{,}3\,\% \pm 2{,}1\,\%$ \\
-            \bottomrule
-        \end{tabular}
-    \end{table}
+    \suppframetitle{Urgences hospitalières : choix de modélisation}
+    \small
+    \textbf{Question.} Avec 12 médecins-quarts par jour sur trois quarts de 8~h (nuit, jour, soir), quel horaire minimise $\Prob(W_2 > 30\ \text{min})$ ?
     \begin{itemize}
-        \item $(3, 5, 4)$ renforce le jour sans dégarnir la nuit ; différence appariée avec $(4,4,4)$ : $-7{,}0 \pm 3{,}6$ points.
-        \item Gain des CRN modeste ici (facteur 1,7, corrélation 0,59).
+        \item \textbf{Priorités :} \texttt{request(medecins; priority = cat)}, la plus petite valeur étant servie en premier.
+        \item \textbf{Quarts :} une \texttt{Resource} de capacité $c_{\max}$ ; des processus « fantômes » de priorité 0 occupent les $c_{\max} - c(t)$ postes inactifs jusqu'à la fin du quart. Un fantôme servi après la fin de son quart libère aussitôt le poste. C'est la technique des bloqueurs de la grappe.
+        \item \textbf{Conditions initiales :} le système n'est jamais stationnaire, mais partir vide à minuit sous-estimerait l'occupation nocturne. On simule 48~h et on ne retient que les patients arrivés le second jour.
+        \item \textbf{Pas de censure :} les quarts continuent après la 48\ieme{} heure, sans nouvelles arrivées, jusqu'à ce que tous ces patients aient vu un médecin.
+        \item \textbf{CRN :} quatre flux (arrivées, catégories, triage, consultation) ; tous les attributs du patient sont tirés à son arrivée.
     \end{itemize}
 \end{frame}
 
 \begin{frame}
-    \suppframetitle{Étude de cas : vélos en libre-service}
+    \suppframetitle{Urgences hospitalières : résultats ($R = 50$, CRN)}
+    \begin{center}
+    \begin{tabular}{@{}lcccc@{}}
+        \toprule
+        Horaire (nuit, jour, soir) & $\bar W_1$ (min) & $\bar W_2$ (min) & $\bar W_3$ (min) & $\widehat{\Prob}(W_2 > 30\ \text{min})$ \\
+        \midrule
+        $(4, 4, 4)$ & 3,5 & 11,0 & 138,9 & $10{,}6\,\% \pm 4{,}2\,\%$ \\
+        $(2, 6, 4)$ & 3,1 & 7,2 & 38,5 & $6{,}9\,\% \pm 1{,}7\,\%$ \\
+        $(2, 5, 5)$ & 3,7 & 8,3 & 78,2 & $7{,}9\,\% \pm 1{,}9\,\%$ \\
+        $(3, 5, 4)$ & 2,6 & 5,5 & 52,1 & ${\red 3{,}7\,\% \pm 1{,}7\,\%}$ \\
+        $(1, 7, 4)$ & 6,4 & 23,2 & 84,7 & $20{,}3\,\% \pm 2{,}1\,\%$ \\
+        \bottomrule
+    \end{tabular}
+    \end{center}
+
     \begin{itemize}
-        \item Stations = \texttt{Container(sim, C\_s, level = v\_s0)} ; station vide : l'usager renonce ; station pleine : détour vers une voisine.
-        \item Camion de rééquilibrage vers des cibles $\bm{\tau}$ ; les trajets en cours à l'horizon se terminent (échecs de restitution comptés).
-        \item SAA ($N = 40$ scénarios CRN) : cibles du centre-ville $(4, 6)$ au lieu de $(10, 15)$, insatisfaction de $21{,}0\,\%$ à $16{,}0\,\%$ ; hors échantillon (200 scénarios) : $21{,}6\,\% \to 16{,}8\,\%$.
-        \item L'optimum est au bord de la grille : élargir la recherche, puis estimer l'écart d'optimalité.
+        \item $(3, 5, 4)$ renforce le jour sans dégarnir la nuit ; différence appariée avec $(4, 4, 4)$ : $-7{,}0 \pm 3{,}6$ points.
+        \item Les CRN ne réduisent la variance que d'un facteur 1,7 environ (corrélation 0,59) : le gain dépend fortement du modèle.
+        \item L'horaire qui protège les patients urgents n'est pas le meilleur pour les non urgents : $\bar W_3$ est minimal pour $(2, 6, 4)$.
+    \end{itemize}
+\end{frame}
+
+\begin{frame}
+    \suppframetitle{Vélos en libre-service : le système}
+    Un réseau de $S$ stations ; la station $s$ a $C_s$ bornes et $v_{s,0}$ vélos au départ.
+
+    \mbox{}
+
+    Chaque station est un \texttt{Container(sim, C\_s, level = v\_s0)}. Contrairement à une file d'attente, l'usager réagit à l'état instantané :
+    \begin{itemize}
+        \item \textbf{Station vide au départ :} l'usager renonce aussitôt (échec d'emprunt).
+        \item \textbf{Station pleine à l'arrivée :} échec de restitution ; l'usager est redirigé vers une station voisine, au prix d'un détour.
+        \item \textbf{Rééquilibrage :} un camion de capacité $K_{\text{cam}}$ parcourt le réseau toutes les $\Delta t_{\text{reb}}$ minutes et ramène chaque station vers une cible $\tau_s$, dans la limite de son chargement.
+    \end{itemize}
+
+    \mbox{}
+
+    Indicateur : le {\blue taux d'insatisfaction}, (échecs d'emprunt $+$ échecs de restitution) / demandes.
+
+    \mbox{}
+
+    Après l'horizon, les trajets en cours se terminent : leurs échecs de restitution sont comptés (pas de censure).
+\end{frame}
+
+\begin{frame}
+    \suppframetitle{Vélos en libre-service : optimisation par SAA}
+    On choisit les cibles $\bm{\tau}$ en minimisant la moyenne du taux d'insatisfaction sur $N = 40$ scénarios {\blue fixés} (sous-flux 1 à $N$), rejoués à l'identique pour chaque $\bm{\tau}$ évalué : c'est la méthode SAA du chapitre 15, avec CRN.
+
+    \mbox{}
+
+    Un seul flux suffit ici : les tirages (station de départ, destination, durée du trajet) ne dépendent pas de l'état du réseau.
+
+    \begin{center}
+    \begin{tabular}{@{}lcc@{}}
+        \toprule
+        Cibles du centre-ville $(\tau_3, \tau_4)$ & $N = 40$ scénarios & 200 nouveaux scénarios \\
+        \midrule
+        $(10, 15)$ & 21,0\,\% & 21,6\,\% \\
+        $(4, 6)$ & {\red 16,0\,\%} & {\red 16,8\,\%} \\
+        \bottomrule
+    \end{tabular}
+    \end{center}
+
+    \begin{itemize}
+        \item La validation {\blue hors échantillon} confirme le gain ; la valeur optimisée sur l'échantillon (16,0\,\%) est, comme attendu, un peu optimiste.
+        \item Suite naturelle (exercice des notes) : plan $2^3$ sur la capacité du camion, la fréquence des tournées et l'ajout de bornes ; encadrement de l'écart d'optimalité.
     \end{itemize}
 \end{frame}
 

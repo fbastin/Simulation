@@ -1,7 +1,23 @@
-\documentclass[usepdftitle=false,aspectratio=169,10pt]{beamer}
+\documentclass[usepdftitle=false,aspectratio=169,compress]{beamer}
 \input{preamble_beamer.tex}
 
 \subtitle{Chapitre 12 : Réduction de la variance (partie 1) --- Antithétiques, contrôles, conditionnement}
+
+% Propre à cette présentation : TikZ avec babel-french, styles des figures.
+\usetikzlibrary{babel}
+\pgfplotsset{
+    cours/.style={
+        axis lines=left,
+        tick label style={font=\scriptsize, /pgf/number format/use comma},
+        label style={font=\footnotesize},
+        legend style={font=\scriptsize, draw=none, fill=none},
+        every axis plot/.append style={line width=0.8pt}
+    }
+}
+% Listings : chasse un peu plus étroite, pour tenir les signatures sur une ligne.
+\lstset{basewidth=0.525em}
+\definecolor{vertFig}{RGB}{0,120,60}
+\definecolor{orangeFig}{RGB}{220,110,0}
 
 \begin{document}
 
@@ -9,63 +25,426 @@
     \titlepage
 \end{frame}
 
+\begin{frame}{Objectifs de la séance}
+    Le chapitre~11 a montré comment \emph{mesurer} l'erreur d'une simulation. Cette séance montre comment la \emph{réduire} sans allonger le calcul.
+
+    \mbox{}
+
+    À la fin de la séance, vous saurez :
+    \begin{itemize}
+        \item juger une technique sur son {\blue efficacité}, c'est-à-dire sur le produit coût $\times$ variance ;
+        \item construire des {\blue paires antithétiques} synchronisées dans un simulateur à événements ;
+        \item corriger un estimateur avec des {\blue variables de contrôle}, par une régression linéaire ;
+        \item remplacer une observation par son {\blue espérance conditionnelle} quand elle se calcule.
+    \end{itemize}
+
+    \mbox{}
+
+    Fil rouge : un serveur d'API après redémarrage, simulé avec \texttt{ConcurrentSim.jl}.
+\end{frame}
+
 \begin{frame}{Plan de la séance}
-    \begin{enumerate}
-        \item Pourquoi réduire la variance : le critère coût $\times$ variance
-        \item Variables antithétiques : $U \leftrightarrow 1 - U$
-        \item Variables de contrôle : une régression linéaire
-        \item Monte-Carlo conditionnel : remplacer du hasard par un calcul
-        \item Mise en \oe{}uvre : synchroniser les flux dans \texttt{ConcurrentSim.jl}
-    \end{enumerate}
-    \vspace{0.3cm}
-    \begin{block}{Fil rouge}
-        Serveur d'API après redémarrage : attente moyenne des $n = 300$ premières requêtes ($\rho = 0{,}8$).
-    \end{block}
+    \tableofcontents
 \end{frame}
 
-\begin{frame}{Pourquoi réduire la variance ?}
-    \begin{itemize}
-        \item Erreur en $\sigma/\sqrt{R}$ : diviser l'erreur par $10$ coûte $100$ fois plus de calcul
-        \item Une TRV est une \textbf{optimisation algorithmique} : même espérance, variance plus faible
-    \end{itemize}
-    \begin{block}{Comparer à budget égal}
-        Variance $v_i$ et coût $c_i$ par réplication. Avec un budget $B$, la variance finale vaut $c_i v_i / B$.
-        \[
-            \mathrm{VRF} = \frac{v_1}{v_2}, \qquad \mathrm{Eff} = \frac{c_1 v_1}{c_2 v_2}
-        \]
-        On mesure le coût avec \texttt{@elapsed} ou \texttt{BenchmarkTools}.
-    \end{block}
+%=====================================================================
+\section{Pourquoi réduire la variance ?}
+%=====================================================================
+
+\begin{frame}[fragile]{Le coût de la précision}
+    Avec $R$ réplications indépendantes de variance $\sigma^2$, la demi-largeur de l'intervalle de confiance décroît comme
+    \[
+        {\red \frac{\sigma}{\sqrt{R}}}.
+    \]
+    \vspace{-0.4cm}
+    \begin{columns}[c]
+        \begin{column}{0.47\textwidth}
+            Cette vitesse ne dépend pas de la dimension du problème, mais elle est lente :
+
+            \medskip
+
+            {\blue pour diviser l'erreur par $10$, il faut $100$ fois plus de réplications}, donc $100$ fois plus de temps de calcul.
+        \end{column}
+        \begin{column}{0.5\textwidth}
+            \centering
+            \begin{tikzpicture}\shorthandoff{;:!?}%
+                \begin{loglogaxis}[cours, width=7.2cm, height=4.6cm,
+                    xlabel={nombre de réplications $R$}, ylabel={erreur-type},
+                    xmin=100, xmax=300000, ymin=0.002, ymax=0.3,
+                    log ticks with fixed point,
+                    xtick={100,1000,10000,100000},
+                    xticklabels={$10^2$,$10^3$,$10^4$,$10^5$},
+                    ytick={0.0056,0.056},
+                    yticklabels={{$0{,}0056$},{$0{,}056$}}]
+                    \addplot[blue, domain=100:300000, samples=30] {1.3723/sqrt(x)};
+                    \draw[gray, dashed] (axis cs:100,0.056) -- (axis cs:600,0.056) -- (axis cs:600,0.002);
+                    \draw[gray, dashed] (axis cs:100,0.0056) -- (axis cs:60000,0.0056) -- (axis cs:60000,0.002);
+                    \addplot[only marks, mark=*, mark size=1.6pt, red] coordinates {(600,0.056) (60000,0.0056)};
+                    \node[font=\scriptsize, anchor=south west] at (axis cs:600,0.056) {$R = 600$};
+                    \node[font=\scriptsize, anchor=south east] at (axis cs:60000,0.0062) {$R = 60\,000$};
+                \end{loglogaxis}
+            \end{tikzpicture}
+        \end{column}
+    \end{columns}
+
+    \smallskip
+
+    {\footnotesize Figure : erreur-type $\sigma/\sqrt{R}$ pour le serveur d'API de cette séance ($\sigma \approx 1{,}37$), en échelles logarithmiques.}
 \end{frame}
 
-\begin{frame}{Variables antithétiques : principe}
+\begin{frame}{L'autre levier : diminuer $\sigma$}
+    Dans $\sigma/\sqrt{R}$, on peut aussi agir sur le numérateur.
+
+    \mbox{}
+
+    Une {\blue technique de réduction de la variance} (TRV) remplace l'estimateur brut $Y$ par un estimateur $\tilde{Y}$ tel que
+    \[
+        {\red \E[\tilde{Y}] = \E[Y] \qquad \text{et} \qquad \Var(\tilde{Y}) < \Var(Y)}.
+    \]
+
+    Elle exploite ce que l'on sait du modèle, et de la façon dont il consomme les nombres aléatoires.
+
+    \mbox{}
+
+    Du point de vue informatique, c'est une {\blue optimisation algorithmique}. Comme toute optimisation,
     \begin{itemize}
-        \item Paires $(Y^{(1)}, Y^{(2)})$ de même loi, $Z = (Y^{(1)} + Y^{(2)})/2$
-        \[
-            \Var(Z) = \frac{\sigma^2}{2}\big(1 + \Corr(Y^{(1)}, Y^{(2)})\big)
-        \]
-        \item Gain si et seulement si la corrélation est \textbf{négative}
-        \item Construction : $U$ et $1 - U$ ont la même loi ; inversion $F^{-1}(U)$ et $F^{-1}(1 - U)$
+        \item elle doit préserver l'exactitude du résultat : ici, l'absence de biais ;
+        \item elle se mesure.
     \end{itemize}
-    \begin{theoreme}[Monotonie]
-        Si $h$ est monotone en chaque coordonnée, $\Cov\big(h(\bm{U}), h(\bm{1} - \bm{U})\big) \le 0$.
+\end{frame}
+
+\begin{frame}{Comparer à budget de calcul égal}
+    Une variance plus faible ne suffit pas : la nouvelle méthode peut coûter plus cher par réplication.
+
+    \begin{block}{Définition (facteur de réduction de variance et efficacité)}
+        Soient deux estimateurs sans biais de $\mu$, de variance par réplication $v_1$, $v_2$ et de coût moyen par réplication $c_1$, $c_2$ (temps CPU).
+        \begin{itemize}
+            \item Le {\blue facteur de réduction de variance} est ${\red \mathrm{VRF} = \dfrac{v_1}{v_2}}$.
+            \item L'{\blue efficacité relative} est ${\red \mathrm{Eff} = \dfrac{c_1 v_1}{c_2 v_2}}$.
+        \end{itemize}
+    \end{block}
+
+    Le second estimateur est préférable si $\mathrm{Eff} > 1$.
+
+    \medskip
+
+    Le coût se mesure avec \texttt{@elapsed} ou \texttt{BenchmarkTools} (chapitre~8).
+\end{frame}
+
+\begin{frame}{Pourquoi le produit coût $\times$ variance ?}
+    Avec un budget de calcul $B$, la méthode $i$ permet $B / c_i$ réplications. La variance de la moyenne finale vaut donc
+    \[
+        \frac{v_i}{B / c_i} = {\red \frac{c_i \, v_i}{B}}.
+    \]
+    À budget fixé, il faut minimiser le produit $c_i v_i$.
+
+    \mbox{}
+
+    {\blue Exemple.} Une méthode divise la variance par $2$, mais triple le coût d'une réplication :
+    \[
+        \mathrm{VRF} = 2, \qquad \mathrm{Eff} = \frac{c_1 v_1}{(3 c_1)(v_1 / 2)} = \frac{2}{3} < 1.
+    \]
+    C'est une mauvaise affaire : à budget égal, la variance finale est $1{,}5$ fois plus grande.
+\end{frame}
+
+\begin{frame}{Fil rouge : un serveur d'API après redémarrage}
+    \begin{center}
+        \begin{tikzpicture}[>=Stealth, font=\footnotesize]
+            \draw[->, thick] (-5.6,0) -- (-2.2,0) node[midway, above] {arrivées de Poisson, taux $\lambda = 0{,}8$};
+            \foreach \i in {0,1,2,3} {\draw (-2.1+0.45*\i,-0.3) rectangle (-1.65+0.45*\i,0.3);}
+            \foreach \i in {1,2,3} {\fill[blue!35] (-2.05+0.45*\i,-0.25) rectangle (-1.7+0.45*\i,0.25);}
+            \node[below] at (-1.2,-0.3) {file FIFO};
+            \draw[->, thick] (-0.3,0) -- (0.2,0);
+            \draw[thick] (0.7,0) circle (0.5);
+            \fill[blue!35] (0.7,0) circle (0.38);
+            \node[below] at (0.7,-0.5) {$1$ serveur};
+            \draw[->, thick] (1.2,0) -- (5.6,0) node[midway, above] {services $\mathrm{Gamma}(2\,;\,0{,}5)$, moyenne $1$};
+        \end{tikzpicture}
+    \end{center}
+    \begin{itemize}
+        \item Taux d'occupation $\rho = 0{,}8$. Le serveur démarre vide.
+        \item Réponse d'une trajectoire : {\red $Y$ = attente moyenne des $n = 300$ premières requêtes}.
+        \item On veut estimer $\mu = \E[Y]$.
+    \end{itemize}
+
+    \medskip
+
+    Monte-Carlo brut, $600$ trajectoires : $\hat{\mu} = 2{,}860$, erreur-type $0{,}056$.
+
+    \medskip
+
+    L'horizon est un {\blue nombre de requêtes}, et non une durée : nous verrons pourquoi ce choix compte.
+\end{frame}
+
+%=====================================================================
+\section{Variables antithétiques}
+%=====================================================================
+
+\begin{frame}{Variables antithétiques : le principe}
+    On regroupe les $2R$ simulations en $R$ {\blue paires} $(Y^{(1)}, Y^{(2)})$.
+    \begin{itemize}
+        \item Chaque membre de la paire a la loi de $Y$.
+        \item Les deux membres d'une même paire sont {\blue dépendants}.
+        \item Les paires sont indépendantes entre elles.
+    \end{itemize}
+
+    \mbox{}
+
+    On moyenne chaque paire :
+    \[
+        {\red Z = \frac{Y^{(1)} + Y^{(2)}}{2}}.
+    \]
+    L'estimateur $\bar{Z}_R$ reste sans biais : $\E[Z] = \E[Y] = \mu$.
+
+    \mbox{}
+
+    L'intervalle de confiance se calcule sur les $R$ valeurs $Z_1, \dots, Z_R$, qui sont i.i.d., et non sur les $2R$ trajectoires.
+\end{frame}
+
+\begin{frame}{Variables antithétiques : la variance d'une paire}
+    Notons $\sigma_Y^2 = \Var(Y)$. Comme les deux membres ont la même variance,
+    \[
+        \Var(Z) = \frac{1}{4}\Big(2\sigma_Y^2 + 2\,\Cov\big(Y^{(1)}, Y^{(2)}\big)\Big)
+        \quad\Longrightarrow\quad
+        {\red \Var(Z) = \frac{\sigma_Y^2}{2}\Big(1 + \Corr\big(Y^{(1)}, Y^{(2)}\big)\Big)}.
+    \]
+
+    Deux simulations {\blue indépendantes} donneraient $\sigma_Y^2 / 2$ pour le même coût.
+
+    \mbox{}
+
+    Donc, par rapport au Monte-Carlo brut,
+    \[
+        \mathrm{VRF} = \frac{1}{1 + \Corr\big(Y^{(1)}, Y^{(2)}\big)}.
+    \]
+    \begin{itemize}
+        \item Corrélation {\blue négative} : gain.
+        \item Corrélation positive : perte. Dans le pire cas ($+1$), la variance double.
+    \end{itemize}
+\end{frame}
+
+\begin{frame}[fragile]{Construction : $U \leftrightarrow 1 - U$}
+    Si $U \sim \mathcal{U}(0, 1)$, alors $1 - U$ suit la même loi, et $\Corr(U, 1 - U) = -1$.
+
+    \medskip
+
+    Avec la méthode d'inversion (chapitre~6), $X = F^{-1}(U)$ et {\red $X' = F^{-1}(1 - U)$} ont la même loi $F$.
+
+    \begin{columns}[c]
+        \begin{column}{0.4\textwidth}
+            Un grand $U$ donne une valeur longue dans une trajectoire, et une valeur courte dans l'autre.
+
+            \medskip
+
+            {\footnotesize Figure : temps entre arrivées du serveur, $F(x) = 1 - e^{-0{,}8x}$. Pour $u = 0{,}9$ : $x = 2{,}88$ et $x' = 0{,}13$.}
+        \end{column}
+        \begin{column}{0.57\textwidth}
+            \centering
+            \begin{tikzpicture}\shorthandoff{;:!?}%
+                \begin{axis}[cours, width=8.2cm, height=4.6cm,
+                    xmin=0, xmax=4.6, ymin=0, ymax=1.08,
+                    xlabel={$x$}, ylabel={$F(x)$},
+                    xtick={0.1317,2.878}, xticklabels={$x'$,$x$},
+                    ytick={0.1,0.9}, yticklabels={$1-u$,$u$}]
+                    \addplot[blue, domain=0:4.6, samples=60] {1-exp(-0.8*x)};
+                    \draw[red, dashed, ->] (axis cs:0,0.9) -- (axis cs:2.878,0.9) -- (axis cs:2.878,0);
+                    \draw[vertFig, dashed, ->] (axis cs:0,0.1) -- (axis cs:0.1317,0.1) -- (axis cs:0.1317,0);
+                    \node[font=\scriptsize, red, anchor=south] at (axis cs:1.6,0.9) {$x = F^{-1}(u)$};
+                    \node[font=\scriptsize, vertFig, anchor=west] at (axis cs:0.25,0.14) {$x' = F^{-1}(1-u)$};
+                \end{axis}
+            \end{tikzpicture}
+        \end{column}
+    \end{columns}
+\end{frame}
+
+\begin{frame}{Quand la corrélation est-elle négative ?}
+    Une simulation est une fonction $Y = h(\bm{U})$ des uniformes qu'elle consomme. La paire antithétique est $\big(h(\bm{U}), h(\bm{1} - \bm{U})\big)$.
+
+    \begin{theoreme}[Monotonie et covariance négative]
+        Soit $\bm{U} = (U_1, \dots, U_m)$ un vecteur d'uniformes indépendantes. Si $h : [0, 1]^m \to \R$ est monotone (croissante ou décroissante) en chacune de ses coordonnées, et si $h(\bm{U})$ est de carré intégrable, alors
+        \[
+            {\red \Cov\big(h(\bm{U}), \, h(\bm{1} - \bm{U})\big) \le 0}.
+        \]
     \end{theoreme}
-    \begin{exampleblock}{Vérification}
-        $h(u) = e^{2u}$ : VRF $= 8{,}5$. $h(u) = (u - 1/2)^2$ (non monotone) : VRF $= 0{,}5$, la méthode \emph{double} la variance.
-    \end{exampleblock}
-\end{frame}
 
-\begin{frame}{Antithétiques dans un simulateur à événements}
     \begin{itemize}
-        \item Lindley : l'attente croît avec les services, décroît avec les inter-arrivées $\Rightarrow$ monotone
-        \item Deux règles d'implémentation :
-        \begin{enumerate}
-            \item \textbf{Inversion} (\texttt{quantile(loi, u)}) : l'acceptation-rejet consomme un nombre aléatoire d'uniformes
-            \item \textbf{Un flux par source}, uniformes tirées à la création de la requête ; la trajectoire antithétique rejoue le sous-flux (\texttt{reset\_substream!})
-        \end{enumerate}
+        \item Le sens de monotonie peut différer d'une coordonnée à l'autre.
+        \item Idée de la preuve pour $m = 1$ : si $h$ croît, $u \mapsto h(1 - u)$ décroît, et deux fonctions de sens opposés d'une même variable sont négativement corrélées. Démonstration : annexe du chapitre~12 des notes.
     \end{itemize}
 \end{frame}
 
-\begin{frame}[fragile]{Générateur de requêtes synchronisé}
+\begin{frame}[fragile]{Exemple : $\mu = \int_0^1 e^{2u} \dd u$}
+    \begin{columns}[c]
+        \begin{column}{0.5\textwidth}
+            $h(u) = e^{2u}$ est croissante : le théorème s'applique. On peut tout calculer.
+            \begin{itemize}
+                \item $\mu = \dfrac{e^2 - 1}{2} = 3{,}1945$
+                \item $\Var(e^{2U}) = \dfrac{e^4 - 1}{4} - \mu^2 = 3{,}1945$
+                \item $h(U)\,h(1 - U) = e^{2U} e^{2 - 2U} = e^2$, donc
+                \[
+                    \Cov = e^2 - \mu^2 = -2{,}8160.
+                \]
+            \end{itemize}
+        \end{column}
+        \begin{column}{0.47\textwidth}
+            \centering
+            \begin{tikzpicture}\shorthandoff{;:!?}%
+                \begin{axis}[cours, width=7cm, height=5.2cm,
+                    xmin=0, xmax=1.05, ymin=0, ymax=7.9,
+                    xlabel={$u$},
+                    xtick={0,0.2,0.8,1}, xticklabels={$0$,$u$,$1-u$,$1$},
+                    ytick={1,3.1945,7.389}, yticklabels={$1$,$\mu$,$e^2$}]
+                    \addplot[blue, domain=0:1, samples=50] {exp(2*x)};
+                    \draw[gray, dashed] (axis cs:0,3.1945) -- (axis cs:1.05,3.1945);
+                    \draw[gray, dotted] (axis cs:0.2,0) -- (axis cs:0.2,1.4918);
+                    \draw[gray, dotted] (axis cs:0.8,0) -- (axis cs:0.8,4.9530);
+                    \draw[red, thin] (axis cs:0.2,1.4918) -- (axis cs:0.8,4.9530);
+                    \addplot[only marks, mark=*, mark size=1.6pt, red] coordinates {(0.2,1.4918) (0.8,4.9530)};
+                    \addplot[only marks, mark=square*, mark size=1.8pt, vertFig] coordinates {(0.5,3.2224)};
+                    \node[font=\scriptsize, blue, anchor=east] at (axis cs:0.93,6.6) {$e^{2u}$};
+                    \node[font=\scriptsize, vertFig, anchor=north west] at (axis cs:0.48,2.6) {moyenne de la paire};
+                \end{axis}
+            \end{tikzpicture}
+        \end{column}
+    \end{columns}
+
+    \smallskip
+
+    {\footnotesize Figure : pour $u = 0{,}2$, la paire vaut $(1{,}49 \,;\, 4{,}95)$ et sa moyenne $3{,}22$ : une valeur basse est compensée par une valeur haute.}
+\end{frame}
+
+\begin{frame}{Exemple : $\mu = \int_0^1 e^{2u} \dd u$ (suite)}
+    La corrélation de la paire vaut
+    \[
+        \Corr\big(e^{2U}, e^{2(1 - U)}\big) = \frac{-2{,}8160}{3{,}1945} = -0{,}8815.
+    \]
+
+    \begin{center}
+        \begin{tabular}{lcc}
+            \toprule
+            Pour deux évaluations de $h$ & Variance de la moyenne & \\
+            \midrule
+            Deux tirages indépendants & $3{,}1945 / 2 = 1{,}5973$ & \\
+            Une paire antithétique & $\dfrac{3{,}1945}{2}\,(1 - 0{,}8815) = 0{,}1893$ & $\mathrm{VRF} = {\red 8{,}44}$ \\
+            \bottomrule
+        \end{tabular}
+    \end{center}
+
+    {\blue Vérification empirique} (notebook du chapitre~12) : $50\,000$ paires antithétiques, comparées à $100\,000$ tirages indépendants, donnent un VRF de $8{,}5$.
+
+    \mbox{}
+
+    Le coût est le même, deux évaluations de $h$ : ici l'efficacité est égale au VRF.
+\end{frame}
+
+\begin{frame}[fragile]{Contre-exemple : une fonction non monotone}
+    \begin{columns}[c]
+        \begin{column}{0.5\textwidth}
+            Prenons $h(u) = (u - 1/2)^2$, symétrique autour de $1/2$.
+
+            \medskip
+
+            Alors $h(1 - U) = h(U)$ : les deux membres de la paire sont {\blue identiques}.
+            \begin{itemize}
+                \item $\Corr = +1$ ;
+                \item $\Var(Z) = \sigma_Y^2$ au lieu de $\sigma_Y^2 / 2$ ;
+                \item {\red $\mathrm{VRF} = 0{,}5$} : la méthode \emph{double} la variance.
+            \end{itemize}
+        \end{column}
+        \begin{column}{0.47\textwidth}
+            \centering
+            \begin{tikzpicture}\shorthandoff{;:!?}%
+                \begin{axis}[cours, width=7cm, height=4.8cm,
+                    xmin=0, xmax=1.05, ymin=0, ymax=0.28,
+                    xlabel={$u$},
+                    xtick={0,0.2,0.8,1}, xticklabels={$0$,$u$,$1-u$,$1$},
+                    ytick={0.0833,0.25}, yticklabels={$\frac{1}{12}$,$\frac{1}{4}$}]
+                    \addplot[blue, domain=0:1, samples=50] {(x-0.5)^2};
+                    \draw[gray, dashed] (axis cs:0,0.0833) -- (axis cs:1.05,0.0833);
+                    \draw[gray, dotted] (axis cs:0.2,0) -- (axis cs:0.2,0.09);
+                    \draw[gray, dotted] (axis cs:0.8,0) -- (axis cs:0.8,0.09);
+                    \draw[red, thin] (axis cs:0.2,0.09) -- (axis cs:0.8,0.09);
+                    \addplot[only marks, mark=*, mark size=1.6pt, red] coordinates {(0.2,0.09) (0.8,0.09)};
+                    \node[font=\scriptsize, blue, anchor=south] at (axis cs:0.5,0.17) {$(u - 1/2)^2$};
+                \end{axis}
+            \end{tikzpicture}
+        \end{column}
+    \end{columns}
+
+    \medskip
+
+    Le notebook le confirme : VRF mesuré de $0{,}50$.
+
+    \medskip
+
+    {\blue Morale.} Sans monotonie, il n'y a aucune garantie. Les antithétiques ne s'appliquent pas à l'aveugle.
+\end{frame}
+
+\begin{frame}{Le serveur d'API est-il monotone ?}
+    Récurrence de Lindley (chapitre~11) pour l'attente de la requête $i + 1$ :
+    \[
+        {\red W_{q,i+1} = \max\big(0, \, W_{q,i} + S_i - A_{i+1}\big)},
+    \]
+    où $S_i$ est la durée de service de la requête $i$ et $A_{i+1}$ le temps entre les arrivées $i$ et $i + 1$.
+
+    \mbox{}
+
+    Par récurrence sur $i$, chaque attente est une fonction
+    \begin{itemize}
+        \item {\blue croissante} des durées de service ;
+        \item {\blue décroissante} des temps entre arrivées.
+    \end{itemize}
+
+    \mbox{}
+
+    Avec l'inversion, $S_i = F_S^{-1}(U_{S,i})$ et $A_i = F_A^{-1}(U_{A,i})$ croissent avec leur uniforme. La réponse $Y$ est donc monotone en chaque coordonnée de $\bm{U}$ : {\blue le théorème s'applique}.
+\end{frame}
+
+\begin{frame}{Première règle : générer par inversion}
+    Le théorème suppose que la trajectoire antithétique est $h(\bm{1} - \bm{U})$ : la {\blue même} fonction, évaluée en $\bm{1} - \bm{U}$. Dans un simulateur, cela ne va pas de soi.
+
+    \mbox{}
+
+    {\red Règle 1 : générer chaque variable par inversion}, avec \texttt{quantile(loi, u)}.
+    \begin{itemize}
+        \item Une uniforme donne une variable, et la transformation est croissante.
+        \item L'acceptation-rejet (chapitre~6) consomme un nombre \emph{aléatoire} d'uniformes : après le premier rejet, les deux trajectoires ne lisent plus les mêmes uniformes pour les mêmes usages. Elles sont {\blue désynchronisées}.
+    \end{itemize}
+
+    \mbox{}
+
+    Attention : \texttt{rand(rng, loi)} n'utilise pas nécessairement l'inversion. Pour une loi Gamma, \texttt{Distributions.jl} emploie une méthode de rejet.
+\end{frame}
+
+\begin{frame}{Deuxième règle : un flux par source d'aléa}
+    \textcolor{red}{Règle 2 : un flux par source d'aléa} (arrivées, services), et les uniformes d'une requête sont tirées {\blue au moment de sa création}. Ainsi la $i$-ème requête de la trajectoire antithétique reçoit exactement $1 - U_{A,i}$ et $1 - U_{S,i}$, quel que soit l'ordre des événements.
+
+    \begin{center}
+        \begin{tikzpicture}[font=\scriptsize, >=Stealth, x=1cm, y=1cm]
+            \foreach \y/\s/\f in {1.5/A/fa, 0.85/S/fs} {
+                \node[anchor=east] at (-0.2,\y) {flux \texttt{\f}};
+                \draw[gray] (0,\y-0.25) rectangle (6.4,\y+0.25);
+                \draw[gray] (6.4,\y-0.25) rectangle (9.2,\y+0.25);
+                \draw[gray, dashed] (9.2,\y-0.25) -- (10,\y-0.25);
+                \draw[gray, dashed] (9.2,\y+0.25) -- (10,\y+0.25);
+                \foreach \i/\x in {1/0.7,2/2.0,3/3.3} {\node at (\x,\y) {$u_{\s,\i}$};}
+                \node at (4.5,\y) {$\cdots$};
+                \node at (5.7,\y) {$u_{\s,n}$};
+            }
+            \node[gray] at (3.2,2.0) {sous-flux $r$};
+            \node[gray] at (7.8,2.0) {sous-flux $r + 1$};
+            \draw[->, blue, thick] (0,0.3) -- (6.4,0.3) node[midway, fill=white, inner sep=1.5pt] {trajectoire 1 : lit les $u$};
+            \draw[->, gray, thick] (6.4,-0.15) -- (0,-0.15) node[midway, fill=white, inner sep=1.5pt, text=black] {\texttt{reset\_substream!}};
+            \draw[->, red, thick] (0,-0.6) -- (6.4,-0.6) node[midway, fill=white, inner sep=1.5pt] {trajectoire 2 : relit les mêmes $u$, utilise $1 - u$};
+            \draw[->, gray, thick] (6.4,-1.05) -- (7.4,-1.05) node[right, text=black] {\texttt{next\_substream!}};
+        \end{tikzpicture}
+    \end{center}
+
+    \vspace{-0.2cm}
+    Avec \texttt{RandomDataStreams}, la seconde trajectoire {\blue rejoue le même sous-flux} ; la paire suivante utilise le sous-flux suivant.
+\end{frame}
+
+\begin{frame}[fragile]{Le générateur de requêtes synchronisé}
 \begin{lstlisting}
 @resumable function source(sim, srv, n, loi_a, loi_s, fa, fs, anti, attentes, A, S)
     for _ in 1:n
@@ -74,138 +453,749 @@
             ua, us = 1 - ua, 1 - us
         end
         a, s = quantile(loi_a, ua), quantile(loi_s, us)   # inversion
-        add!(A, a); add!(S, s)                # contrôles : moyennes des entrées
+        add!(A, a); add!(S, s)
         @yield timeout(sim, a)
         @process requete(sim, srv, s, attentes)
     end
 end
-
-y1 = trajectoire(n, loi_a, loi_s, fa, fs).Y
-reset_substream!(fa); reset_substream!(fs)       # rejouer les mêmes uniformes
-y2 = trajectoire(n, loi_a, loi_s, fa, fs; anti = true).Y
-next_substream!(fa); next_substream!(fs)
 \end{lstlisting}
+    \begin{itemize}
+        \item Les deux uniformes d'une requête sont tirées ensemble, {\blue avant} toute attente : c'est la règle~2.
+        \item \texttt{anti = true} produit la trajectoire antithétique.
+        \item Les collecteurs \texttt{A} et \texttt{S} enregistrent les entrées tirées ; ils serviront de variables de contrôle.
+    \end{itemize}
 \end{frame}
 
-\begin{frame}{Variables de contrôle}
+\begin{frame}[fragile]{La boucle des paires antithétiques}
+    \texttt{trajectoire(...)} construit la simulation, lance \texttt{source}, et renvoie l'attente moyenne \texttt{Y} ainsi que les moyennes \texttt{Abar} et \texttt{Sbar} des entrées.
+\begin{lstlisting}
+fa, fs = next_stream!(gen), next_stream!(gen)
+Z = Tally("AV")
+for r in 1:R
+    y1 = trajectoire(n, loi_a, loi_s, fa, fs).Y
+    reset_substream!(fa); reset_substream!(fs)       # rejouer les mêmes uniformes
+    y2 = trajectoire(n, loi_a, loi_s, fa, fs; anti = true).Y
+    next_substream!(fa); next_substream!(fs)         # paire suivante
+    add!(Z, (y1 + y2) / 2)
+end
+v_av = var(Z) / R
+\end{lstlisting}
     \begin{itemize}
-        \item $C$ observée dans la même réplication, d'espérance $\mu_C$ \textbf{connue exactement}
+        \item Un sous-flux par paire : les paires sont indépendantes.
+        \item La variance de l'estimateur se calcule sur les $R$ moyennes de paires.
+    \end{itemize}
+\end{frame}
+
+\begin{frame}[fragile]{Une paire de trajectoires}
+    \begin{center}
+        \begin{tikzpicture}\shorthandoff{;:!?}%
+            \begin{axis}[cours, width=14cm, height=5.2cm,
+                xmin=0, xmax=305, ymin=0,
+                xlabel={numéro de la requête $i$}, ylabel={attente $W_{q,i}$},
+                legend style={at={(0.5,1.02)}, anchor=south, legend columns=2, /tikz/every even column/.append style={column sep=0.5cm}}]
+                \addplot[blue, line width=0.6pt] coordinates {(1,0.000) (2,0.720) (3,2.737) (4,2.587) (5,3.249) (6,3.886) (7,2.196) (8,2.334) (9,0.808) (10,0.000) (11,1.230) (12,0.584) (13,0.570) (14,6.156) (15,7.708) (16,8.619) (17,9.217) (18,10.076) (19,11.087) (20,11.785) (21,10.887) (22,10.716) (23,12.604) (24,10.461) (25,10.510) (26,10.653) (27,10.861) (28,11.403) (29,11.668) (30,9.512) (31,7.830) (32,6.654) (33,4.591) (34,4.307) (35,3.694) (36,3.340) (37,3.708) (38,4.464) (39,2.746) (40,3.473) (41,5.441) (42,5.204) (43,5.442) (44,5.600) (45,6.510) (46,6.920) (47,4.702) (48,3.974) (49,3.367) (50,2.944) (51,3.052) (52,4.543) (53,1.406) (54,1.831) (55,1.504) (56,0.455) (57,0.000) (58,0.000) (59,0.000) (60,1.466) (61,1.576) (62,1.852) (63,1.985) (64,1.802) (65,1.057) (66,1.535) (67,2.435) (68,0.184) (69,0.548) (70,1.857) (71,1.203) (72,0.844) (73,1.985) (74,0.589) (75,0.410) (76,0.000) (77,0.971) (78,1.664) (79,1.516) (80,1.110) (81,0.702) (82,0.667) (83,0.170) (84,0.000) (85,0.000) (86,0.000) (87,0.524) (88,0.853) (89,1.182) (90,3.966) (91,3.575) (92,3.235) (93,3.804) (94,2.798) (95,4.381) (96,4.013) (97,3.619) (98,3.830) (99,0.000) (100,1.270) (101,2.042) (102,1.982) (103,1.378) (104,1.713) (105,1.282) (106,1.216) (107,1.357) (108,0.267) (109,0.000) (110,1.274) (111,1.454) (112,1.318) (113,1.133) (114,0.626) (115,0.442) (116,0.850) (117,0.064) (118,0.922) (119,0.986) (120,1.858) (121,1.531) (122,0.000) (123,1.571) (124,1.477) (125,3.014) (126,0.405) (127,0.000) (128,0.658) (129,0.678) (130,0.000) (131,0.000) (132,0.384) (133,1.810) (134,1.960) (135,3.008) (136,4.727) (137,3.095) (138,4.457) (139,4.424) (140,5.496) (141,5.745) (142,6.180) (143,3.411) (144,4.201) (145,0.791) (146,0.000) (147,0.352) (148,0.265) (149,0.794) (150,0.000) (151,0.000) (152,1.970) (153,2.518) (154,2.454) (155,3.445) (156,3.757) (157,0.000) (158,1.947) (159,1.523) (160,0.535) (161,0.495) (162,0.822) (163,0.504) (164,1.456) (165,1.646) (166,2.100) (167,1.025) (168,0.691) (169,1.666) (170,1.441) (171,0.000) (172,0.000) (173,1.896) (174,0.000) (175,1.047) (176,1.807) (177,1.850) (178,1.814) (179,0.000) (180,0.000) (181,2.909) (182,3.292) (183,4.250) (184,4.537) (185,4.184) (186,1.507) (187,1.696) (188,1.381) (189,1.956) (190,0.000) (191,0.127) (192,0.902) (193,0.000) (194,0.066) (195,0.963) (196,0.623) (197,0.637) (198,0.000) (199,0.000) (200,0.138) (201,0.012) (202,0.000) (203,0.000) (204,0.046) (205,0.595) (206,0.013) (207,0.365) (208,0.000) (209,0.000) (210,0.000) (211,0.000) (212,0.622) (213,0.000) (214,1.091) (215,2.009) (216,3.833) (217,0.585) (218,2.195) (219,2.465) (220,3.011) (221,3.422) (222,4.732) (223,3.682) (224,3.559) (225,3.766) (226,3.876) (227,5.274) (228,6.324) (229,5.640) (230,6.508) (231,4.501) (232,3.797) (233,2.149) (234,0.000) (235,0.848) (236,0.155) (237,0.389) (238,0.000) (239,0.121) (240,0.000) (241,0.000) (242,0.583) (243,1.368) (244,2.471) (245,0.523) (246,0.604) (247,0.000) (248,0.000) (249,0.816) (250,1.145) (251,0.302) (252,0.000) (253,0.626) (254,0.262) (255,0.000) (256,0.000) (257,0.000) (258,0.526) (259,0.727) (260,0.000) (261,0.554) (262,0.000) (263,0.000) (264,0.754) (265,1.019) (266,1.175) (267,1.454) (268,1.636) (269,1.844) (270,2.597) (271,1.900) (272,0.777) (273,0.240) (274,0.740) (275,0.000) (276,0.330) (277,1.635) (278,2.928) (279,3.559) (280,3.409) (281,4.090) (282,3.086) (283,2.580) (284,2.079) (285,2.185) (286,1.601) (287,1.917) (288,0.560) (289,0.586) (290,0.000) (291,0.491) (292,1.065) (293,0.731) (294,0.000) (295,0.122) (296,0.000) (297,0.000) (298,0.000) (299,0.484) (300,0.359)};
+                \addplot[red, line width=0.6pt] coordinates {(1,0.000) (2,0.000) (3,0.000) (4,0.129) (5,0.000) (6,0.000) (7,0.971) (8,0.673) (9,1.152) (10,2.159) (11,0.000) (12,1.316) (13,1.248) (14,0.000) (15,0.000) (16,0.000) (17,0.000) (18,0.000) (19,0.000) (20,0.000) (21,0.193) (22,0.409) (23,0.000) (24,0.237) (25,0.081) (26,0.000) (27,0.000) (28,0.000) (29,0.000) (30,1.122) (31,1.655) (32,2.276) (33,2.953) (34,2.980) (35,3.671) (36,3.900) (37,3.346) (38,1.861) (39,2.570) (40,1.139) (41,0.436) (42,1.199) (43,0.628) (44,0.000) (45,0.000) (46,0.000) (47,0.810) (48,2.611) (49,2.893) (50,3.087) (51,2.896) (52,0.985) (53,2.012) (54,1.494) (55,1.661) (56,3.322) (57,3.803) (58,3.885) (59,3.925) (60,2.759) (61,2.579) (62,0.993) (63,0.547) (64,1.384) (65,2.043) (66,1.351) (67,1.008) (68,1.477) (69,0.025) (70,0.000) (71,0.687) (72,1.194) (73,0.298) (74,1.430) (75,1.620) (76,2.734) (77,1.482) (78,0.744) (79,1.050) (80,1.117) (81,1.343) (82,1.321) (83,1.827) (84,2.195) (85,2.612) (86,3.061) (87,2.390) (88,1.632) (89,1.486) (90,0.408) (91,0.735) (92,0.789) (93,0.000) (94,1.131) (95,0.356) (96,0.549) (97,0.802) (98,0.423) (99,1.985) (100,0.000) (101,0.000) (102,0.100) (103,0.360) (104,0.188) (105,0.551) (106,0.580) (107,0.457) (108,2.912) (109,3.184) (110,2.019) (111,0.599) (112,0.668) (113,1.295) (114,2.312) (115,2.323) (116,1.721) (117,3.206) (118,2.806) (119,2.763) (120,2.392) (121,2.853) (122,4.062) (123,2.930) (124,2.996) (125,1.469) (126,2.334) (127,3.616) (128,2.652) (129,2.538) (130,3.106) (131,3.123) (132,2.568) (133,0.000) (134,0.000) (135,0.000) (136,0.000) (137,1.548) (138,0.866) (139,0.922) (140,0.000) (141,0.000) (142,0.000) (143,1.388) (144,0.000) (145,1.312) (146,2.153) (147,2.054) (148,2.115) (149,1.610) (150,2.154) (151,3.092) (152,2.312) (153,1.506) (154,1.508) (155,0.000) (156,0.000) (157,1.101) (158,0.000) (159,0.656) (160,1.459) (161,1.474) (162,0.356) (163,1.073) (164,0.000) (165,0.000) (166,0.000) (167,0.748) (168,1.126) (169,0.000) (170,1.873) (171,3.023) (172,3.076) (173,1.281) (174,2.491) (175,1.784) (176,1.135) (177,1.030) (178,1.008) (179,1.630) (180,2.115) (181,0.000) (182,0.000) (183,0.000) (184,0.000) (185,0.204) (186,1.405) (187,0.415) (188,0.581) (189,0.000) (190,2.984) (191,2.823) (192,0.667) (193,5.725) (194,5.472) (195,4.905) (196,5.858) (197,5.828) (198,7.449) (199,8.317) (200,4.284) (201,4.989) (202,6.021) (203,5.970) (204,5.846) (205,4.803) (206,5.221) (207,4.843) (208,6.628) (209,7.492) (210,9.010) (211,9.630) (212,6.844) (213,7.307) (214,6.733) (215,6.032) (216,4.964) (217,8.892) (218,7.572) (219,7.131) (220,5.933) (221,5.430) (222,2.931) (223,3.208) (224,4.059) (225,2.112) (226,1.939) (227,0.215) (228,0.000) (229,0.545) (230,0.144) (231,0.877) (232,2.739) (233,3.558) (234,4.536) (235,2.420) (236,3.458) (237,2.451) (238,2.935) (239,2.172) (240,2.434) (241,3.944) (242,0.167) (243,0.000) (244,0.000) (245,0.690) (246,0.321) (247,0.738) (248,0.868) (249,0.000) (250,0.000) (251,1.912) (252,2.497) (253,2.256) (254,2.653) (255,3.033) (256,3.309) (257,3.635) (258,3.129) (259,2.977) (260,4.171) (261,2.771) (262,4.601) (263,4.620) (264,3.949) (265,3.478) (266,2.992) (267,2.590) (268,2.385) (269,0.000) (270,0.000) (271,0.447) (272,0.829) (273,1.629) (274,1.289) (275,1.761) (276,1.579) (277,0.618) (278,0.000) (279,0.000) (280,0.140) (281,0.000) (282,0.346) (283,0.587) (284,1.211) (285,0.468) (286,1.069) (287,0.798) (288,1.698) (289,1.608) (290,2.058) (291,1.962) (292,1.775) (293,2.709) (294,3.298) (295,3.249) (296,3.512) (297,3.887) (298,5.233) (299,2.579) (300,2.921)};
+                \legend{trajectoire ($u$) : $Y^{(1)} = 2{,}17$, antithétique ($1 - u$) : $Y^{(2)} = 1{,}97$}
+            \end{axis}
+        \end{tikzpicture}
+    \end{center}
+
+    \vspace{-0.2cm}
+    Première paire de l'expérience (listing des notes, graine $2027$). Là où une trajectoire est congestionnée, l'autre a tendance à être calme : les deux moyennes se compensent en partie.
+\end{frame}
+
+\begin{frame}[fragile]{Les $300$ paires : une corrélation modeste}
+    \begin{columns}[c]
+        \begin{column}{0.47\textwidth}
+            \centering
+            \begin{tikzpicture}\shorthandoff{;:!?}%
+                \begin{axis}[cours, width=6.6cm, height=5.8cm,
+                    xmin=0, xmax=10.5, ymin=0, ymax=10.5,
+                    xlabel={$Y^{(1)}$}, ylabel={$Y^{(2)}$}]
+                    \addplot[only marks, mark=*, mark size=0.7pt, blue] coordinates {(2.173,1.969) (6.241,1.984) (1.761,2.400) (3.791,3.211) (4.141,1.708) (1.532,2.548) (2.338,3.902) (5.403,2.580) (1.327,4.659) (2.286,2.282) (2.365,1.502) (1.389,2.218) (3.312,1.645) (2.780,1.338) (1.388,2.653) (2.330,2.323) (1.866,1.803) (2.020,8.502) (2.635,1.905) (3.096,1.919) (1.825,3.502) (2.057,5.346) (2.453,2.693) (2.699,3.824) (4.033,0.945) (1.176,2.566) (1.614,2.937) (2.462,1.673) (3.006,1.727) (2.919,5.103) (2.643,2.212) (2.447,1.795) (2.277,2.011) (2.211,2.375) (2.699,2.143) (1.656,3.358) (1.696,4.367) (2.794,2.306) (2.116,2.592) (2.400,5.236) (3.265,2.403) (3.793,4.369) (2.250,7.478) (2.067,2.129) (4.081,2.000) (3.163,3.351) (5.256,1.241) (5.588,1.494) (2.598,1.569) (3.629,1.689) (1.583,2.795) (2.491,3.651) (2.061,5.328) (2.413,5.280) (4.283,1.489) (2.337,2.370) (2.124,1.948) (3.329,3.151) (2.803,1.285) (3.498,2.298) (4.889,2.382) (1.806,4.130) (2.765,1.646) (2.642,2.575) (2.947,3.356) (3.457,5.338) (5.073,1.643) (2.747,1.528) (1.988,2.027) (1.225,3.330) (3.109,3.422) (4.376,2.008) (5.334,2.055) (2.211,2.255) (1.802,2.838) (2.300,2.002) (1.554,2.729) (6.108,2.585) (2.660,1.368) (2.446,1.440) (4.862,3.492) (5.628,2.142) (1.611,2.487) (1.485,2.525) (3.428,2.495) (2.055,2.012) (2.547,3.567) (2.709,1.357) (1.626,3.579) (3.782,1.719) (1.876,4.551) (2.285,1.718) (10.148,2.077) (2.710,3.458) (3.106,3.070) (1.308,3.324) (2.418,2.208) (3.330,1.431) (3.485,1.358) (1.124,6.549) (1.879,1.782) (5.418,1.527) (1.748,5.577) (2.512,3.308) (1.409,3.561) (3.047,1.635) (2.714,2.969) (3.924,2.283) (2.587,1.902) (3.156,3.245) (2.025,1.418) (1.340,3.564) (1.899,2.010) (1.811,2.032) (1.803,2.606) (1.924,5.591) (4.973,1.653) (2.595,2.610) (2.406,1.624) (2.362,1.448) (3.538,1.511) (5.465,3.115) (3.453,2.441) (2.077,4.040) (2.116,2.513) (5.094,2.483) (3.878,2.744) (2.343,2.640) (1.845,1.392) (2.409,4.049) (1.814,3.874) (2.601,1.963) (2.759,2.877) (1.955,2.164) (2.206,3.011) (1.856,2.909) (1.638,3.491) (3.894,4.306) (3.182,2.897) (3.974,3.139) (2.807,1.900) (2.448,1.921) (1.490,3.433) (2.324,2.312) (1.933,1.884) (2.415,3.235) (2.977,1.596) (1.840,2.797) (2.956,2.880) (3.489,2.067) (2.157,2.623) (2.737,1.690) (1.777,3.163) (4.659,2.688) (2.267,4.937) (2.065,9.847) (2.134,1.705) (3.528,1.920) (1.334,2.591) (1.990,2.358) (1.832,1.726) (3.497,1.876) (2.836,2.468) (1.878,4.191) (1.330,2.647) (2.998,2.053) (1.345,2.853) (3.289,2.219) (2.107,1.561) (1.689,2.510) (1.683,2.111) (1.867,1.817) (2.797,1.819) (9.035,1.247) (2.306,3.078) (1.638,6.417) (2.466,3.402) (1.272,2.795) (2.987,1.851) (2.369,2.821) (2.749,1.280) (2.469,2.098) (1.142,5.361) (3.430,3.288) (2.405,2.023) (2.873,2.102) (3.999,4.938) (2.208,1.791) (4.224,1.798) (1.811,7.960) (1.422,2.313) (3.042,2.469) (2.632,5.437) (2.244,1.665) (1.710,1.842) (3.883,2.245) (3.733,2.213) (2.007,1.653) (2.780,3.041) (5.010,2.253) (1.858,2.604) (2.332,1.865) (2.291,2.335) (3.161,2.139) (2.707,1.739) (2.201,1.648) (2.617,2.075) (3.439,2.192) (4.751,3.436) (3.485,2.283) (4.464,2.171) (1.472,2.761) (4.330,2.250) (1.409,4.754) (1.877,3.673) (1.957,2.268) (2.702,4.986) (1.624,2.009) (2.361,4.304) (3.188,1.434) (3.324,1.957) (2.347,1.886) (1.779,7.158) (3.352,4.627) (3.145,4.021) (1.921,2.488) (1.835,4.730) (2.300,2.938) (1.829,4.598) (2.553,4.337) (2.530,3.437) (2.003,1.658) (1.408,4.863) (1.806,3.810) (2.565,1.319) (1.536,6.946) (2.013,3.046) (2.381,2.752) (1.722,6.425) (3.861,3.754) (1.749,3.594) (1.524,3.840) (2.111,2.225) (2.221,2.003) (3.891,1.512) (2.214,2.040) (5.492,1.889) (1.788,2.149) (3.567,3.955) (3.008,2.021) (2.674,4.199) (2.092,2.260) (2.041,2.565) (3.497,2.893) (2.482,3.324) (7.588,1.958) (1.257,2.810) (1.501,3.591) (3.605,2.370) (0.780,4.411) (3.754,2.990) (2.570,1.965) (1.788,7.029) (2.638,1.800) (1.764,5.334) (5.378,2.781) (6.776,1.376) (2.322,2.235) (2.119,1.609) (1.328,2.896) (2.313,1.978) (6.308,0.996) (5.848,1.734) (1.732,2.851) (2.380,3.374) (2.503,3.018) (2.540,2.590) (3.956,3.608) (2.327,3.659) (1.421,5.991) (1.954,2.820) (2.779,3.943) (3.033,3.364) (7.540,3.442) (2.487,2.451) (1.827,2.064) (1.185,3.382) (2.282,2.237) (2.937,1.839) (2.931,2.331) (2.322,7.874) (1.595,2.504) (1.439,2.882) (2.666,1.774) (3.873,2.215) (5.346,2.705) (1.452,7.738) (2.272,3.293) (3.157,2.357) (2.551,2.151)};
+                \end{axis}
+            \end{tikzpicture}
+        \end{column}
+        \begin{column}{0.5\textwidth}
+            Sur les $R = 300$ paires simulées :
+            \[
+                \Corr\big(Y^{(1)}, Y^{(2)}\big) = -0{,}28.
+            \]
+            La formule prédit un VRF voisin de
+            \[
+                \frac{1}{1 - 0{,}28} \approx 1{,}4.
+            \]
+            Le VRF mesuré est {\red $1{,}44$}.
+
+            \medskip
+
+            Le nuage est loin d'une droite décroissante. La réponse d'une file chargée est fortement {\blue non linéaire} : la corrélation $-1$ des entrées se dilue.
+        \end{column}
+    \end{columns}
+\end{frame}
+
+%=====================================================================
+\section{Variables de contrôle}
+%=====================================================================
+
+\begin{frame}{Variables de contrôle : l'idée}
+    Pendant la {\blue même} réplication, on observe une variable auxiliaire $C$ dont l'espérance $\mu_C$ est {\blue connue exactement}.
+
+    \mbox{}
+
+    On corrige la réponse $Y$ en fonction de l'écart de $C$ à son espérance :
+    \[
+        {\red Y(\beta) = Y - \beta \, (C - \mu_C)}.
+    \]
+
+    \begin{itemize}
+        \item Pour tout $\beta$, $\E[Y(\beta)] = \E[Y] - \beta\,(\E[C] - \mu_C) = \mu$ : l'estimateur reste {\blue sans biais}.
+        \item Le coefficient $\beta$ reste à choisir.
+    \end{itemize}
+
+    \mbox{}
+
+    Candidats naturels pour $C$ : les {\blue entrées} de la simulation, dont on a choisi la loi. Pour le serveur, la moyenne $\bar{S}$ des durées de service tirées ($\mu_C = 1$) et la moyenne $\bar{A}$ des temps entre arrivées ($\mu_C = 1{,}25$).
+\end{frame}
+
+\begin{frame}[fragile]{Variables de contrôle : l'intuition}
+    \begin{columns}[c]
+        \begin{column}{0.5\textwidth}
+            \centering
+            \begin{tikzpicture}\shorthandoff{;:!?}%
+                \begin{axis}[cours, width=7.2cm, height=5.9cm,
+                    xmin=0.84, xmax=1.13, ymin=0, ymax=10.2,
+                    xlabel={$\bar{S}$ (moyenne des services tirés)}, ylabel={$Y$},
+                    xtick={0.9,1,1.1}]
+                    \addplot[only marks, mark=*, mark size=0.6pt, blue!70] coordinates {(1.0014,2.625) (1.0208,2.374) (1.0457,3.911) (1.0402,3.373) (1.0044,5.162) (0.9945,2.485) (0.9554,3.199) (0.9807,4.207) (1.0031,2.843) (1.0703,6.579) (1.0194,3.158) (0.9995,3.499) (1.0094,2.087) (1.0143,4.333) (1.0280,2.734) (0.9948,4.498) (1.0485,3.765) (0.9429,1.491) (1.0316,1.696) (0.9397,1.746) (0.9648,2.201) (0.9899,3.250) (1.0499,3.298) (0.9369,2.480) (1.0106,1.911) (1.0373,2.775) (0.9628,1.534) (0.9423,2.190) (0.9882,1.249) (0.9858,1.922) (0.9508,1.642) (0.9874,2.207) (0.9918,2.302) (0.9557,2.017) (0.9545,1.837) (1.0698,3.093) (1.0141,1.929) (1.0192,2.745) (0.9550,1.634) (0.9992,2.022) (0.9763,1.337) (1.0645,1.743) (0.9984,2.093) (0.9891,1.886) (0.9434,0.986) (0.9546,2.177) (1.0289,1.810) (1.0144,1.574) (0.9326,2.074) (0.9572,1.341) (1.0224,4.109) (0.9933,4.732) (1.0327,3.682) (1.0428,3.762) (1.0605,4.396) (1.0465,3.376) (0.9748,2.229) (0.9500,1.147) (1.0111,3.239) (1.0187,1.482) (1.0058,2.225) (1.0063,3.088) (1.0324,2.224) (1.0336,4.313) (0.9922,3.511) (1.0695,3.421) (0.9352,1.968) (0.9944,4.235) (1.0067,2.835) (0.9604,2.968) (0.9831,2.785) (0.9927,3.349) (0.9667,2.271) (0.9784,2.118) (0.9568,2.182) (1.0601,6.908) (0.9948,1.748) (1.0002,2.818) (0.9641,1.623) (0.9690,2.092) (1.0306,1.342) (1.0140,1.191) (1.0294,1.387) (0.9975,2.550) (0.9534,2.349) (1.0248,3.688) (1.0225,3.295) (1.0156,2.228) (0.9655,4.584) (0.9919,2.098) (0.9516,1.717) (0.9846,2.879) (1.0341,2.693) (0.9892,2.879) (1.0010,2.404) (0.9429,3.116) (1.0173,3.005) (1.0199,3.688) (0.9817,5.682) (1.0298,3.688) (0.9200,1.361) (0.9523,1.725) (1.0638,8.360) (0.9797,1.710) (0.9996,2.760) (0.9311,2.116) (0.9497,2.163) (1.0430,3.023) (1.0217,4.600) (1.0145,3.038) (0.9880,3.243) (1.0550,3.642) (1.0149,4.588) (0.9317,2.994) (1.0189,4.178) (0.9810,3.123) (1.0222,3.106) (1.0506,2.336) (0.9290,1.914) (0.9983,1.843) (0.9970,1.824) (1.0084,1.798) (1.0027,1.709) (0.9698,2.371) (0.9876,3.778) (1.0251,2.183) (1.0266,3.014) (1.0596,3.144) (0.9948,2.011) (0.9645,3.360) (0.9798,1.880) (0.9792,3.709) (1.0320,2.138) (0.9689,4.204) (1.0037,3.453) (0.9556,1.924) (1.0478,1.781) (1.0004,5.545) (1.0722,8.783) (1.0643,7.496) (1.0818,8.721) (0.9596,2.045) (0.9877,1.271) (1.0305,4.973) (1.0371,1.706) (1.0281,5.275) (1.0090,1.866) (0.9924,2.178) (0.9515,1.388) (1.0185,3.876) (0.9674,1.673) (1.0550,3.306) (0.9512,2.476) (0.9854,3.580) (0.9678,1.131) (0.9291,2.009) (1.0332,1.691) (0.9829,2.687) (1.0440,3.027) (0.9850,2.123) (0.9863,3.366) (0.9618,1.317) (0.9648,1.938) (1.0408,2.837) (0.9972,2.241) (0.9438,1.951) (0.9938,5.070) (1.0143,4.971) (1.0142,1.914) (1.0592,3.181) (0.9973,1.601) (0.9957,1.875) (0.9924,2.971) (1.0225,4.410) (1.0329,2.741) (0.9093,1.241) (0.9538,1.487) (1.0399,2.609) (1.0228,5.203) (0.9515,1.428) (1.0205,3.052) (0.9103,2.246) (0.9517,3.232) (1.0496,3.662) (0.9838,2.653) (1.0022,2.175) (1.0123,2.279) (0.9450,2.152) (0.9970,5.090) (1.0007,1.848) (0.9782,1.953) (0.9799,1.685) (0.9772,1.590) (1.0014,2.531) (0.9790,2.061) (1.0210,1.783) (0.9582,1.688) (0.9931,1.974) (0.9498,1.348) (1.0234,2.054) (0.9938,3.528) (0.9027,1.488) (0.9277,2.456) (0.9400,1.504) (0.9712,3.327) (1.0348,3.727) (1.0194,4.314) (0.9165,3.877) (1.0064,2.295) (0.9922,3.259) (1.0183,1.918) (1.0249,2.030) (1.0319,5.422) (0.9946,2.301) (1.0163,2.576) (0.9510,2.297) (0.9828,1.392) (1.0058,2.244) (1.0046,2.292) (1.0651,5.422) (0.9546,1.900) (0.9139,1.529) (1.0126,2.642) (0.9902,2.813) (0.9111,2.242) (1.0054,2.315) (1.0309,1.958) (0.9534,1.657) (1.0111,5.614) (1.0619,2.624) (1.0027,2.175) (1.0606,3.836) (0.9284,1.889) (0.9839,2.540) (1.0706,3.722) (0.9985,1.974) (0.9467,2.869) (1.0680,5.693) (1.0031,2.368) (1.0304,3.088) (0.9743,1.971) (1.0172,4.271) (0.9684,4.037) (0.9655,1.431) (0.9872,1.709) (1.0051,2.205) (1.0051,2.847) (0.9737,2.016) (1.0756,2.882) (0.9832,2.374) (0.9276,2.018) (1.0203,4.229) (1.0063,1.511) (1.0010,2.161) (1.1048,5.192) (1.0022,2.652) (0.9983,4.166) (0.9592,1.471) (1.0340,2.035) (0.9550,2.323) (1.0145,4.095) (0.9883,3.225) (0.8604,1.333) (0.9892,2.417) (0.9491,1.554) (1.0535,4.466) (0.9673,2.330) (0.9752,1.744) (1.0353,4.092) (0.9886,3.933) (1.0056,3.414) (1.0240,1.662) (0.9920,1.677) (1.0300,3.136) (1.0167,2.758) (0.9938,2.943) (0.9657,3.385) (1.0560,1.892) (0.9905,3.049) (0.9675,2.023) (0.9963,1.587) (0.9739,2.012) (0.9410,2.272) (1.0688,3.468) (1.0214,3.366) (1.0452,2.094) (0.9942,1.966) (1.0381,2.429) (1.0779,2.374) (1.0005,3.326) (0.9743,4.848) (1.0159,3.060) (1.0069,2.255) (1.0032,2.173) (0.9263,2.135) (1.0248,4.006) (0.8942,1.105) (1.0418,2.703) (1.0298,4.270) (0.9997,3.767) (1.0054,7.531) (0.9924,2.196) (1.0215,2.816) (0.9226,1.317) (1.0721,4.501) (1.0134,1.270) (0.9834,2.947) (1.0056,2.430) (0.9721,1.350) (1.0319,2.707) (0.9161,2.023) (0.9838,2.029) (0.9285,1.499) (0.9464,1.803) (0.9839,2.481) (0.9347,1.398) (0.9871,2.043) (0.9201,1.772) (1.0216,3.762) (0.9915,1.697) (0.9219,1.896) (0.9715,1.589) (1.0706,5.902) (1.0244,3.280) (1.0280,2.269) (0.9037,2.344) (0.9668,2.155) (1.0022,2.585) (1.0181,4.057) (0.9990,1.486) (1.0589,2.427) (1.0520,3.967) (0.9789,3.544) (1.0393,2.218) (0.9797,3.376) (0.9698,1.688) (0.9242,1.677) (0.9613,1.483) (0.9758,1.727) (1.0291,3.059) (0.9896,1.121) (1.0376,3.369) (1.0225,2.746) (1.0173,1.335) (1.0592,1.836) (1.0455,2.257) (0.9462,1.638) (1.0308,2.280) (0.9449,2.159) (1.0255,1.472) (0.9578,2.904) (0.9921,3.211) (0.9949,3.015) (1.0223,3.396) (0.9739,1.786) (0.9430,1.217) (0.9656,2.286) (0.9817,2.729) (0.9697,2.758) (0.9858,2.900) (1.0208,2.280) (0.9740,2.223) (1.0022,3.308) (0.9502,4.401) (1.0228,2.016) (1.0490,4.683) (0.9629,1.500) (1.0486,9.762) (1.0251,3.268) (1.0314,2.676) (1.0034,3.142) (1.0862,3.146) (1.0303,2.837) (0.9924,3.332) (1.0651,2.784) (0.9210,2.038) (0.9788,1.891) (1.0412,8.863) (0.9840,1.653) (0.9892,1.553) (1.0279,5.220) (0.9647,2.226) (0.9927,1.630) (0.9348,2.044) (1.0512,4.510) (0.9555,1.964) (1.0284,3.998) (1.0043,2.102) (1.0159,4.217) (0.9400,3.641) (1.0270,1.947) (1.0110,2.895) (0.9658,2.832) (1.0032,2.183) (1.0149,3.394) (1.0473,3.666) (1.0381,2.674) (0.9761,3.100) (1.0326,4.617) (0.9069,2.126) (0.9799,1.822) (0.9535,1.190) (0.9912,2.498) (1.0066,1.774) (1.0636,6.445) (1.0418,2.727) (0.9814,1.594) (0.9789,3.817) (0.9333,1.674) (1.0028,2.052) (1.0060,3.807) (1.0087,2.569) (1.0321,6.772) (1.0352,2.991) (1.0176,3.906) (0.9741,1.543) (1.0385,5.794) (1.0274,3.193) (1.0368,2.032) (1.0630,4.172) (1.0562,2.955) (0.9852,9.770) (1.0001,2.753) (1.0035,2.038) (1.0236,2.684) (1.0153,4.117) (1.0586,3.711) (0.9154,1.497) (1.0143,2.211) (1.0621,1.986) (1.0340,1.858) (0.9143,1.175) (0.9869,2.176) (1.0429,4.494) (1.0474,2.778) (0.9339,1.553) (1.0193,4.256) (1.0717,2.947) (0.9519,2.524) (1.0273,6.272) (1.0450,6.811) (1.0970,7.351) (1.0440,4.232) (0.9708,3.110) (1.0300,4.497) (0.9670,2.007) (0.9850,1.145) (0.9787,2.696) (0.9658,1.539) (0.9786,1.639) (1.0225,2.039) (1.0126,2.173) (0.9721,3.088) (1.0072,5.321) (1.0133,2.528) (0.9897,7.505) (1.0289,1.755) (0.9606,3.693) (1.0059,2.861) (1.0139,2.221) (1.0227,5.938) (0.9848,1.287) (1.0606,3.292) (0.9998,4.088) (0.9348,1.893) (1.0244,1.563) (1.0473,6.131) (1.0696,4.107) (0.9761,2.270) (0.9985,1.800) (0.9782,1.223) (0.9861,3.845) (1.0376,4.215) (0.9999,1.725) (0.9813,5.962) (1.0012,2.852) (1.0349,2.262) (0.9838,2.086) (0.9794,2.855) (0.9762,2.238) (0.9530,1.547) (0.9968,4.029) (1.0009,2.739) (1.0653,4.296) (0.9424,1.624) (0.9434,1.103) (0.9634,1.704) (0.9594,1.561) (0.9695,2.729) (0.9417,1.788) (0.9752,2.539) (1.0144,3.014) (1.0623,2.965) (1.0950,2.457) (1.0416,7.938) (0.9888,2.121) (0.9944,2.774) (0.9945,1.492) (0.9969,4.379) (1.0127,3.024) (1.0059,2.331) (1.0224,4.720) (1.0614,4.349) (0.9802,1.635) (1.0239,2.538) (0.9790,1.887) (1.0066,2.912) (0.9715,2.018) (0.9888,2.277) (0.9652,3.140) (1.0397,2.259) (1.0225,5.040) (0.9940,4.192) (0.9615,2.136) (0.9711,2.364) (1.0202,1.910) (0.9720,2.039) (0.9799,4.940) (1.0202,4.346) (0.9832,2.222) (1.0205,2.599) (1.0151,4.104) (1.0489,5.433) (0.9694,2.728) (0.9335,2.088) (1.0290,1.843) (1.0113,1.609) (0.8813,1.214) (1.0151,4.122) (0.9656,2.316) (0.9438,2.054) (0.9145,3.279) (1.0146,2.713) (1.0245,4.244) (0.9223,2.119) (1.0564,3.285) (0.9905,2.256) (1.0268,3.000) (0.9667,3.808) (0.9533,2.997) (0.9989,3.651) (0.9505,1.630) (0.9972,3.237) (1.0328,2.004) (1.0677,3.320) (1.0439,1.988) (0.9574,2.101) (1.0147,3.310) (0.9877,2.725) (1.0135,2.804) (0.9287,1.384) (1.0343,2.520) (1.0067,1.808) (1.0099,2.828) (0.9934,1.739) (1.0194,6.829) (0.9979,3.142) (0.9740,1.130) (1.0363,5.951) (0.9982,3.778) (1.0381,5.099) (0.9806,2.256) (1.0198,3.173) (0.9767,1.572) (1.0022,1.747) (1.0713,4.526) (1.0029,5.547) (1.0723,2.399) (1.0064,1.800) (0.9444,1.651) (0.9892,3.090) (0.9953,1.616) (0.9876,1.844) (1.0510,2.362) (1.0084,2.087) (1.0870,5.078) (1.0381,3.616) (1.0527,2.601) (0.8836,1.894) (0.9187,2.268) (0.9405,1.599) (0.9533,1.727) (1.0342,2.576) (0.9984,1.472) (1.0765,3.227) (1.0703,5.696) (1.0705,2.838) (1.0180,2.702) (1.0362,3.943) (0.9874,2.585) (0.9811,2.018) (0.9912,2.675) (1.0586,2.354) (1.0114,3.577) (0.9399,2.630) (1.0500,2.503) (1.0040,2.930) (1.0422,6.354) (0.9973,2.772) (1.0001,2.451)};
+                    \addplot[red, domain=0.85:1.12, samples=2] {2.8825 + 15.763*(x-1)};
+                    \draw[gray, dashed] (axis cs:1,0) -- (axis cs:1,10.2);
+                    \node[font=\scriptsize, anchor=south west] at (axis cs:1,0.05) {$\mu_C = 1$};
+                \end{axis}
+            \end{tikzpicture}
+        \end{column}
+        \begin{column}{0.47\textwidth}
+            Chaque point est une trajectoire du serveur ($600$ au total).
+
+            \medskip
+
+            Quand le générateur a produit, par hasard, des services plus longs que la normale ($\bar{S} > 1$), l'attente est {\blue artificiellement gonflée}.
+
+            \medskip
+
+            On connaît cet excès, puisque l'on connaît $\mu_C$ : on le retire, en suivant la droite de régression (pente $\hat{\beta} = 15{,}8$).
+
+            \medskip
+
+            {\footnotesize $\Corr(Y, \bar{S}) = 0{,}46$.}
+        \end{column}
+    \end{columns}
+\end{frame}
+
+\begin{frame}{Le coefficient optimal}
+    \begin{theoreme}[Coefficient optimal]
+        Soient $Y$ et $C$ de variances finies, avec $\Var(C) > 0$. L'estimateur $Y(\beta)$ est sans biais pour tout $\beta$, et sa variance est minimale pour
         \[
-            Y(\beta) = Y - \beta(C - \mu_C), \qquad \beta^* = \frac{\Cov(Y, C)}{\Var(C)}, \qquad \Var(Y(\beta^*)) = \Var(Y)(1 - \rho_{YC}^2)
+            {\red \beta^* = \frac{\Cov(Y, C)}{\Var(C)}}, \qquad \text{avec} \qquad {\red \Var\big(Y(\beta^*)\big) = \Var(Y)\,\big(1 - \rho_{YC}^2\big)},
         \]
-        \item Intuition : services plus longs que la normale $\Rightarrow$ attente gonflée $\Rightarrow$ on corrige
-        \item Le signe de $\rho_{YC}$ n'a pas d'importance ; surcoût quasi nul
-    \end{itemize}
-    \begin{block}{Plusieurs contrôles = régression linéaire}
-        \texttt{X = hcat(ones(R), C1 .- mu1, C2 .- mu2); coef = X \textbackslash{} Y}\\
-        L'ordonnée à l'origine \texttt{coef[1]} est l'estimateur ; $\mathrm{VRF} \approx 1/(1 - R^2)$.
-    \end{block}
+        où $\rho_{YC} = \Corr(Y, C)$.
+    \end{theoreme}
+
+    Idée de la preuve : la variance
+    \[
+        \Var\big(Y(\beta)\big) = \Var(Y) - 2\beta\,\Cov(Y, C) + \beta^2\,\Var(C)
+    \]
+    est un polynôme convexe du second degré en $\beta$ ; on annule sa dérivée. Démonstration : annexe du chapitre~12 des notes.
 \end{frame}
 
-\begin{frame}{Piège : l'espérance du contrôle doit être exacte}
+\begin{frame}{Exemple : un contrôle pour $\int_0^1 e^{2u} \dd u$}
+    Reprenons $Y = e^{2U}$, et choisissons le contrôle le plus simple : {\blue $C = U$}, avec $\mu_C = 1/2$ et $\Var(C) = 1/12$.
     \begin{itemize}
-        \item Simulation arrêtée à un temps $T$ : la moyenne des inter-arrivées \emph{observées avant $T$} n'a pas exactement pour espérance $1/\lambda$
+        \item En intégrant par parties, $\E[U e^{2U}] = \dfrac{e^2 + 1}{4}$, donc
+        \[
+            \Cov(Y, C) = \frac{e^2 + 1}{4} - \frac{1}{2} \cdot \frac{e^2 - 1}{2} = \frac{1}{2}.
+        \]
+        \item Coefficient optimal : $\beta^* = \dfrac{1/2}{1/12} = {\red 6}$.
+        \item Corrélation : $\rho_{YC}^2 = \dfrac{(1/2)^2}{3{,}1945 / 12} = 0{,}939$, soit $\rho_{YC} = 0{,}969$.
+        \item Variance : $\Var\big(Y(\beta^*)\big) = 3{,}1945 \times (1 - 0{,}939) = 0{,}1945$, soit $\mathrm{VRF} = {\red 16{,}4}$.
     \end{itemize}
+
+    L'estimateur contrôlé est $e^{2U} - 6\,(U - 1/2)$, pour le coût d'une soustraction.
+\end{frame}
+
+\begin{frame}[fragile]{Exemple (suite) : la variance en fonction de $\beta$}
+    \begin{columns}[c]
+        \begin{column}{0.52\textwidth}
+            \centering
+            \begin{tikzpicture}\shorthandoff{;:!?}%
+                \begin{axis}[cours, width=7.6cm, height=5.6cm,
+                    xmin=0, xmax=13.5, ymin=0, ymax=4.3,
+                    xlabel={$\beta$}, ylabel={$\Var\big(Y(\beta)\big)$},
+                    xtick={0,3,6,9,12},
+                    ytick={0.1945,1,2,3.1945}, yticklabels={{$0{,}19$},$1$,$2$,{$3{,}19$}}]
+                    \addplot[blue, domain=0:13, samples=60] {3.1945 - x + x^2/12};
+                    \draw[gray, dashed] (axis cs:0,3.1945) -- (axis cs:12,3.1945) -- (axis cs:12,0);
+                    \draw[gray, dashed] (axis cs:0,0.1945) -- (axis cs:6,0.1945) -- (axis cs:6,0);
+                    \addplot[only marks, mark=*, mark size=1.6pt, red] coordinates {(6,0.1945)};
+                    \addplot[only marks, mark=*, mark size=1.6pt, blue] coordinates {(0,3.1945) (12,3.1945)};
+                    \node[font=\scriptsize, red, anchor=south] at (axis cs:6,0.3) {$\beta^* = 6$};
+                \end{axis}
+            \end{tikzpicture}
+        \end{column}
+        \begin{column}{0.45\textwidth}
+            \[
+                \Var\big(Y(\beta)\big) = 3{,}1945 - \beta + \frac{\beta^2}{12}.
+            \]
+            \begin{itemize}
+                \item $\beta = 0$ : pas de correction.
+                \item $\beta = 6$ : variance divisée par $16{,}4$.
+                \item $\beta = 12$ : on corrige trop, et l'on retrouve la variance de départ.
+            \end{itemize}
+
+            \medskip
+
+            La parabole est plate près du minimum : une estimation approximative de $\beta^*$ suffit.
+        \end{column}
+    \end{columns}
+\end{frame}
+
+\begin{frame}[fragile]{Que vaut un contrôle ? Tout dépend de $\rho_{YC}$}
+    \begin{columns}[c]
+        \begin{column}{0.5\textwidth}
+            Avec le coefficient optimal,
+            \[
+                {\red \mathrm{VRF} = \frac{1}{1 - \rho_{YC}^2}}.
+            \]
+            \begin{itemize}
+                \item Le {\blue signe} de la corrélation n'a pas d'importance : il est absorbé par $\beta^*$.
+                \item $|\rho_{YC}| = 0{,}5$ : $\mathrm{VRF} = 1{,}33$.
+                \item $|\rho_{YC}| = 0{,}9$ : on élimine $81\,\%$ de la variance, $\mathrm{VRF} \approx 5{,}3$.
+            \end{itemize}
+
+            \medskip
+
+            Le surcoût est quasi nul. Mais seul un contrôle {\blue fortement} corrélé à la réponse apporte un gain important.
+        \end{column}
+        \begin{column}{0.47\textwidth}
+            \centering
+            \begin{tikzpicture}\shorthandoff{;:!?}%
+                \begin{axis}[cours, width=7cm, height=5.6cm,
+                    xmin=0, xmax=1.02, ymin=0, ymax=18,
+                    xlabel={$|\rho_{YC}|$}, ylabel={VRF},
+                    xtick={0,0.5,0.9,1}, xticklabels={$0$,{$0{,}5$},{$0{,}9$},$1$},
+                    ytick={1,5.26,10,16.4}, yticklabels={$1$,{$5{,}3$},$10$,{$16{,}4$}}]
+                    \addplot[blue, domain=0:0.972, samples=80] {1/(1-x^2)};
+                    \draw[gray, dashed] (axis cs:0,5.263) -- (axis cs:0.9,5.263) -- (axis cs:0.9,0);
+                    \draw[gray, dashed] (axis cs:0,16.42) -- (axis cs:0.969,16.42) -- (axis cs:0.969,0);
+                    \addplot[only marks, mark=*, mark size=1.6pt, red] coordinates {(0.5,1.333) (0.9,5.263) (0.969,16.42)};
+                    \node[font=\scriptsize, anchor=north east] at (axis cs:0.94,15.9) {$C = U$ pour $e^{2U}$};
+                \end{axis}
+            \end{tikzpicture}
+        \end{column}
+    \end{columns}
+\end{frame}
+
+\begin{frame}{En pratique, $\beta^*$ est inconnu : on l'estime}
+    $\Cov(Y, C)$ est inconnue, comme $\mu$. Avec $q$ contrôles $\bm{C} = (C_1, \dots, C_q)$ et $R$ réplications, on ajuste par {\blue moindres carrés ordinaires}
+    \[
+        {\red Y_r = \alpha + \bm{\beta}^\top (\bm{C}_r - \bm{\mu}_C) + \varepsilon_r}, \qquad r = 1, \dots, R.
+    \]
+
+    \begin{itemize}
+        \item Les contrôles sont {\blue centrés} par leurs espérances exactes. L'ordonnée à l'origine est donc la valeur prédite de $Y$ quand $\bm{C} = \bm{\mu}_C$ :
+        \[
+            {\red \hat{\mu}_{\text{CV}} = \hat{\alpha}}.
+        \]
+        \item Son erreur-type est l'écart-type résiduel divisé par $\sqrt{R}$, avec $R - 1 - q$ degrés de liberté.
+        \item Le facteur de réduction vaut environ ${\red 1 / (1 - R^2)}$, où $R^2$ est le coefficient de détermination de la régression.
+    \end{itemize}
+
+    \medskip
+
+    {\footnotesize Ne pas confondre $R$, le nombre de réplications, et $R^2$, le coefficient de détermination.}
+\end{frame}
+
+\begin{frame}[fragile]{Plusieurs contrôles : c'est une régression linéaire}
+    Pour le serveur : $600$ trajectoires indépendantes \texttt{mc}, réponses \texttt{Y}, et deux contrôles.
+\begin{lstlisting}
+C1 = [o.Sbar for o in mc] .- mean(loi_s)      # services, espérance 1
+C2 = [o.Abar for o in mc] .- mean(loi_a)      # inter-arrivées, espérance 1.25
+X = hcat(ones(2R), C1, C2)
+coef = X \ Y                                  # moindres carrés
+v_cv = sum(abs2, Y .- X * coef) / (2R - 3) / 2R
+\end{lstlisting}
+    \begin{itemize}
+        \item \texttt{coef[1]} est l'estimateur contrôlé $\hat{\alpha}$.
+        \item \texttt{v\_cv} est sa variance estimée : variance résiduelle, à $2R - 3$ degrés de liberté, divisée par le nombre de trajectoires $2R = 600$.
+        \item Coefficients obtenus : $\hat{\beta}_S = 14{,}9$ et $\hat{\beta}_A = -10{,}9$. Le signe négatif de $\hat{\beta}_A$ est attendu : des arrivées plus espacées diminuent l'attente.
+    \end{itemize}
+\end{frame}
+
+\begin{frame}{Premier piège : l'espérance du contrôle doit être exacte}
+    Si $\E[C] \neq \mu_C$, l'estimateur contrôlé est {\blue biaisé} de $-\beta\,(\E[C] - \mu_C)$, et ce biais ne diminue pas avec $R$.
+
+    \mbox{}
+
+    Cas typique : une simulation arrêtée à un {\blue temps} $T$ fixe, avec pour contrôle la moyenne des temps entre arrivées {\blue observés avant $T$}.
+
+    \begin{center}
+        \begin{tikzpicture}[font=\scriptsize, >=Stealth, x=1cm, y=1cm]
+            \draw[->, thick] (0,0) -- (12.2,0) node[right] {temps};
+            \foreach \x in {0,1.1,1.6,4.3,5.0,7.4,11.3} {\draw[thick] (\x,-0.12) -- (\x,0.12);}
+            \node[below] at (0,-0.15) {$0$};
+            \draw[red, thick] (9.2,-0.5) -- (9.2,0.9) node[above] {$T$};
+            \foreach \a/\b/\i in {0/1.1/1,1.1/1.6/2,1.6/4.3/3,4.3/5.0/4,5.0/7.4/5}
+                {\draw[<->, blue] (\a+0.03,0.35) -- (\b-0.03,0.35) node[midway, above] {$A_{\i}$};}
+            \draw[<->, gray, dashed] (7.43,0.35) -- (11.27,0.35) node[pos=0.25, above] {$A_6$};
+            \node[gray, anchor=north] at (10.4,-0.15) {non compté};
+            \node[blue, anchor=north] at (3.7,-0.15) {intervalles comptés dans la moyenne};
+        \end{tikzpicture}
+    \end{center}
+
+    Seuls les intervalles qui tiennent dans $[0, T]$ sont comptés. Un intervalle long a plus de chances d'être coupé par $T$ : la moyenne observée {\blue sous-estime} $1/\lambda$.
+\end{frame}
+
+\begin{frame}[fragile]{Mesurer ce biais}
+    Pas besoin de simulateur à événements : une boucle suffit (notebook du chapitre~12).
+\begin{lstlisting}
+function moyenne_interarrivees_avant(T, loi, rng)
+    t, s, n = 0.0, 0.0, 0
+    while true
+        a = rand(rng, loi)
+        t + a > T && break          # l'intervalle qui dépasse T n'est pas compté
+        t += a; s += a; n += 1
+    end
+    return n == 0 ? NaN : s / n
+end
+\end{lstlisting}
+    \begin{itemize}
+        \item La boucle s'arrête au premier intervalle qui dépasse $T$ : il n'entre pas dans la moyenne.
+        \item On répète $100\,000$ fois, pour deux lois de même moyenne $1{,}25$ : exponentielle (arrivées de Poisson) et $\mathrm{Gamma}(0{,}25\,;\,5)$, de coefficient de variation $2$.
+    \end{itemize}
+\end{frame}
+
+\begin{frame}{Mesurer ce biais (suite)}
+    Moyenne des temps entre arrivées observés avant $T$ ; la vraie moyenne est $1{,}25$.
+
     \begin{center}
         \begin{tabular}{lccc}
             \toprule
             Arrivées & $T = 10$ & $T = 50$ & $T = 300$ \\
             \midrule
             Poisson & $1{,}245$ & $1{,}250$ & $1{,}249$ \\
-            Gamma, CV $= 2$ & $\mathbf{1{,}022}$ & $1{,}247$ & $1{,}251$ \\
+            Gamma, coefficient de variation $2$ & {\red $1{,}022$} & $1{,}247$ & $1{,}251$ \\
             \bottomrule
         \end{tabular}
-        \\[0.1cm]{\footnotesize (vraie moyenne $1{,}25$ ; $100\,000$ répétitions)}
     \end{center}
-    \begin{alertblock}{Remèdes}
-        Horizon en \textbf{nombre de requêtes} ; ou contrôle $N(T)$, d'espérance exacte $\lambda T$.\\
-        Estimer $\hat{\beta}$ sur les mêmes données : biais en $1/R$, négligeable (sinon, réplications pilotes).
-    \end{alertblock}
-\end{frame}
 
-\begin{frame}{Résultats sur le serveur d'API}
-    \begin{center}
-        \begin{tabular}{lccc}
-            \toprule
-            Méthode ($600$ trajectoires) & Estimation & Erreur-type & VRF \\
-            \midrule
-            Monte-Carlo & $2{,}860$ & $0{,}056$ & $1$ \\
-            Antithétiques & $2{,}810$ & $0{,}047$ & $1{,}44$ \\
-            Contrôle $\bar{S}$ & $2{,}883$ & $0{,}050$ & $1{,}27$ \\
-            Contrôles $(\bar{S}, \bar{A})$ & $2{,}812$ & $0{,}038$ & $2{,}18$ \\
-            \bottomrule
-        \end{tabular}
-    \end{center}
     \begin{itemize}
-        \item $\Corr(Y, Y') = -0{,}28$ ; $R^2 = 0{,}54$
-        \item Efficacité mesurée des antithétiques : $1{,}47$ (une paire coûte deux trajectoires)
-        \item Gains modestes : file chargée, réponse très non linéaire. \textbf{Toujours mesurer.}
+        \item Arrivées de Poisson : le biais est exponentiellement petit en $T$.
+        \item Arrivées irrégulières et horizon court ($T = 10$) : $1{,}02$ au lieu de $1{,}25$, soit {\red $-18\,\%$}.
     \end{itemize}
+
+    \mbox{}
+
+    Un contrôle centré sur $1{,}25$ serait alors centré sur une valeur fausse : l'estimateur contrôlé hériterait du biais, quel que soit le nombre de réplications.
 \end{frame}
 
-\begin{frame}{Monte-Carlo conditionnel}
+\begin{frame}{Premier piège : les remèdes}
+    Un contrôle doit avoir une espérance {\blue exactement} connue. Deux remèdes sûrs :
+
+    \mbox{}
+
+    \begin{enumerate}
+        \item Arrêter la simulation après un {\blue nombre fixé} $n$ de requêtes.
+
+        $\bar{A}$ et $\bar{S}$ sont alors des moyennes de $n$ tirages i.i.d., d'espérances exactes $1{,}25$ et $1$. C'est le choix du fil rouge.
+
+        \medskip
+
+        \item Si l'horizon doit être un temps $T$ : prendre pour contrôle le {\blue nombre} d'arrivées $N(T)$.
+
+        Son espérance est exactement $\lambda T$ pour un processus de Poisson.
+    \end{enumerate}
+
+    \mbox{}
+
+    Dans le doute, on vérifie par simulation que la moyenne empirique du contrôle est compatible avec $\mu_C$, comme dans le tableau précédent.
+\end{frame}
+
+\begin{frame}{Second piège : $\hat{\beta}$ estimé sur les mêmes données}
+    Le théorème suppose $\beta$ fixé à l'avance. En pratique, $\hat{\beta}$ est calculé à partir des mêmes réplications que la moyenne qu'il corrige.
+
+    \mbox{}
+
     \begin{itemize}
-        \item Si $g(Z) = \E[Y \mid Z]$ est calculable exactement, enregistrer $g(Z)$ au lieu de $Y$
-        \item Même espérance, variance plus faible (Rao-Blackwell) :
+        \item $\hat{\beta}$ et $\bar{C}$ sont dépendants : l'estimateur contrôlé n'est plus exactement sans biais.
+        \item Ce biais est d'ordre {\red $1/R$}. L'erreur-type, elle, est d'ordre $1/\sqrt{R}$ : le biais est en général négligeable.
+    \end{itemize}
+
+    \mbox{}
+
+    Pour l'éliminer complètement : estimer $\hat{\beta}$ sur des {\blue réplications pilotes} séparées, puis l'appliquer, comme une constante, aux réplications de production.
+
+    \mbox{}
+
+    {\footnotesize Comparer les deux pièges : le premier donne un biais qui ne disparaît pas quand $R$ augmente ; le second disparaît plus vite que l'erreur statistique.}
+\end{frame}
+
+%=====================================================================
+\section{Monte-Carlo conditionnel}
+%=====================================================================
+
+\begin{frame}{Monte-Carlo conditionnel : l'idée}
+    Remplacer une partie de l'aléa par un {\blue calcul exact}.
+
+    \mbox{}
+
+    Soit $Z$ une variable observée dans la simulation. Si l'on sait calculer
+    \[
+        {\red g(Z) = \E[Y \mid Z]},
+    \]
+    on enregistre $g(Z)$ au lieu de $Y$.
+
+    \begin{itemize}
+        \item Même espérance : $\E[g(Z)] = \E\big[\E[Y \mid Z]\big] = \E[Y]$.
+        \item Variance plus faible : $\Var(g(Z)) \le \Var(Y)$.
+    \end{itemize}
+
+    \mbox{}
+
+    On a « intégré à la main » une partie du hasard : celle qui sépare $Y$ de sa moyenne conditionnelle.
+\end{frame}
+
+\begin{frame}{Pourquoi la variance diminue}
+    \begin{proposition}[Décomposition de la variance totale]
+        Si $Y$ est de carré intégrable, alors pour toute variable aléatoire $Z$,
         \[
-            \Var(Y) = \E[\Var(Y \mid Z)] + \Var(\E[Y \mid Z])
+            {\red \Var(Y) = \E\big[\Var(Y \mid Z)\big] + \Var\big(\E[Y \mid Z]\big)}.
         \]
+    \end{proposition}
+
+    \begin{itemize}
+        \item Le premier terme est positif, donc $\Var\big(\E[Y \mid Z]\big) \le \Var(Y)$, avec égalité seulement si $Y$ est une fonction de $Z$. C'est le théorème de {\blue Rao-Blackwell}.
+        \item Le terme éliminé, $\E[\Var(Y \mid Z)]$, est la variabilité de $Y$ qui subsiste une fois $Z$ connu.
     \end{itemize}
-    \begin{exampleblock}{$\Prob(W_q > x)$, service exponentiel, FIFO}
-        La requête trouve $k \ge 1$ requêtes présentes : son attente suit $\mathrm{Gamma}(k, 1/\mu)$.\\
-        On enregistre \texttt{ccdf(Gamma(k, 1/mu), x)} au lieu d'un bit $0/1$.\\
-        $\lambda = 0{,}7$ : VRF $= 1{,}4$ pour $x = 6$, $1{,}7$ pour $x = 12$.
-    \end{exampleblock}
+
+    \mbox{}
+
+    Le gain est donc grand quand $Z$ explique peu $Y$ ; encore faut-il que $\E[Y \mid Z]$ se calcule. Démonstration : annexe du chapitre~12 des notes.
+\end{frame}
+
+\begin{frame}{Exemple : la probabilité d'une attente excessive}
+    On veut $p = \Prob(W_q > x)$ dans un serveur FIFO à service exponentiel de taux $\mu$.
+
+    \mbox{}
+
+    {\blue Estimateur brut.} Pour chaque requête $i$, l'indicatrice $\ind\{W_{q,i} > x\}$, qui vaut $0$ ou $1$.
+
+    \mbox{}
+
+    {\blue Estimateur conditionnel.} Soit $N_i$ le nombre de requêtes présentes à l'arrivée de la requête $i$. Si $N_i = k \ge 1$, la requête doit attendre :
+    \begin{itemize}
+        \item la fin du service en cours, dont la durée résiduelle est encore exponentielle de taux $\mu$ (absence de mémoire) ;
+        \item puis $k - 1$ services complets.
+    \end{itemize}
+    Son attente est une somme de $k$ exponentielles indépendantes : une loi {\red $\mathrm{Gamma}(k, 1/\mu)$}.
+
+    \mbox{}
+
+    On enregistre donc $g(N_i) = \Prob\big(\mathrm{Gamma}(N_i, 1/\mu) > x\big)$, et $g(0) = 0$.
+\end{frame}
+
+\begin{frame}[fragile]{Ce que l'on enregistre à la place d'un bit}
+    \begin{columns}[c]
+        \begin{column}{0.53\textwidth}
+            \centering
+            \begin{tikzpicture}\shorthandoff{;:!?}%
+                \begin{axis}[cours, width=7.8cm, height=5.6cm,
+                    xmin=-0.5, xmax=14.6, ymin=0, ymax=1.08,
+                    xlabel={$k$ : requêtes présentes à l'arrivée}, ylabel={$g(k)$},
+                    xtick={0,2,4,6,8,10,12,14}, ytick={0,0.5,1},
+                    yticklabels={$0$,{$0{,}5$},$1$}]
+                    \addplot[ycomb, blue, line width=1.2pt, mark=*, mark size=1.4pt] coordinates {(0,0.0) (1,0.0025) (2,0.0174) (3,0.062) (4,0.1512) (5,0.2851) (6,0.4457) (7,0.6063) (8,0.744) (9,0.8472) (10,0.9161) (11,0.9574) (12,0.9799) (13,0.9912) (14,0.9964)};
+                \end{axis}
+            \end{tikzpicture}
+        \end{column}
+        \begin{column}{0.44\textwidth}
+            Pour $k \ge 1$ entier (loi d'Erlang),
+            \[
+                g(k) = \sum_{j=0}^{k-1} e^{-\mu x} \frac{(\mu x)^j}{j!}.
+            \]
+            Figure : $\mu = 1$ et $x = 6$.
+
+            \medskip
+
+            L'indicatrice ne prend que les valeurs $0$ et $1$. L'estimateur conditionnel prend des valeurs {\blue intermédiaires} : chaque requête apporte une information, même si elle n'a pas dépassé le seuil.
+
+            \medskip
+
+            En Julia :\\ \texttt{ccdf(Gamma(k, 1/mu), x)}.
+        \end{column}
+    \end{columns}
 \end{frame}
 
 \begin{frame}[fragile]{Monte-Carlo conditionnel dans \texttt{ConcurrentSim.jl}}
 \begin{lstlisting}
 @resumable function requete_cmc(sim, srv, mu, x, n_sys, fs, brut, cond)
     t0 = now(sim)
-    k = n_sys[]                                        # présentes à l'arrivée
-    add!(cond, k == 0 ? 0.0 : ccdf(Gamma(k, 1 / mu), x))  # E[1{W > x} | N = k]
+    k = n_sys[]                                       # requêtes présentes à l'arrivée
+    add!(cond, k == 0 ? 0.0 : ccdf(Gamma(k, 1 / mu), x))   # E[1{W > x} | N = k]
     n_sys[] += 1
     @yield request(srv)
-    add!(brut, now(sim) - t0 > x ? 1.0 : 0.0)          # estimateur brut
+    add!(brut, now(sim) - t0 > x ? 1.0 : 0.0)         # estimateur brut
     @yield timeout(sim, rand(fs, Exponential(1 / mu)))
     n_sys[] -= 1
     @yield release(srv)
 end
 \end{lstlisting}
-\end{frame}
-
-\begin{frame}{Résumé du chapitre 12}
     \begin{itemize}
-        \item Juger une TRV sur l'efficacité coût $\times$ variance, mesurée
-        \item Antithétiques : réponse monotone, inversion, flux synchronisés
-        \item Contrôles : régression linéaire ; espérance du contrôle \textbf{exacte}
-        \item Conditionnement : intégrer analytiquement une partie de l'aléa
-        \item Démonstrations : annexe du chapitre~12 des notes
+        \item \texttt{n\_sys} est un compteur partagé (\texttt{Ref(0)}) : requêtes en file ou en service.
+        \item L'estimateur conditionnel est enregistré {\blue à l'arrivée}, avant même que l'attente soit connue.
+        \item Les deux estimateurs sont calculés sur la même trajectoire : la comparaison est directe.
     \end{itemize}
 \end{frame}
 
+\begin{frame}{Monte-Carlo conditionnel : résultats}
+    $\lambda = 0{,}7$, $\mu = 1$ ; $300$ réplications de $1\,000$ requêtes, départ à vide.
+
+    \begin{center}
+        \begin{tabular}{cccc}
+            \toprule
+            Seuil $x$ & Estimateur brut & Estimateur conditionnel & VRF \\
+            \midrule
+            $6$ & $0{,}113 \pm 0{,}006$ & $0{,}114 \pm 0{,}005$ & $1{,}4$ \\
+            $12$ & $0{,}0188 \pm 0{,}0029$ & $0{,}0187 \pm 0{,}0022$ & $1{,}7$ \\
+            \bottomrule
+        \end{tabular}
+
+        \smallskip
+        {\footnotesize Estimation $\pm$ demi-largeur de l'intervalle de confiance à $95\,\%$.}
+    \end{center}
+
+    \begin{itemize}
+        \item Les deux estimateurs s'accordent, comme il se doit : même espérance.
+        \item Le gain {\blue augmente quand l'événement devient plus rare} : l'indicatrice est alors presque toujours nulle, alors que $g(N_i)$ reste informatif.
+        \item Le gain reste modeste, car $N_i$ explique déjà une grande partie de l'attente.
+    \end{itemize}
+
+    \medskip
+
+    {\footnotesize Ordre de grandeur : en régime stationnaire, $\Prob(W_q > x) = \rho\, e^{-(\mu - \lambda)x}$ pour la file M/M/1, soit $0{,}116$ et $0{,}019$. Le départ à vide explique des estimations un peu plus faibles.}
+\end{frame}
+
+%=====================================================================
+\section{Bilan sur le serveur d'API}
+%=====================================================================
+
+\begin{frame}{Résultats sur le serveur d'API}
+    $n = 300$ requêtes, $\rho = 0{,}8$ ; $600$ trajectoires par méthode ($R = 300$ paires pour les antithétiques).
+
+    \begin{center}
+        \begin{tabular}{lccc}
+            \toprule
+            Méthode & Estimation & Erreur-type & VRF \\
+            \midrule
+            Monte-Carlo & $2{,}860$ & $0{,}056$ & $1$ \\
+            Antithétiques & $2{,}810$ & $0{,}047$ & $1{,}44$ \\
+            Contrôle $\bar{S}$ seul & $2{,}883$ & $0{,}050$ & $1{,}27$ \\
+            Contrôles $(\bar{S}, \bar{A})$ & $2{,}812$ & $0{,}038$ & {\red $2{,}18$} \\
+            \bottomrule
+        \end{tabular}
+    \end{center}
+
+    \begin{itemize}
+        \item Les quatre estimations sont compatibles entre elles, compte tenu des erreurs-types.
+        \item Corrélation d'une paire antithétique : $-0{,}28$.
+        \item $R^2$ de la régression à deux contrôles : $0{,}54$, et $1 / (1 - 0{,}54) = 2{,}17$ : la relation $\mathrm{VRF} \approx 1/(1 - R^2)$ est vérifiée.
+    \end{itemize}
+\end{frame}
+
+\begin{frame}{Du VRF à l'efficacité}
+    Le VRF ne dit pas tout : il faut le rapporter au coût.
+
+    \mbox{}
+
+    \begin{itemize}
+        \item {\blue Antithétiques.} Une paire coûte autant que deux trajectoires indépendantes. L'efficacité mesurée en temps de calcul ($1{,}47$) est égale au VRF, au bruit de mesure près.
+        \item {\blue Contrôles.} Le surcoût se réduit à deux \texttt{add!} par requête et à une régression : l'efficacité est pratiquement égale au VRF.
+        \item {\blue Conditionnement.} Un appel à \texttt{ccdf} par requête : à mesurer.
+    \end{itemize}
+
+    \mbox{}
+
+    Les gains sont {\blue modestes}, ce qui est typique d'une file très chargée : la réponse dépend de façon fortement non linéaire des entrées.
+
+    \mbox{}
+
+    Un VRF de $2{,}18$ équivaut tout de même à doubler la puissance de calcul, pour cinq lignes de code.
+\end{frame}
+
+\begin{frame}{Combiner les méthodes}
+    Les techniques ne s'excluent pas.
+
+    \mbox{}
+
+    \begin{itemize}
+        \item On peut appliquer des variables de contrôle aux {\blue moyennes de paires antithétiques} : la réponse est $Z_r$, les contrôles sont les moyennes de $\bar{S}$ et $\bar{A}$ sur la paire.
+        \item On peut contrôler un estimateur conditionnel.
+    \end{itemize}
+
+    \mbox{}
+
+    Le gain n'est {\blue pas multiplicatif} en général : deux techniques peuvent éliminer la même part de la variance.
+
+    \mbox{}
+
+    {\red Seule la mesure le dit.} La démarche est toujours la même :
+    \begin{enumerate}
+        \item vérifier que l'estimateur reste sans biais ;
+        \item estimer les variances sur des réplications indépendantes ;
+        \item mesurer les coûts, et comparer les produits coût $\times$ variance.
+    \end{enumerate}
+\end{frame}
+
+\begin{frame}{À retenir}
+    \begin{itemize}
+        \item Une TRV se juge sur l'{\blue efficacité} $c_1 v_1 / (c_2 v_2)$, mesurée, et non sur la variance seule.
+        \item {\blue Antithétiques} : $\Var(Z) = \frac{\sigma_Y^2}{2}(1 + \Corr)$. Gain garanti si la réponse est monotone en chaque uniforme ; il faut l'inversion et des flux synchronisés.
+        \item {\blue Contrôles} : $Y - \beta\,(C - \mu_C)$, avec $\mathrm{VRF} = 1 / (1 - \rho_{YC}^2)$. Plusieurs contrôles se traitent par une régression linéaire. L'espérance du contrôle doit être {\blue exacte}.
+        \item {\blue Conditionnement} : enregistrer $\E[Y \mid Z]$ au lieu de $Y$ ne peut que réduire la variance.
+        \item Sur une file chargée, les gains sont réels mais modestes : {\red toujours mesurer}.
+    \end{itemize}
+
+    \mbox{}
+
+    Démonstrations : annexe du chapitre~12 des notes. Suite au chapitre~13 : nombres aléatoires communs et échantillonnage préférentiel.
+\end{frame}
+
+\begin{frame}{Pour aller plus loin}
+    \begin{itemize}
+        \item Notes de cours, chapitre~12 (démonstrations en annexe, exercices), et notebook du chapitre~12 : les résultats numériques de cette séance s'y reproduisent.
+        \item A.~M.~Law, \textsl{Simulation Modeling and Analysis}, 5\textsuperscript{e} édition, McGraw-Hill, 2015 : chapitre sur les techniques de réduction de la variance.
+        \item P.~Glasserman, \textsl{Monte Carlo Methods in Financial Engineering}, Springer, 2004 : traitement détaillé des variables de contrôle et antithétiques.
+        \item S.~Asmussen et P.~W.~Glynn, \textsl{Stochastic Simulation: Algorithms and Analysis}, Springer, 2007.
+        \item J.~M.~Hammersley et K.~W.~Morton, « A new Monte Carlo technique: antithetic variates », \textsl{Proceedings of the Cambridge Philosophical Society}, 1956.
+    \end{itemize}
+\end{frame}
+
+%=====================================================================
 \appendix
 \section{Matériel supplémentaire}
+%=====================================================================
 
 \begin{frame}
-    \suppframetitle{Exemple classique : stock $(s, S) = (20, 80)$}
+    \suppframetitle{Exemple classique : politique de stock $(s, S)$}
+    Un entrepôt gère un produit selon une politique $(s, S) = (20, 80)$, sur $30$ jours.
     \begin{itemize}
-        \item $30$ jours, demande $\mathrm{Gamma}(4, 10)$, coûts de commande, de stockage et de pénurie
-        \item Coût non monotone en la demande : aucune garantie pour les antithétiques
-        \item Contrôle : demande moyenne, d'espérance exacte $40$
+        \item Demandes journalières i.i.d.\ $\mathrm{Gamma}(4, 10)$, de moyenne $40$.
+        \item Chaque soir où le stock passe sous $s$, on commande de quoi revenir à $S$ ; la livraison a lieu le lendemain matin.
+        \item Coût total : coût fixe de commande $K = 50$, stockage $h = 0{,}5$ par unité et par soir, pénurie $p = 4$ par unité manquante.
     \end{itemize}
-    \begin{exampleblock}{Résultats ($2\,000$ paires)}
-        Antithétiques : VRF $1{,}33$. Contrôle : VRF $2{,}09$.
-    \end{exampleblock}
+
+    \mbox{}
+
+    Le coût n'est {\blue pas monotone} en les demandes : une forte demande déclenche plus tôt une commande, qui évite des pénuries ultérieures. Le théorème de monotonie ne garantit rien.
+
+    \mbox{}
+
+    Contrôle naturel : la {\blue demande moyenne} sur les $30$ jours, d'espérance exacte $40$.
+\end{frame}
+
+\begin{frame}[fragile]
+    \suppframetitle{Stock $(s, S)$ : le modèle et les résultats}
+\begin{lstlisting}
+function cout_stock(u::AbstractVector; s = 20.0, S = 80.0, K = 50.0, h = 0.5, p = 4.0)
+    loi = Gamma(4.0, 10.0)
+    stock, cout = S, 0.0
+    for t in eachindex(u)
+        d = quantile(loi, u[t])             # inversion
+        vendu = min(stock, d)
+        cout += p * (d - vendu)             # pénurie
+        stock -= vendu
+        cout += h * stock                   # stockage du soir
+        if stock < s
+            cout += K; stock = S            # livrée le lendemain matin
+        end
+    end
+    return cout
+end
+\end{lstlisting}
+    Sur $2\,000$ paires : antithétiques, $\mathrm{VRF} = 1{,}33$ ; contrôle par la demande moyenne, $\mathrm{VRF} = 2{,}09$. Sans garantie théorique, les antithétiques gagnent ici quand même, mais peu.
+\end{frame}
+
+\begin{frame}[fragile]
+    \suppframetitle{Quasi-Monte-Carlo : remplir l'espace régulièrement}
+    \begin{columns}[c]
+        \begin{column}{0.4\textwidth}
+            Le Monte-Carlo place ses points {\blue au hasard} dans $[0, 1]^d$ : des amas et des trous apparaissent.
+
+            \medskip
+
+            Le {\blue quasi-Monte-Carlo} (QMC) utilise une {\blue suite à faible discrépance}, construite pour remplir l'espace de façon très régulière.
+
+            \medskip
+
+            Pour une intégrande assez lisse, l'erreur passe de $\mathcal{O}(n^{-1/2})$ à près de $\mathcal{O}(n^{-1})$, à des facteurs logarithmiques près.
+        \end{column}
+        \begin{column}{0.58\textwidth}
+            \centering
+            \begin{tikzpicture}\shorthandoff{;:!?}%
+                \begin{axis}[name=g, width=4.7cm, height=4.7cm, xmin=0, xmax=1, ymin=0, ymax=1,
+                    xtick={0,1}, ytick={0,1}, tick label style={font=\scriptsize},
+                    title={\scriptsize $128$ points aléatoires}, title style={yshift=-1.5ex}]
+                    \addplot[only marks, mark=*, mark size=0.8pt, red] coordinates {(0.9336,0.0033) (0.3336,0.2812) (0.5521,0.2268) (0.3964,0.4004) (0.9832,0.9794) (0.1938,0.6666) (0.7688,0.9654) (0.6500,0.6819) (0.6460,0.7078) (0.2167,0.0043) (0.2212,0.6330) (0.6922,0.5015) (0.1555,0.1920) (0.7306,0.7637) (0.7897,0.9849) (0.4078,0.6632) (0.5390,0.4910) (0.5563,0.2509) (0.7674,0.1266) (0.1775,0.9002) (0.9709,0.9341) (0.4891,0.9431) (0.8438,0.7008) (0.7400,0.6324) (0.3040,0.0743) (0.0763,0.2126) (0.6289,0.1666) (0.5175,0.4216) (0.1087,0.5097) (0.5755,0.2711) (0.6871,0.0923) (0.2186,0.2825) (0.1105,0.9064) (0.6773,0.4795) (0.4960,0.3524) (0.6403,0.2963) (0.6590,0.7427) (0.2421,0.9300) (0.5294,0.7185) (0.9178,0.9382) (0.7227,0.5182) (0.8923,0.5303) (0.2143,0.6094) (0.7274,0.9737) (0.7668,0.5369) (0.2460,0.2957) (0.0159,0.9087) (0.1759,0.7966) (0.2794,0.2851) (0.0285,0.1344) (0.8943,0.7141) (0.9845,0.8400) (0.1034,0.8915) (0.9338,0.7011) (0.4583,0.1403) (0.6333,0.9579) (0.6713,0.7567) (0.7071,0.4483) (0.2003,0.5878) (0.5367,0.0387) (0.7422,0.7406) (0.4568,0.8373) (0.8596,0.4836) (0.9207,0.5085) (0.3493,0.3185) (0.1453,0.3557) (0.4096,0.2548) (0.0222,0.8170) (0.6240,0.2177) (0.3421,0.1840) (0.8645,0.0195) (0.7335,0.1984) (0.3684,0.2911) (0.0824,0.5855) (0.9987,0.7083) (0.5778,0.3512) (0.4743,0.9442) (0.2231,0.1242) (0.4465,0.6000) (0.9235,0.9681) (0.1551,0.8563) (0.8599,0.6638) (0.3535,0.4784) (0.7054,0.1354) (0.4543,0.7096) (0.8415,0.6134) (0.3941,0.0044) (0.4151,0.3063) (0.0744,0.7205) (0.9508,0.1396) (0.6500,0.7430) (0.6898,0.9755) (0.3273,0.0576) (0.7889,0.6493) (0.2692,0.0067) (0.8184,0.5177) (0.1933,0.7490) (0.8820,0.3054) (0.5041,0.3515) (0.8417,0.5814) (0.5975,0.4518) (0.0556,0.8806) (0.3499,0.1306) (0.2829,0.3593) (0.2726,0.8292) (0.9981,0.6010) (0.9803,0.3725) (0.7585,0.9149) (0.1343,0.2795) (0.5601,0.0567) (0.8755,0.5241) (0.2298,0.5055) (0.6244,0.4122) (0.6206,0.6315) (0.7039,0.0215) (0.4410,0.1650) (0.8348,0.7605) (0.3731,0.9880) (0.8281,0.1269) (0.8288,0.5827) (0.1862,0.5107) (0.5601,0.1131) (0.8696,0.3581) (0.5591,0.5610) (0.5502,0.5034) (0.1534,0.3436) (0.7784,0.7533) (0.1342,0.2550)};
+                \end{axis}
+                \begin{axis}[at={(g.south east)}, xshift=0.7cm, width=4.7cm, height=4.7cm, xmin=0, xmax=1, ymin=0, ymax=1,
+                    xtick={0,1}, ytick={0,1}, tick label style={font=\scriptsize},
+                    title={\scriptsize $128$ points de Halton}, title style={yshift=-1.5ex}]
+                    \addplot[only marks, mark=*, mark size=0.8pt, blue] coordinates {(0.5000,0.3333) (0.2500,0.6667) (0.7500,0.1111) (0.1250,0.4444) (0.6250,0.7778) (0.3750,0.2222) (0.8750,0.5556) (0.0625,0.8889) (0.5625,0.0370) (0.3125,0.3704) (0.8125,0.7037) (0.1875,0.1481) (0.6875,0.4815) (0.4375,0.8148) (0.9375,0.2593) (0.0312,0.5926) (0.5312,0.9259) (0.2812,0.0741) (0.7812,0.4074) (0.1562,0.7407) (0.6562,0.1852) (0.4062,0.5185) (0.9062,0.8519) (0.0938,0.2963) (0.5938,0.6296) (0.3438,0.9630) (0.8438,0.0123) (0.2188,0.3457) (0.7188,0.6790) (0.4688,0.1235) (0.9688,0.4568) (0.0156,0.7901) (0.5156,0.2346) (0.2656,0.5679) (0.7656,0.9012) (0.1406,0.0494) (0.6406,0.3827) (0.3906,0.7160) (0.8906,0.1605) (0.0781,0.4938) (0.5781,0.8272) (0.3281,0.2716) (0.8281,0.6049) (0.2031,0.9383) (0.7031,0.0864) (0.4531,0.4198) (0.9531,0.7531) (0.0469,0.1975) (0.5469,0.5309) (0.2969,0.8642) (0.7969,0.3086) (0.1719,0.6420) (0.6719,0.9753) (0.4219,0.0247) (0.9219,0.3580) (0.1094,0.6914) (0.6094,0.1358) (0.3594,0.4691) (0.8594,0.8025) (0.2344,0.2469) (0.7344,0.5802) (0.4844,0.9136) (0.9844,0.0617) (0.0078,0.3951) (0.5078,0.7284) (0.2578,0.1728) (0.7578,0.5062) (0.1328,0.8395) (0.6328,0.2840) (0.3828,0.6173) (0.8828,0.9506) (0.0703,0.0988) (0.5703,0.4321) (0.3203,0.7654) (0.8203,0.2099) (0.1953,0.5432) (0.6953,0.8765) (0.4453,0.3210) (0.9453,0.6543) (0.0391,0.9877) (0.5391,0.0041) (0.2891,0.3374) (0.7891,0.6708) (0.1641,0.1152) (0.6641,0.4486) (0.4141,0.7819) (0.9141,0.2263) (0.1016,0.5597) (0.6016,0.8930) (0.3516,0.0412) (0.8516,0.3745) (0.2266,0.7078) (0.7266,0.1523) (0.4766,0.4856) (0.9766,0.8189) (0.0234,0.2634) (0.5234,0.5967) (0.2734,0.9300) (0.7734,0.0782) (0.1484,0.4115) (0.6484,0.7449) (0.3984,0.1893) (0.8984,0.5226) (0.0859,0.8560) (0.5859,0.3004) (0.3359,0.6337) (0.8359,0.9671) (0.2109,0.0165) (0.7109,0.3498) (0.4609,0.6831) (0.9609,0.1276) (0.0547,0.4609) (0.5547,0.7942) (0.3047,0.2387) (0.8047,0.5720) (0.1797,0.9053) (0.6797,0.0535) (0.4297,0.3868) (0.9297,0.7202) (0.1172,0.1646) (0.6172,0.4979) (0.3672,0.8313) (0.8672,0.2757) (0.2422,0.6091) (0.7422,0.9424) (0.4922,0.0905) (0.9922,0.4239) (0.0039,0.7572)};
+                \end{axis}
+            \end{tikzpicture}
+        \end{column}
+    \end{columns}
 \end{frame}
 
 \begin{frame}
-    \suppframetitle{Quasi-Monte-Carlo : remplir l'espace régulièrement}
+    \suppframetitle{La suite de Halton}
+    L'{\blue inverse radical} en base $b$ renverse les chiffres d'un entier autour de la virgule :
+    \[
+        i = (d_k \dots d_1 d_0)_b \quad \longmapsto \quad {\red \phi_b(i) = (0{,}d_0 d_1 \dots d_k)_b}.
+    \]
+
+    \begin{center}
+        \begin{tabular}{rcccccccc}
+            \toprule
+            $i$ & $1$ & $2$ & $3$ & $4$ & $5$ & $6$ & $7$ & $8$ \\
+            \midrule
+            en base $2$ & $1$ & $10$ & $11$ & $100$ & $101$ & $110$ & $111$ & $1000$ \\
+            $\phi_2(i)$ & $0{,}5$ & $0{,}25$ & $0{,}75$ & $0{,}125$ & $0{,}625$ & $0{,}375$ & $0{,}875$ & $0{,}0625$ \\
+            \bottomrule
+        \end{tabular}
+    \end{center}
+
     \begin{itemize}
-        \item Points \textbf{à faible discrépance} au lieu de points aléatoires : erreur proche de $\mathcal{O}(n^{-1})$ au lieu de $\mathcal{O}(n^{-1/2})$ pour une intégrande lisse
-        \item \textbf{Halton} : inverse radical $\phi_b(i)$ (chiffres de $i$ renversés autour de la virgule), une base première par coordonnée. Base $2$ : $0{,}5$ ; $0{,}25$ ; $0{,}75$ ; $0{,}125$\dots
-        \item \textbf{Randomisation} : décalage aléatoire $(\bm{x}_i + \bm{V}) \bmod 1$ ; $M$ décalages $\Rightarrow$ $M$ estimations i.i.d.\ $\Rightarrow$ IC de Student
+        \item Chaque nouveau point tombe dans l'un des plus grands trous laissés par les précédents.
+        \item Le $i$-ème point de Halton en dimension $d$ est $\big(\phi_2(i), \phi_3(i), \phi_5(i), \dots\big)$ : une base première par coordonnée.
+        \item Coût : $\mathcal{O}(\log_b i)$ par coordonnée.
     \end{itemize}
+\end{frame}
+
+\begin{frame}
+    \suppframetitle{QMC randomisé : retrouver un intervalle de confiance}
+    Une suite déterministe ne donne pas d'intervalle de confiance.
+
+    \mbox{}
+
+    On la {\blue randomise} par un décalage aléatoire modulo $1$ (Cranley-Patterson) :
+    \[
+        {\red \bm{x}_i \leftarrow (\bm{x}_i + \bm{V}) \bmod 1}, \qquad \bm{V} \sim \mathcal{U}\big([0, 1]^d\big).
+    \]
+    \begin{itemize}
+        \item Chaque point décalé est uniforme sur $[0, 1]^d$ : l'estimateur est sans biais.
+        \item Avec $M$ décalages indépendants, on obtient $M$ estimations i.i.d., donc un intervalle de Student.
+    \end{itemize}
+
     \begin{center}
         \begin{tabular}{rcc}
             \toprule
@@ -215,7 +1205,9 @@ end
             $2^{14}$ & $2{,}4 \cdot 10^{-3}$ & $1{,}1 \cdot 10^{-4}$ \\
             \bottomrule
         \end{tabular}
-        \\[0.1cm]{\footnotesize ($d = 5$, $M = 20$ décalages, intégrande lisse d'intégrale $1$)}
+
+        \smallskip
+        {\footnotesize $d = 5$, $M = 20$ décalages, intégrande lisse $\prod_j \frac{\pi}{2}\sin(\pi u_j)$, d'intégrale $1$.}
     \end{center}
 \end{frame}
 
@@ -229,7 +1221,8 @@ function inverse_radical(i::Integer, b::Integer)
     end
     return x
 end
-halton(n, d) = [inverse_radical(i, PREMIERS[j]) for i in 1:n, j in 1:d]
+const PREMIERS = (2, 3, 5, 7, 11, 13, 17, 19)
+halton(n, d) = [inverse_radical(i, PREMIERS[j]) for i in 1:n, j in 1:d]   # n x d
 
 function rqmc(n, d, M, rng)
     P = halton(n, d)
@@ -237,10 +1230,28 @@ function rqmc(n, d, M, rng)
         decalage = rand(rng, d)
         mean(f(mod.(P[i, :] .+ decalage, 1.0)) for i in 1:n)
     end
-    return mean(est), std(est) / sqrt(M)
+    return mean(est), std(est) / sqrt(M)      # M estimations i.i.d.
 end
 \end{lstlisting}
-    Limites : le gain diminue avec la dimension effective ; en pratique, suites de Sobol' ou réseaux de rang~1.
+\end{frame}
+
+\begin{frame}
+    \suppframetitle{QMC : lecture des résultats et limites}
+    Quand $n$ passe de $2^8$ à $2^{14}$, soit $64$ fois plus de points :
+    \begin{itemize}
+        \item l'erreur-type du MC est divisée par $8 = \sqrt{64}$, comme prévu ;
+        \item celle du RQMC est divisée par $37$.
+    \end{itemize}
+    À $n = 2^{14}$, le RQMC est $20$ fois plus précis, soit un VRF d'environ $450$.
+
+    \mbox{}
+
+    {\blue Limites.}
+    \begin{itemize}
+        \item Le gain diminue quand la {\blue dimension effective} augmente : une simulation à événements discrets consomme des milliers d'uniformes par réplication.
+        \item En grande dimension, les suites de Halton ont de mauvaises projections ; on leur préfère les suites de Sobol' ou les réseaux de rang~1 (\texttt{QuasiMonteCarlo.jl}, LatNet Builder, SSJ).
+        \item En simulation, le QMC marche bien quand quelques variables dominent la réponse.
+    \end{itemize}
 \end{frame}
 
 \end{document}

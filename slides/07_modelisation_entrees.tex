@@ -1,325 +1,719 @@
-\documentclass[usepdftitle=false,aspectratio=169,10pt]{beamer}
+\documentclass[usepdftitle=false,aspectratio=169,compress]{beamer}
 \input{preamble_beamer.tex}
 
 \subtitle{Chapitre 7 : Modélisation des entrées à partir d'un journal d'accès}
 
+% Styles propres à cette présentation
+\pgfplotsset{
+    /pgf/number format/use comma,
+    /pgf/number format/1000 sep={\,},
+    ch7/.style={
+        axis lines=left,
+        tick label style={font=\scriptsize},
+        label style={font=\footnotesize},
+        legend style={font=\scriptsize, draw=none, fill=none},
+        legend cell align=left
+    }
+}
+\tikzset{
+    etape/.style={rectangle, rounded corners=3pt, draw=bleuUni, thick, fill=grisFond,
+                  text width=2.75cm, align=center, minimum height=1.25cm, font=\scriptsize}
+}
+\newcommand{\CVh}{\widehat{\mathrm{CV}}}
+
 \begin{document}
 
-%------------------------------------------------------------------------------
-% Diapositive 1 : Page de titre
-%------------------------------------------------------------------------------
 \begin{frame}
     \titlepage
 \end{frame}
 
-%------------------------------------------------------------------------------
-% Diapositive 2 : Plan de la séance
-%------------------------------------------------------------------------------
+\begin{frame}{Objectifs de la séance}
+Les chapitres 5 et 6 nous ont appris à générer des variables et des processus aléatoires selon n'importe quelle loi \emph{spécifiée}. Reste la question qui précède le code :
+
+\medskip
+\centerline{{\blue quelles lois, et quels paramètres, représentent fidèlement le système réel ?}}
+
+\medskip
+À la fin de la séance, vous saurez :
+\begin{itemize}
+    \item auditer un jeu de données avant de l'utiliser (censure, arrondi, stationnarité) ;
+    \item choisir une famille de lois à partir d'indicateurs simples ;
+    \item estimer ses paramètres par maximum de vraisemblance avec \texttt{fit\_mle} ;
+    \item valider l'ajustement : diagramme Q-Q, tests d'adéquation, et valeur $p$ correcte par bootstrap paramétrique ;
+    \item quoi faire sans données, ou quand aucune loi ne convient ;
+    \item mesurer l'effet du modèle d'entrée sur les résultats d'une simulation.
+\end{itemize}
+\end{frame}
+
 \begin{frame}{Plan de la séance}
     \tableofcontents
 \end{frame}
 
 %==============================================================================
-\section{Le principe \emph{Garbage In, Garbage Out} et la collecte de données}
+\section{Données et pièges}
 %==============================================================================
 
-%------------------------------------------------------------------------------
-% Diapositive 3 : Garbage In, Garbage Out et incertitude d'entrée
-%------------------------------------------------------------------------------
-\begin{frame}{Le principe \emph{Garbage In, Garbage Out} (GIGO) en simulation}
-    \begin{alertblock}{Un simulateur parfait alimenté par de mauvaises lois donne de fausses conclusions}
-        L'erreur totale sur un indicateur de performance $\mu = \E[Y]$ se décompose en :
-        \begin{enumerate}
-            \item \textbf{Incertitude stochastique interne (Monte-Carlo)} : en $\mathcal{O}(1/\sqrt{R})$, réduite en augmentant le nombre de réplications $R$ du simulateur ;
-            \item \textbf{Incertitude d'entrée (\emph{Input Uncertainty})} : en $\mathcal{O}(1/\sqrt{n})$, due à la taille finie $n$ de l'échantillon réel et au choix du modèle d'entrée. \textbf{Elle ne diminue jamais quand $R \to \infty$ !}
-        \end{enumerate}
-    \end{alertblock}
+\begin{frame}{Le principe \emph{Garbage In, Garbage Out}}
+Un simulateur transforme des entrées aléatoires en indicateurs de performance.
 
-    \vspace{0.15cm}
-    \centering
-    \begin{tikzpicture}[
-        >=Stealth, node distance=0.4cm,
-        etape/.style={rectangle, rounded corners=3pt, draw=bleuUni, thick, fill=grisFond, text width=2.9cm, align=center, minimum height=1.1cm, font=\scriptsize}
-    ]
-        \node[etape] (e1) {\textbf{1. Collecte \& audit}\\Censure, stationnarité, indépendance};
-        \node[etape, right=of e1] (e2) {\textbf{2. Exploration}\\Histogramme, $\widehat{\mathrm{CV}}$, Cullen-Frey};
-        \node[etape, right=of e2] (e3) {\textbf{3. Estimation ($\hat{\bm{\theta}}$)}\\Maximum de vraisemblance (\texttt{fit\_mle})};
-        \node[etape, right=of e3] (e4) {\textbf{4. Validation}\\Q-Q plot, KS, AD, $\chi^2$ (bootstrap), AIC};
+\medskip
+Supposons la logique des processus \texttt{@resumable} parfaite, et des millions de réplications. Les résultats restent {\red faux} si, par exemple,
+\begin{itemize}
+    \item on modélise les temps de service par une loi exponentielle alors qu'ils sont beaucoup moins variables ;
+    \item on les modélise par une loi normale alors qu'ils ont une longue queue à droite.
+\end{itemize}
 
-        \draw[->, thick, bleuUni] (e1) -- (e2);
-        \draw[->, thick, bleuUni] (e2) -- (e3);
-        \draw[->, thick, bleuUni] (e3) -- (e4);
-    \end{tikzpicture}
+\medskip
+La {\blue modélisation des entrées} (\emph{input modeling}) fait le pont entre les données observées et le modèle exécuté par \texttt{ConcurrentSim.jl}.
+
+\medskip
+Le principe est connu sous le nom de {\blue GIGO} : des entrées de mauvaise qualité donnent des conclusions de mauvaise qualité, quelle que soit la qualité du simulateur.
 \end{frame}
 
-%------------------------------------------------------------------------------
-% Diapositive 4 : Pièges des données informatiques
-%------------------------------------------------------------------------------
-\begin{frame}{Les pièges d'un journal d'accès}
-    Fil rouge : le journal d'un service web (horodatage, latence en ms), environ 86\,000 requêtes par jour.
-    \vspace{0.05cm}
-    \begin{columns}[T]
-        \begin{column}{0.48\textwidth}
-            \begin{block}{1. Censure}
-                \begin{itemize}
-                    \item Une requête expirée (délai client de 1~s) n'a pas de temps de service dans le journal.
-                    \item Requêtes servies $\neq$ demande : les requêtes rejetées (tampon plein, limiteur de débit) manquent.
-                \end{itemize}
-            \end{block}
-            \begin{block}{2. Arrondi}
-                Horodatages arrondis à la ms : une cinquantaine d'inter-arrivées valent 0, ce qui fait échouer le MLE des lois Gamma, Weibull, log-normale ($\ln 0 = -\infty$).
-            \end{block}
-        \end{column}
-        \begin{column}{0.48\textwidth}
-            \begin{block}{3. Non-stationnarité}
-                Le trafic suit un cycle quotidien (facteur 6 entre la nuit et l'après-midi).
-                \begin{itemize}
-                    \item CV des inter-arrivées sur la journée : \textbf{1,54} (mélange) ;
-                    \item dans une heure stable : \textbf{1,00} (exponentielle).
-                    \item $\Rightarrow$ arrivées = NHPP (chapitre 6).
-                \end{itemize}
-            \end{block}
-            \begin{block}{4. Dépendance sérielle}
-                Tracer le chronogramme et l'autocorrélation avant de supposer l'indépendance.
-            \end{block}
-        \end{column}
-    \end{columns}
+\begin{frame}{Deux sources d'erreur}
+On estime un indicateur $\mu = \E[Y]$ par la moyenne de $R$ réplications du simulateur. L'erreur a deux origines.
+
+\medskip
+\begin{enumerate}
+    \item Le {\blue bruit de simulation} : $R$ est fini. Cette erreur décroît en
+    {\red $\mathcal{O}(1/\sqrt{R})$} : on la réduit en augmentant le budget de calcul.
+    \medskip
+    \item L'{\blue incertitude d'entrée} (\emph{input uncertainty}) : la vraie loi $F_0$ des entrées est inconnue et estimée à partir d'un échantillon réel de taille $n$. Cette erreur est en
+    {\red $\mathcal{O}(1/\sqrt{n})$}.
+\end{enumerate}
+
+\medskip
+La seconde {\red ne diminue pas quand $R \to \infty$} : avec un modèle d'entrée mal choisi ou mal estimé, on calcule de plus en plus précisément la mauvaise quantité.
+
+\medskip
+Aucun calcul supplémentaire ne remplace donc l'examen des données.
+\end{frame}
+
+\begin{frame}{Une démarche en quatre étapes}
+\centering
+\begin{tikzpicture}[>=Stealth, node distance=0.55cm]
+    \node[etape] (e1) {\textbf{1. Collecte et audit}\\Censure, arrondi, stationnarité, indépendance};
+    \node[etape, right=of e1] (e2) {\textbf{2. Exploration}\\Histogramme, $\CVh$, asymétrie, Cullen-Frey};
+    \node[etape, right=of e2] (e3) {\textbf{3. Estimation de $\hat{\bm{\theta}}$}\\Maximum de vraisemblance (\texttt{fit\_mle})};
+    \node[etape, right=of e3] (e4) {\textbf{4. Validation}\\Q-Q plot, tests KS, AD, $\chi^2$ (bootstrap), AIC};
+    \draw[->, very thick, bleuUni] (e1) -- (e2);
+    \draw[->, very thick, bleuUni] (e2) -- (e3);
+    \draw[->, very thick, bleuUni] (e3) -- (e4);
+    \draw[->, dashed, thick, briqueChaine] (e4.south) to[out=-155, in=-25]
+        node[below, font=\scriptsize] {adéquation rejetée : autre famille, ou modèle empirique} (e2.south);
+\end{tikzpicture}
+
+\bigskip
+\raggedright
+Les sections de la séance suivent ces étapes.
+
+\medskip
+La boucle de retour est normale : on essaie plusieurs familles, et il arrive qu'aucune ne convienne.
+\end{frame}
+
+\begin{frame}[fragile]{Le fil rouge : le journal d'accès d'un service web}
+Chaque ligne du journal contient l'horodatage d'une requête (en s) et sa latence côté serveur (en ms). Les cinq premières lignes du journal du notebook :
+\begin{lstlisting}[language={}]
+     1.868  GET /api/items  200    34 ms
+     2.433  GET /api/items  200    16 ms
+     2.592  GET /api/items  200    13 ms
+     6.222  GET /api/items  200    20 ms
+     8.373  GET /api/items  200    57 ms
+\end{lstlisting}
+C'est la situation typique en informatique : les données existent, en grande quantité ({\red $86\,368$ requêtes} pour une journée), mais elles sont
+\begin{itemize}
+    \item arrondies (à la milliseconde) ;
+    \item non stationnaires (cycle quotidien) ;
+    \item parfois censurées (requêtes expirées ou rejetées).
+\end{itemize}
+Il faut en tirer deux modèles : un pour les {\blue arrivées}, un pour les {\blue temps de service}.
+\end{frame}
+
+\begin{frame}[fragile]{Un journal synthétique, mais construit comme un vrai}
+Nous fabriquons le journal, pour connaître la vraie loi et juger nos méthodes.
+\begin{lstlisting}
+taux(t) = 1.0 + 0.8 * sin(2pi * (t - 9 * 3600) / 86_400)   # req./s
+function journal_acces(rng_a, rng_s; duree = 86_400.0, taux_max = 1.8,
+                       loi_srv = Gamma(2.5, 16.0))
+    instants, latences = Float64[], Float64[]
+    t = 0.0
+    while true
+        t += randexp(rng_a) / taux_max             # candidat
+        t > duree && break
+        if rand(rng_a) <= taux(t) / taux_max       # acceptation
+            push!(instants, round(t; digits = 3))
+            push!(latences, round(rand(rng_s, loi_srv)))
+        end
+    end
+    return instants, latences
+end
+\end{lstlisting}
+Arrivées : Poisson non homogène, par amincissement (chapitre~6). Latences : $\mathrm{Gamma}(2{,}5;\,16)$, moyenne $40$~ms.
+\end{frame}
+
+\begin{frame}{Piège 1 : la censure}
+Avant de tracer un histogramme, on se demande {\blue comment les données $x_1, \dots, x_n$ ont été produites}.
+
+\medskip
+Un client HTTP qui abandonne après un délai d'expiration de 1~s ne laisse dans le journal qu'un code d'erreur, pas son temps de service. On sait seulement que ce temps dépasse 1~s : l'observation est {\blue censurée}.
+\begin{itemize}
+    \item Ne garder que les requêtes terminées {\red sous-estime} la latence moyenne.
+    \item Remplacer les requêtes expirées par des durées de 1~s la sous-estime aussi.
+\end{itemize}
+
+\medskip
+Même phénomène pour la demande : le nombre de requêtes \emph{servies} n'est pas la \emph{demande}. Les requêtes rejetées par un tampon plein ou un limiteur de débit manquent au journal.
+
+\medskip
+{\footnotesize Le traitement correct (vraisemblance pour données censurées) est esquissé dans le matériel supplémentaire.}
+\end{frame}
+
+\begin{frame}{Piège 2 : l'arrondi}
+Les horodatages et les latences sont arrondis, à la milliseconde, parfois à la seconde.
+
+\medskip
+Deux conséquences.
+\begin{itemize}
+    \item Des {\red valeurs nulles} apparaissent. Dans notre journal, {\red 52 inter-arrivées} sur $86\,367$ valent exactement $0$ : deux requêtes dans la même milliseconde.
+    \item Des {\blue ex æquo} apparaissent, que les tests conçus pour des lois continues ne prévoient pas.
+\end{itemize}
+
+\medskip
+Or la log-vraisemblance des lois Gamma, Weibull et log-normale contient $\ln x_i$, et $\ln 0 = -\infty$ : {\red l'ajustement échoue} sur une seule valeur nulle.
+
+\medskip
+En pratique : on écarte les zéros lorsqu'ils sont rares (le notebook applique \texttt{filter(>(0), ech)}), et l'on garde en tête que l'effet des ex æquo grandit quand les durées sont courtes par rapport à l'unité d'arrondi.
+\end{frame}
+
+\begin{frame}{Piège 3 : la non-stationnarité}
+Le trafic d'un service web suit un cycle quotidien. On le voit sur un {\blue chronogramme} : le nombre de requêtes par tranche horaire.
+
+\centering
+\begin{tikzpicture}
+\begin{axis}[ch7, width=13.2cm, height=5.1cm,
+    xmin=0, xmax=24, ymin=0, ymax=7500,
+    xtick={0,3,...,24}, xlabel={heure de la journée}, ylabel={requêtes par heure},
+    scaled y ticks=false, legend pos=north west]
+    \addplot[ybar interval, fill=bleuUni!25, draw=bleuUni] coordinates {(0,1321) (1,865) (2,769) (3,728) (4,951) (5,1279) (6,1834) (7,2477) (8,3287) (9,3882) (10,4772) (11,5487) (12,5959) (13,6165) (14,6364) (15,6518) (16,6175) (17,5911) (18,5301) (19,4691) (20,4021) (21,3200) (22,2559) (23,1852) (24,0)};
+    \addlegendentry{journal}
+    \addplot[red, thick, domain=0:24, samples=97] {3600*(1+0.8*sin(15*(x-9)))};
+    \addlegendentry{$3600\,\lambda(t)$}
+\end{axis}
+\end{tikzpicture}
+
+\raggedright
+De $728$ requêtes entre 3~h et 4~h à $6\,518$ entre 15~h et 16~h : un facteur $9$, celui du taux $\lambda(t)$, qui varie de $0{,}2$ à $1{,}8$ requête par seconde.
+\end{frame}
+
+\begin{frame}{Piège 3 : regrouper, c'est mélanger}
+Les inter-arrivées de la journée entière {\red ne forment pas un échantillon i.i.d.} Les regrouper produit un {\blue mélange} d'exponentielles de moyennes différentes.
+
+\medskip
+Si $X$ est exponentielle de moyenne $\Theta$, elle-même aléatoire, alors $\E[X] = \E[\Theta]$ et $\E[X^2] = 2\,\E[\Theta^2]$, donc
+\[
+{\red \mathrm{CV}_X^2 = 1 + 2\,\mathrm{CV}_\Theta^2 \;\ge\; 1.}
+\]
+
+\begin{center}
+\begin{tabular}{lcc}
+\toprule
+Inter-arrivées & $n$ & $\CVh$ \\
+\midrule
+journée entière & $86\,367$ & {\red $1{,}54$} \\
+entre 14~h et 15~h & $6\,363$ & $1{,}00$ \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+Pour notre taux sinusoïdal, la formule prédit $\mathrm{CV} = \sqrt{7/3} \approx 1{,}53$ sur la journée : c'est bien le cycle, et non une loi à queue lourde, qui explique le $1{,}54$ observé.
+\end{frame}
+
+\begin{frame}{Ce que l'audit nous apprend}
+\begin{itemize}
+    \item {\blue Arrivées.} On ne cherche pas \emph{une} loi pour les inter-arrivées de la journée. On modélise un processus de Poisson non homogène, dont on estime le taux par tranche horaire (chapitre~6) ; à l'intérieur d'une tranche stable, les inter-arrivées sont exponentielles ($\CVh \approx 1$).
+    \medskip
+    \item {\blue Indépendance.} Après le chronogramme, on trace le corrélogramme (autocorrélations empiriques) avant de supposer les observations indépendantes.
+    \medskip
+    \item {\blue Temps de service.} On travaille sur une période stable : les latences observées entre 14~h et 15~h.
+\end{itemize}
+
+\medskip
+Dans la suite, {\red $x_1, \dots, x_{500}$} désigne les 500 premières latences de cette heure. Pourquoi 500 et non les $6\,364$ disponibles ? Pour que les tests restent informatifs : nous y reviendrons.
 \end{frame}
 
 %==============================================================================
-\section{Analyse exploratoire}
+\section{Exploration}
 %==============================================================================
 
-\begin{frame}{Indicateurs exploratoires : coefficient de variation et asymétrie}
-    Échantillon positif $x_1, \dots, x_n$ de moyenne $\bar{x}$ et d'écart-type $s$.
+\begin{frame}{Choisir une famille : le support, puis la forme}
+Soit $x_1, \dots, x_n$ un échantillon supposé i.i.d.
 
-    \begin{exampleblock}{Le repère : $\widehat{\mathrm{CV}} = s / \bar{x}$}
-        \begin{itemize}
-            \item $\widehat{\mathrm{CV}} \approx 1$ $\longrightarrow$ \textbf{exponentielle} ;
-            \item $\widehat{\mathrm{CV}} < 1$ (tâches régulières : traitement d'une requête d'API) $\longrightarrow$ \textbf{Gamma} ou \textbf{Weibull} de forme $\alpha > 1$ ($\mathrm{CV}_{\mathrm{Gamma}} = 1/\sqrt{\alpha}$) ;
-            \item $\widehat{\mathrm{CV}} > 1$ (tailles de fichiers, durées de session) $\longrightarrow$ \textbf{log-normale}, \textbf{hyper-exponentielle}, \textbf{Pareto}.
-        \end{itemize}
-    \end{exampleblock}
+\medskip
+{\blue Première décision : le support.}
+\begin{itemize}
+    \item $X \in \N$ : comptages (Poisson, binomiale, géométrique) ;
+    \item $X > 0$ : durées, tailles (exponentielle, Gamma, Weibull, log-normale) ;
+    \item $X \in [a, b]$ : grandeurs bornées (uniforme, triangulaire, Bêta).
+\end{itemize}
 
-    \begin{block}{Asymétrie $\gamma_1$ et aplatissement $\beta_2$}
-        \[
-        \hat{\gamma}_1 = \frac{1}{n} \sum_{i=1}^n \left(\frac{x_i - \bar{x}}{s}\right)^3, \qquad \hat{\beta}_2 = \frac{1}{n} \sum_{i=1}^n \left(\frac{x_i - \bar{x}}{s}\right)^4 \quad (\text{normale : } 0 \text{ et } 3).
-        \]
-        Latences du journal (500 requêtes) : $\widehat{\mathrm{CV}} = 0{,}64$, $\hat{\gamma}_1 = 1{,}45$, $\hat{\beta}_2 = 6{,}6$.
-    \end{block}
+\medskip
+{\blue Seconde décision : la forme}, guidée par les moments empiriques
+\[
+\bar{x} = \frac{1}{n} \sum_{i=1}^n x_i, \qquad s^2 = \frac{1}{n-1} \sum_{i=1}^n (x_i - \bar{x})^2.
+\]
+
+Une latence est une durée : nous cherchons une loi sur $(0, \infty)$.
 \end{frame}
 
-\begin{frame}{Le diagramme de Cullen-Frey dans le plan $(\gamma_1^2,\, \beta_2)$}
-    \begin{columns}[c]
-        \begin{column}{0.54\textwidth}
-            \begin{itemize}
-                \item \textbf{Points fixes} : normale $(0, 3)$, uniforme $(0; 1{,}8)$, exponentielle $(4, 9)$.
-                \item \textbf{Droite Gamma} : $\beta_2 = 3 + \frac{3}{2} \gamma_1^2$.
-                \item \textbf{Log-normale} : au-dessus de la droite Gamma (queue plus lourde).
-                \item \textbf{Zone Bêta} : sous la droite Gamma.
-            \end{itemize}
-            \vspace{0.2cm}
-            Latences : $3 + 1{,}5 \hat{\gamma}_1^2 = 6{,}2 \approx \hat{\beta}_2 = 6{,}6$ $\Rightarrow$ Gamma, Weibull ou log-normale sont plausibles. Les moments d'ordre 3 et 4 sont très bruités : on ajoute un nuage bootstrap.
-        \end{column}
-        \begin{column}{0.43\textwidth}
-            \centering
-            \begin{tikzpicture}[>=Stealth, scale=0.68]
-                \draw[->, thick] (0,0) -- (5.5,0) node[right, font=\scriptsize] {$\gamma_1^2$};
-                \draw[->, thick] (0,0) -- (0,5.2) node[above, font=\scriptsize] {$\beta_2$};
-                \fill[bleuUni!12] (0,0.9) -- (4.5,3.8) -- (4.5,1.5) -- cycle;
-                \node[bleuUni!70!black, font=\scriptsize] at (2.6, 1.6) {Région Bêta};
-                \draw[very thick, bleuUni] (0,1.5) -- (4.5,4.5) node[right, font=\scriptsize] {Gamma};
-                \draw[very thick, dashed, briqueChaine, domain=0:4.2, samples=40]
-                    plot (\x, {1.5 + 0.72*\x + 0.08*\x*\x}) node[above, font=\scriptsize] {Log-normale};
-                \fill[black] (0,0.9) circle (2.5pt) node[left, font=\scriptsize] {Uniforme};
-                \fill[vertCode] (0,1.5) circle (2.8pt) node[left, font=\scriptsize] {Normale};
-                \fill[violetMotCle] (3.0,3.5) circle (2.8pt) node[below right, font=\scriptsize] {Exp};
-            \end{tikzpicture}
-        \end{column}
-    \end{columns}
+\begin{frame}{Le coefficient de variation}
+Pour une variable positive, le {\blue coefficient de variation} et son estimateur sont
+\[
+{\red \mathrm{CV} = \frac{\sqrt{\Var(X)}}{\E[X]}, \qquad \CVh = \frac{s}{\bar{x}}.}
+\]
+Il est sans unité, et vaut {\red exactement 1 pour la loi exponentielle}. C'est le repère.
+
+\medskip
+\begin{itemize}
+    \item $\CVh \approx 1$ : exponentielle.
+    \item $\CVh < 1$ : tâches standardisées, comme le traitement d'une requête d'API. On s'oriente vers une loi Gamma ou Weibull de forme $\alpha > 1$.
+    \item $\CVh > 1$ : forte variabilité, comme les tailles de fichiers ou les durées de session. On privilégie une log-normale, une hyper-exponentielle ou une loi de Pareto.
+\end{itemize}
+
+\medskip
+Pour la loi Gamma de forme $\alpha$, $\mathrm{CV} = 1/\sqrt{\alpha}$ : le CV empirique donne directement un ordre de grandeur de la forme, $\alpha \approx 1/\CVh^2$.
+\end{frame}
+
+\begin{frame}{Asymétrie et aplatissement}
+Deux indicateurs de forme complètent le CV, avec $\mu = \E[X]$ et $\sigma^2 = \Var(X)$.
+
+\medskip
+L'{\blue asymétrie} et l'{\blue aplatissement} sont les moments centrés réduits d'ordre 3 et 4 :
+\[
+{\red \gamma_1 = \frac{\E[(X - \mu)^3]}{\sigma^3}, \qquad \beta_2 = \frac{\E[(X - \mu)^4]}{\sigma^4}.}
+\]
+On les estime par
+\[
+\hat{\gamma}_1 = \frac{1}{n} \sum_{i=1}^n \left( \frac{x_i - \bar{x}}{s} \right)^3, \qquad
+\hat{\beta}_2 = \frac{1}{n} \sum_{i=1}^n \left( \frac{x_i - \bar{x}}{s} \right)^4.
+\]
+
+\begin{itemize}
+    \item $\gamma_1 = 0$ pour une loi symétrique ; $\gamma_1 > 0$ signale une queue à droite.
+    \item $\beta_2 = 3$ pour la loi normale ; $\beta_2 > 3$ signale des queues plus lourdes.
+\end{itemize}
+\end{frame}
+
+\begin{frame}{Exemple : les 500 latences}
+\centering
+\begin{tikzpicture}
+\begin{axis}[ch7, width=9.2cm, height=5.6cm,
+    xmin=0, xmax=200, ymin=0, ymax=0.026,
+    xlabel={latence (ms)}, ylabel={densité},
+    scaled y ticks=false,
+    yticklabel style={/pgf/number format/fixed, /pgf/number format/precision=3}]
+    \addplot[ybar interval, fill=bleuUni!25, draw=bleuUni] coordinates {(0,0.0052) (10,0.0144) (20,0.0230) (30,0.0170) (40,0.0136) (50,0.0096) (60,0.0058) (70,0.0046) (80,0.0032) (90,0.0006) (100,0.0014) (110,0.0006) (120,0.0004) (130,0.0004) (140,0.0000) (150,0.0000) (160,0.0000) (170,0.0000) (180,0.0000) (190,0.0002) (200,0)};
+\end{axis}
+\end{tikzpicture}
+\hfill
+\begin{minipage}[b]{4.4cm}
+\raggedright\small
+\begin{tabular}{ll}
+\toprule
+$n$ & $500$ \\
+minimum & $3$ ms \\
+médiane & $34$ ms \\
+maximum & $191$ ms \\
+$\bar{x}$ & $39{,}00$ ms \\
+$s$ & $24{,}79$ ms \\
+$\CVh$ & {\red $0{,}636$} \\
+$\hat{\gamma}_1$ & $1{,}454$ \\
+$\hat{\beta}_2$ & $6{,}61$ \\
+\bottomrule
+\end{tabular}
+\vspace{0.6cm}
+\end{minipage}
+
+\raggedright
+$\CVh < 1$ : moins variable qu'une exponentielle. Queue à droite marquée ($\hat{\gamma}_1 > 0$, $\hat{\beta}_2 > 3$). Ordre de grandeur de la forme d'une Gamma : $1/\CVh^2 \approx 2{,}5$.
+\end{frame}
+
+\begin{frame}{Le diagramme de Cullen-Frey}
+Le {\blue diagramme de Cullen-Frey} place chaque famille de lois dans le plan $(\gamma_1^2,\, \beta_2)$. L'asymétrie et l'aplatissement ne dépendent ni de la position ni de l'échelle, donc :
+\begin{itemize}
+    \item une loi {\blue sans paramètre de forme} est un {\red point} :
+    normale $(0, 3)$, uniforme $(0;\, 1{,}8)$, exponentielle $(4, 9)$ ;
+    \item une loi à {\blue un paramètre de forme} est une {\red courbe}. Pour la loi Gamma, $\gamma_1 = 2/\sqrt{\alpha}$ et $\beta_2 = 3 + 6/\alpha$, d'où la droite {\red $\beta_2 = 3 + \tfrac{3}{2}\, \gamma_1^2$} ; la log-normale est une courbe située au-dessus (queue plus lourde à asymétrie égale) ;
+    \item une loi à {\blue deux paramètres de forme} est une {\red région} : la loi Bêta occupe une région sous la droite Gamma.
+\end{itemize}
+
+On y place le point empirique $(\hat{\gamma}_1^2, \hat{\beta}_2)$ et l'on regarde de quelles familles il est proche.
+\end{frame}
+
+\begin{frame}{Le diagramme de Cullen-Frey des latences}
+\centering
+\begin{tikzpicture}
+\begin{axis}[ch7, width=9.0cm, height=6.4cm,
+    xmin=0, xmax=5.2, ymin=0, ymax=12,
+    xlabel={$\gamma_1^2$}, ylabel={$\beta_2$}, clip=true]
+    % région Bêta : entre la limite beta2 = 1 + gamma1^2 et la droite Gamma
+    \addplot[draw=none, fill=bleuUni!12] coordinates {(0,1) (5.2,6.2) (5.2,10.8) (0,3)} \closedcycle;
+    \addplot[gray, thin, dashed, domain=0:5.2] {1 + x};
+    \addplot[bleuUni, very thick, domain=0:5.2] {3 + 1.5*x};
+    \addplot[briqueChaine, very thick, dashed, domain=1:1.46, samples=60, variable=\t]
+        ({(\t+2)^2*(\t-1)}, {\t^4 + 2*\t^3 + 3*\t^2 - 3});
+    \addplot[only marks, mark=*, mark size=0.7pt, gray!70] coordinates {(1.7911,6.2222) (2.3550,7.7223) (2.6162,6.8783) (1.8850,6.1737) (2.3716,6.3440) (1.1587,4.5167) (2.1259,6.2346) (3.1625,8.5472) (1.7461,5.9239) (0.8941,3.6558) (2.0240,6.5073) (1.1866,4.3228) (2.2713,7.0799) (1.8760,6.3962) (3.4164,9.0730) (2.5596,7.7544) (1.9828,6.8125) (1.7363,4.8665) (2.0425,7.1335) (1.2158,4.6084) (2.5828,8.2023) (1.8388,6.2260) (2.0234,5.8944) (3.1215,8.5842) (1.2719,4.5815) (1.1229,4.0645) (2.1628,7.1627) (3.4539,9.8147) (1.0988,4.1389) (1.8955,6.3628) (2.3132,6.7929) (2.3312,6.5063) (2.1585,7.2160) (1.7929,5.1759) (2.6000,7.6920) (1.5817,4.2986) (4.9331,11.4199) (2.9063,8.5576) (2.7443,8.0739) (4.4820,10.7741) (1.7488,5.0296) (1.6548,5.0965) (2.8258,7.6058) (0.9844,3.7136) (2.6418,7.5378) (1.4623,4.5370) (3.8031,9.5240) (3.3054,8.7134) (2.4980,7.6418) (1.9243,6.0106) (1.1590,4.1498) (1.7549,6.5198) (1.0956,3.9774) (2.1310,7.0525) (1.2243,4.2523) (2.1142,6.7127) (1.1518,4.1657) (2.0237,6.7997) (0.8369,3.4054) (1.2195,4.2086) (2.7262,8.6608) (1.2265,4.1760) (2.3055,6.8033) (2.6693,7.5784) (2.1538,7.1692) (3.5096,8.5802) (0.7476,3.6210) (1.0543,3.9133) (1.2044,4.1868) (2.3688,7.6936) (0.8729,3.8114) (1.4960,4.5036) (1.7106,5.8411) (1.4042,4.4842) (2.4255,7.7328) (3.6143,9.0053) (1.9749,6.2700) (1.2325,4.3003) (1.4935,4.4706) (1.3964,5.0057) (3.4788,9.7138) (3.0605,8.6436) (1.9251,6.3939) (1.8136,5.9258) (1.7479,4.9898) (1.1863,4.4525) (0.8936,3.8410) (2.2369,6.4144) (3.2458,9.0086) (1.9762,6.2014) (2.2689,7.5093) (3.6824,9.2525) (2.0235,6.7352) (2.6790,7.2962) (2.0155,5.8455) (1.4677,4.6154) (2.2380,7.0026) (2.8924,8.6488) (1.4156,4.7253) (2.2143,6.0575) (3.3510,8.6510) (2.0763,6.3950) (1.3115,4.7234) (1.4221,4.5372) (1.2800,4.6864) (1.9907,6.1178) (1.0641,3.8451) (2.0673,6.9485) (1.4548,4.6643) (2.1341,6.5534) (1.1078,4.2701) (1.8882,6.5166) (2.3030,7.2154) (3.2777,8.2338) (3.5975,9.1237) (1.4229,4.5645) (2.4475,7.6339) (2.4816,7.5814) (2.5447,7.4612) (4.0869,10.6644) (3.3020,8.2838) (3.9236,9.5683) (1.7722,6.3226) (1.3002,4.3981) (1.4270,4.4697) (2.1793,6.9664) (0.8857,3.7625) (1.1655,4.1920) (1.9346,6.8446) (1.0215,4.0344) (1.2635,4.3524) (1.2244,4.4842) (2.1801,6.9304) (1.5490,4.8818) (2.4752,7.0471) (2.1299,6.2175) (1.2627,4.4231) (1.2325,4.5111) (1.2632,4.4860) (2.0308,6.4073) (1.9971,6.1533) (2.4916,7.8089) (1.3289,4.6845) (1.9268,6.0503) (0.7616,3.4042) (3.4998,9.6658) (2.9044,8.6012) (1.4265,4.6167) (1.4791,4.6143) (2.0215,6.2272) (2.0049,6.9140) (2.1297,6.4366) (1.2534,4.0670) (1.1822,4.3564) (1.8520,5.9268) (1.4153,4.1827) (3.2510,9.2579) (3.3401,8.5527) (2.2407,8.0599) (2.8991,8.7818) (3.3347,9.9690) (1.4971,4.5635) (1.2257,4.1751) (3.9453,9.1618) (2.5491,7.3316) (4.8013,11.6398) (1.5965,5.0078) (1.2505,4.5297) (1.4406,4.7043) (1.5215,4.6352) (1.2242,4.4512) (1.4373,4.4310) (1.2349,4.3955) (1.4074,4.3783) (2.8069,7.5889) (2.8808,8.2665) (2.0141,6.6378) (1.5420,6.1755) (1.7260,5.1251) (2.9317,7.9261) (2.0578,6.7939) (1.1868,4.6102) (2.0520,6.6165) (2.2287,6.1148) (3.4305,9.7491) (1.2248,4.4479) (3.7864,9.2916) (0.8083,3.8615) (2.0538,6.6122) (0.7943,3.6101) (1.7906,5.2408) (1.7260,6.3541) (1.4450,4.8493) (2.2253,7.0088) (2.1038,6.5125) (2.6233,7.3560) (2.5343,6.6149) (2.5339,6.9069) (2.3078,7.1995) (2.3633,6.6434)};
+    \addplot[only marks, mark=*, mark size=2.2pt, black] coordinates {(0,3) (0,1.8) (4,9)};
+    \addplot[only marks, mark=square*, mark size=2.6pt, red] coordinates {(2.114,6.615)};
+    \node[font=\scriptsize, anchor=south west] at (axis cs:0.05,3.9) {normale};
+    \draw[thin] (axis cs:0.25,4.0) -- (axis cs:0.03,3.1);
+    \node[font=\scriptsize, anchor=west] at (axis cs:0.1,1.75) {uniforme};
+    \node[font=\scriptsize, anchor=north west] at (axis cs:4.02,8.9) {exponentielle};
+    \node[font=\scriptsize, bleuUni, anchor=north west] at (axis cs:3.05,7.5) {Gamma};
+    \node[font=\scriptsize, briqueChaine, anchor=south east] at (axis cs:3.0,10.3) {log-normale};
+    \node[font=\scriptsize, bleuUni!80!black] at (axis cs:4.3,6.4) {région Bêta};
+    \node[font=\scriptsize, gray, anchor=north west] at (axis cs:2.3,2.6) {impossible : $\beta_2 < 1 + \gamma_1^2$};
+    \node[font=\scriptsize, red, anchor=south east] at (axis cs:2.05,6.75) {latences};
+\end{axis}
+\end{tikzpicture}
+\hfill
+\begin{minipage}[b]{4.1cm}
+\raggedright\small
+Point empirique : $(2{,}11;\ 6{,}61)$.
+
+\medskip
+Sur la droite Gamma, à la même abscisse : $3 + 1{,}5 \times 2{,}11 = 6{,}17$.
+
+\medskip
+Points gris : 200 rééchantillonnages (\emph{bootstrap}) des 500 latences.
+\vspace{1.2cm}
+\end{minipage}
+\end{frame}
+
+\begin{frame}{Lecture du diagramme}
+Le point des latences est {\blue proche de la droite Gamma}, loin du point exponentiel et du point normal.
+
+\medskip
+Mais les moments d'ordre 3 et 4 sont {\red très variables} : le nuage obtenu par rééchantillonnage s'étale largement, de part et d'autre de la droite Gamma et jusqu'à la courbe log-normale.
+
+\medskip
+Le diagramme oriente le choix ; il ne tranche pas.
+
+\medskip
+Conclusion de l'exploration : trois candidats plausibles,
+\[
+{\red \text{Gamma, Weibull, log-normale,}}
+\]
+auxquels nous ajoutons l'exponentielle comme modèle naïf de comparaison.
 \end{frame}
 
 %==============================================================================
-\section{Estimation des paramètres}
+\section{Estimation}
 %==============================================================================
 
-\begin{frame}{Maximum de vraisemblance avec \texttt{fit\_mle}}
-    \begin{block}{Principe}
-        $\hat{\bm{\theta}}_{\text{MLE}} = \arg\max_{\bm{\theta}} \ell(\bm{\theta})$, avec $\ell(\bm{\theta}) = \sum_{i=1}^n \ln f(x_i; \bm{\theta})$. Consistant, asymptotiquement efficace, invariant. (La méthode des moments, plus simple, sert de point de départ.)
-    \end{block}
-    \begin{center}
-    \small
-    \begin{tabular}{lll}
-    \toprule
-    \textbf{Loi} & \textbf{Ce que calcule \texttt{fit\_mle}} & \textbf{Attention} \\
-    \midrule
-    Exponentielle & moyenne $\hat{\theta} = \bar{x}$ & \texttt{Exponential(2.0)} a pour \emph{moyenne} 2 \\
-    Normale & $\bar{x}$ et $\frac{1}{n}\sum (x_i - \bar{x})^2$ & variance divisée par $n$ \\
-    Log-normale & moyenne et écart-type des $\ln x_i$ & et non des $x_i$ \\
-    Gamma & $\hat{\theta} = \bar{x}/\hat{\alpha}$, $\hat{\alpha}$ par Newton & échelle, pas taux \\
-    Weibull & $\hat{\alpha}$ racine d'une équation scalaire & résolution numérique \\
-    \bottomrule
-    \end{tabular}
-    \end{center}
-    Les dérivations sont dans l'annexe du chapitre~7 des notes.
+\begin{frame}{La méthode des moments}
+Une famille $\{ f(x; \bm{\theta}),\ \bm{\theta} \in \Theta \subseteq \R^p \}$ est choisie. Il faut estimer $\bm{\theta}$.
+
+\begin{block}{Définition (méthode des moments)}
+On égale les $p$ premiers moments théoriques $\E_{\bm{\theta}}[X^k]$ aux moments empiriques $\frac{1}{n} \sum_{i} x_i^k$, $k = 1, \dots, p$, et on résout en $\bm{\theta}$.
+\end{block}
+
+{\blue Exemple : loi Gamma} de forme $\alpha$ et d'échelle $\theta$. On a $\E[X] = \alpha\theta$ et $\Var(X) = \alpha\theta^2$, d'où
+\[
+\tilde{\alpha} = \frac{\bar{x}^2}{s^2}, \qquad \tilde{\theta} = \frac{s^2}{\bar{x}}.
+\]
+Pour les latences : $\tilde{\alpha} = (39{,}00 / 24{,}79)^2 = 2{,}47$ et $\tilde{\theta} = 24{,}79^2 / 39{,}00 = 15{,}76$~ms.
+
+\medskip
+La méthode est simple ; elle sert souvent de {\blue point de départ} à une méthode plus précise.
+\end{frame}
+
+\begin{frame}{Le maximum de vraisemblance}
+\begin{block}{Définition (maximum de vraisemblance, MLE)}
+La log-vraisemblance d'un échantillon i.i.d.\ est
+\[
+\ell(\bm{\theta}) = \sum_{i=1}^n \ln f(x_i; \bm{\theta}),
+\]
+et l'estimateur du maximum de vraisemblance est $\hat{\bm{\theta}}_{\text{MLE}} = \arg\max_{\bm{\theta} \in \Theta} \ell(\bm{\theta})$.
+\end{block}
+C'est l'estimateur que l'on préfère à la méthode des moments.
+
+On retient le paramètre qui rend les données observées les plus vraisemblables. Sous des conditions de régularité, le MLE est
+\begin{itemize}
+    \item {\blue consistant} : $\hat{\bm{\theta}} \to \bm{\theta}_0$ quand $n \to \infty$ ;
+    \item {\blue asymptotiquement normal et efficace} : sa variance asymptotique est minimale ;
+    \item {\blue invariant} : le MLE de $g(\bm{\theta})$ est $g(\hat{\bm{\theta}})$.
+\end{itemize}
+\end{frame}
+
+\begin{frame}{Exemple : la loi exponentielle}
+Avec $f(x; \theta) = \frac{1}{\theta} e^{-x/\theta}$ (moyenne $\theta$), la log-vraisemblance est
+$\ell(\theta) = -n \ln \theta - n\bar{x}/\theta$.
+
+\centering
+\begin{tikzpicture}
+\begin{axis}[ch7, width=11cm, height=4.6cm,
+    xmin=25, xmax=60, ymin=-2385, ymax=-2325,
+    xlabel={$\theta$ (ms)}, ylabel={$\ell(\theta)$},
+    ytick={-2380,-2360,-2340}, scaled y ticks=false]
+    \addplot[bleuUni, very thick, domain=25:60, samples=120] {-500*ln(x) - 500*38.996/x};
+    \draw[dashed, gray] (axis cs:38.996,-2385) -- (axis cs:38.996,-2331.73);
+    \addplot[only marks, mark=*, red, mark size=2.2pt] coordinates {(38.996,-2331.73)};
+    \node[font=\scriptsize, red, anchor=west] at (axis cs:39.6,-2360) {$\hat{\theta} = \bar{x} = 39{,}00$};
+\end{axis}
+\end{tikzpicture}
+
+\raggedright
+$\ell'(\theta) = -n/\theta + n\bar{x}/\theta^2 = 0$ donne {\red $\hat{\theta} = \bar{x}$} : ici $39{,}00$~ms, avec $\ell(\hat{\theta}) = -2331{,}7$. Par invariance, le MLE du taux est $\hat{\lambda} = 1/\bar{x}$.
+\end{frame}
+
+\begin{frame}{Ce que calcule \texttt{fit\_mle}}
+En pratique, on n'écrit pas ces estimateurs à la main : \texttt{fit\_mle(Loi, x)}, de \texttt{Distributions.jl}, les implémente pour les lois usuelles.
+
+\medskip
+\begin{center}
+\small
+\begin{tabular}{lll}
+\toprule
+Loi & MLE & Remarque \\
+\midrule
+$\mathrm{Exp}$ (moyenne $\theta$) & $\hat{\theta} = \bar{x}$ & identique à la méthode des moments \\
+$\mathcal{N}(\mu, \sigma^2)$ & $\hat{\mu} = \bar{x}$, $\hat{\sigma}^2 = \frac{n-1}{n} s^2$ & variance divisée par $n$, biaisée \\
+$\mathrm{LogNormal}(\mu, \sigma)$ & moyenne et écart-type des $\ln x_i$ & et non des $x_i$ \\
+$\mathrm{Gamma}(\alpha, \theta)$ & $\hat{\theta} = \bar{x}/\hat{\alpha}$, $\hat{\alpha}$ racine d'une équation & résolue par Newton \\
+$\mathrm{Weibull}(\alpha, \beta)$ & $\hat{\alpha}$ racine d'une équation scalaire & résolue numériquement \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\medskip
+Les dérivations sont dans l'annexe du chapitre~7 des notes.
+
+\medskip
+{\red Attention à la paramétrisation} : \texttt{Distributions.jl} paramètre l'exponentielle et la Gamma par l'\emph{échelle} $\theta$, et non par le taux $\lambda = 1/\theta$. \texttt{Exponential(2.0)} a pour \emph{moyenne} $2$.
+\end{frame}
+
+\begin{frame}{Exemple : la loi Gamma}
+Pour la loi Gamma, annuler $\partial \ell / \partial \theta$ impose $\theta = \bar{x}/\alpha$, et $\hat{\alpha}$ est la racine de
+\[
+{\red \ln \alpha - \psi(\alpha) = \ln \bar{x} - \frac{1}{n} \sum_{i=1}^n \ln x_i,} \qquad \psi = \Gamma'/\Gamma \ \text{(fonction digamma)}.
+\]
+Le membre de gauche décroît de $+\infty$ à $0$, celui de droite est strictement positif dès que les $x_i$ ne sont pas tous égaux : {\blue la racine existe et est unique}.
+
+Pour les latences, le membre de droite vaut $0{,}2059$. Méthode de Newton, lancée depuis l'estimateur des moments :
+\begin{center}
+\small
+\begin{tabular}{lcccc}
+\toprule
+itération & 0 (moments) & 1 & 2 & 3 \\
+\midrule
+$\alpha$ & $2{,}4738$ & $2{,}5777$ & $2{,}5825$ & $2{,}5825$ \\
+\bottomrule
+\end{tabular}
+\end{center}
+D'où $\hat{\alpha} = 2{,}58$ et $\hat{\theta} = 39{,}00 / 2{,}5825 = 15{,}10$~ms, ce que renvoie \texttt{fit\_mle(Gamma, x)}.
+\end{frame}
+
+\begin{frame}{Les quatre lois ajustées}
+\centering
+\begin{tikzpicture}
+\begin{axis}[ch7, width=13.4cm, height=5.6cm,
+    xmin=0, xmax=200, ymin=0, ymax=0.027,
+    xlabel={latence (ms)}, ylabel={densité},
+    scaled y ticks=false,
+    yticklabel style={/pgf/number format/fixed, /pgf/number format/precision=3},
+    legend pos=north east]
+    \addplot[ybar interval, fill=gray!15, draw=gray!60, forget plot] coordinates {(0,0.0052) (10,0.0144) (20,0.0230) (30,0.0170) (40,0.0136) (50,0.0096) (60,0.0058) (70,0.0046) (80,0.0032) (90,0.0006) (100,0.0014) (110,0.0006) (120,0.0004) (130,0.0004) (140,0.0000) (150,0.0000) (160,0.0000) (170,0.0000) (180,0.0000) (190,0.0002) (200,0)};
+    \addplot[red, very thick, domain=0.5:200, samples=150] {6.393969e-4 * x^1.58247 * exp(-x/15.10027)};
+    \addlegendentry{$\mathrm{Gamma}(2{,}58;\ 15{,}10)$}
+    \addplot[bleuUni, very thick, dashed, domain=0.5:200, samples=150] {(1.672749/43.8345) * (x/43.8345)^0.672749 * exp(-(x/43.8345)^1.672749)};
+    \addlegendentry{$\mathrm{Weibull}(1{,}67;\ 43{,}83)$}
+    \addplot[vertCode, very thick, dashdotted, domain=0.5:200, samples=150] {exp(-(ln(x) - 3.457526)^2 / (2*0.681208^2)) / (x * 0.681208 * 2.5066283)};
+    \addlegendentry{$\mathrm{LogNormal}(3{,}46;\ 0{,}68)$}
+    \addplot[black, thick, dotted, domain=0:200, samples=100] {exp(-x/38.996)/38.996};
+    \addlegendentry{$\mathrm{Exp}(39{,}00)$}
+\end{axis}
+\end{tikzpicture}
+
+\raggedright
+Trois lois suivent l'histogramme ; l'exponentielle, décroissante, ne peut pas reproduire le mode. Il reste à départager les trois autres.
 \end{frame}
 
 %==============================================================================
 \section{Tests d'adéquation}
 %==============================================================================
 
-\begin{frame}{Diagnostics graphiques : Q-Q plot et P-P plot}
-    Échantillon trié $x_{(1)} \le \dots \le x_{(n)}$, niveaux $p_i = (i - 0{,}5)/n$ :
-    \begin{columns}[T]
-        \begin{column}{0.48\textwidth}
-            \begin{exampleblock}{Q-Q plot : $\bigl(F^{-1}(p_i; \hat{\bm{\theta}}),\, x_{(i)}\bigr)$}
-                \begin{itemize}
-                    \item dans l'unité des données ;
-                    \item \textbf{amplifie les écarts dans les queues} ;
-                    \item crucial en files d'attente : les longues requêtes gouvernent la congestion.
-                \end{itemize}
-            \end{exampleblock}
-        \end{column}
-        \begin{column}{0.48\textwidth}
-            \begin{block}{P-P plot : $\bigl(p_i,\, F(x_{(i)}; \hat{\bm{\theta}})\bigr)$}
-                \begin{itemize}
-                    \item sur $[0,1]^2$ ;
-                    \item écrase les queues ;
-                    \item sensible aux écarts au centre de la loi.
-                \end{itemize}
-            \end{block}
-        \end{column}
-    \end{columns}
+\begin{frame}{Valider : comparer les données à la loi ajustée}
+Ajuster les paramètres ne garantit pas que la famille soit adaptée : \texttt{fit\_mle} renvoie toujours une loi, même absurde.
+
+\medskip
+Il faut comparer la distribution empirique à la loi ajustée $F(\cdot\,; \hat{\bm{\theta}})$. Deux types d'outils :
+\begin{itemize}
+    \item des {\blue diagnostics graphiques} : diagrammes Q-Q et P-P ;
+    \item des {\blue tests formels} : Kolmogorov-Smirnov, Anderson-Darling, $\chi^2$ de Pearson.
+\end{itemize}
+
+\medskip
+Notations pour toute la section : l'échantillon trié est
+\[
+x_{(1)} \le x_{(2)} \le \dots \le x_{(n)},
+\]
+et l'on associe à $x_{(i)}$ le niveau de probabilité
+\[
+{\red p_i = \frac{i - 0{,}5}{n}.}
+\]
 \end{frame}
 
-\begin{frame}{Tests formels avec \texttt{HypothesisTests.jl}}
-    $H_0$ : « les données suivent $F$ ». \texttt{pvalue(test)} donne la valeur $p$.
-    \vspace{0.1cm}
-    \begin{center}
-    \small
-    \begin{tabularx}{\textwidth}{l l X}
-    \toprule
-    \textbf{Test} & \textbf{Fonction} & \textbf{Ce qu'il mesure} \\
-    \midrule
-    Kolmogorov-Smirnov & \texttt{ExactOneSampleKSTest(x, d)} & $D_n = \sup_x |F_n(x) - F(x)|$ \\
-    Anderson-Darling & \texttt{OneSampleADTest(x, d)} & écart pondéré par $1/(F(1-F))$ : \textbf{queues} \\
-    $\chi^2$ de Pearson & \texttt{ChisqTest(O, p)} & $\sum_j (O_j - np_j)^2/(np_j)$ ; classes équiprobables, $E_j \ge 5$ \\
-    \bottomrule
-    \end{tabularx}
-    \end{center}
-    \begin{alertblock}{Ces valeurs $p$ supposent la loi $F$ connue a priori}
-        Or on teste presque toujours une loi \textbf{ajustée sur les mêmes données}.
-    \end{alertblock}
+\begin{frame}{Le diagramme Q-Q}
+Le {\blue diagramme Q-Q} (quantile-quantile) trace les points
+\[
+{\red \bigl( F^{-1}(p_i; \hat{\bm{\theta}}),\ x_{(i)} \bigr), \qquad i = 1, \dots, n :}
+\]
+en abscisse le quantile du modèle, en ordonnée le quantile observé.
+
+\medskip
+\begin{itemize}
+    \item Si le modèle est adéquat, les points s'alignent sur la droite $y = x$.
+    \item Les axes sont dans l'unité des données (ici des millisecondes).
+    \item Le diagramme {\red amplifie les écarts dans les queues}, là où les quantiles sont espacés.
+\end{itemize}
+
+\medskip
+Or ce sont les queues qui gouvernent les attentes longues dans une file : une seule requête très lente retarde toutes celles qui la suivent.
+
+\medskip
+C'est l'outil graphique le plus utile en simulation.
 \end{frame}
 
-\begin{frame}{Paramètres estimés : on vérifie par simulation}
-    Expérience du notebook : $2\,000$ échantillons de taille $100$ d'une loi exponentielle ($H_0$ vraie), test KS au seuil de 5\,\%.
-    \begin{center}
-    \begin{tabular}{lc}
-    \toprule
-    & \textbf{Taux de rejet} (attendu : 5\,\%) \\
-    \midrule
-    Paramètre connu & 5,2\,\% \\
-    Paramètre estimé par \texttt{fit\_mle} & \textbf{0,6\,\%} \\
-    \bottomrule
-    \end{tabular}
-    \end{center}
-    La loi ajustée est « tirée » vers les données : $D_n$ est trop petit, le test ne rejette presque jamais.
-    \begin{block}{Corrections}
-        \begin{itemize}
-            \item $\chi^2$ : retirer un degré de liberté par paramètre estimé ($k - 1 - p$) ;
-            \item KS, AD : tables corrigées (Lilliefors, Stephens) ;
-            \item \textbf{solution générale : le bootstrap paramétrique}.
-        \end{itemize}
-    \end{block}
+\begin{frame}{Diagrammes Q-Q des latences}
+\centering
+\begin{tikzpicture}
+\begin{axis}[ch7, width=6.9cm, height=5.3cm, title={\footnotesize Gamma ajustée},
+    xmin=0, xmax=200, ymin=0, ymax=200,
+    xlabel={quantile du modèle (ms)}, ylabel={quantile observé (ms)}]
+    \addplot[briqueChaine, dashed, thick, domain=0:200] {x};
+    \addplot[only marks, mark=*, mark size=0.9pt, bleuUni] coordinates {(3.409,4.0) (5.708,5.0) (7.212,7.0) (8.429,8.0) (9.486,10.0) (10.442,11.0) (11.324,11.0) (12.153,12.0) (12.940,13.0) (13.694,14.0) (14.420,15.0) (15.125,16.0) (15.810,16.0) (16.480,17.0) (17.137,18.0) (17.783,19.0) (18.419,20.0) (19.048,20.0) (19.670,20.0) (20.286,21.0) (20.898,21.0) (21.507,22.0) (22.113,22.0) (22.717,23.0) (23.319,24.0) (23.921,24.0) (24.523,24.0) (25.126,25.0) (25.730,25.0) (26.335,26.0) (26.943,27.0) (27.553,27.0) (28.167,28.0) (28.785,28.0) (29.407,29.0) (30.034,29.0) (30.666,30.0) (31.304,31.0) (31.948,32.0) (32.600,32.0) (33.259,33.0) (33.926,34.0) (34.603,34.0) (35.288,35.0) (35.984,36.0) (36.691,36.0) (37.409,37.0) (38.140,38.0) (38.885,39.0) (39.644,39.0) (40.418,40.0) (41.209,40.0) (42.018,41.0) (42.846,42.0) (43.695,42.0) (44.565,43.0) (45.460,45.0) (46.381,46.0) (47.329,46.0) (48.308,47.0) (49.320,49.0) (50.369,50.0) (51.457,51.0) (52.589,53.0) (53.769,54.0) (55.003,54.0) (56.296,56.0) (57.657,57.0) (59.093,58.0) (60.616,60.0) (62.238,62.0) (63.974,65.0) (65.846,67.0) (67.879,68.0) (70.105,71.0) (72.572,73.0) (75.343,76.0) (78.512,79.0) (82.224,81.0) (86.725,85.0) (90.374,87.0) (91.397,89.0) (92.473,93.0) (93.611,97.0) (94.815,98.0) (96.096,101.0) (97.465,102.0) (98.934,102.0) (100.520,103.0) (102.244,105.0) (104.133,109.0) (106.225,109.0) (108.568,115.0) (111.234,116.0) (114.331,118.0) (118.030,122.0) (122.631,126.0) (128.742,130.0) (137.926,136.0) (157.359,191.0)};
+\end{axis}
+\end{tikzpicture}
+\hfill
+\begin{tikzpicture}
+\begin{axis}[ch7, width=6.9cm, height=5.3cm, title={\footnotesize Exponentielle ajustée},
+    xmin=0, xmax=280, ymin=0, ymax=200,
+    xlabel={quantile du modèle (ms)}, ylabel={quantile observé (ms)}]
+    \addplot[briqueChaine, dashed, thick, domain=0:200] {x};
+    \addplot[only marks, mark=*, mark size=0.9pt, bleuUni] coordinates {(0.195,4.0) (0.669,5.0) (1.148,7.0) (1.633,8.0) (2.124,10.0) (2.621,11.0) (3.125,11.0) (3.635,12.0) (4.152,13.0) (4.676,14.0) (5.207,15.0) (5.746,16.0) (6.292,16.0) (6.846,17.0) (7.407,18.0) (7.977,19.0) (8.556,20.0) (9.143,20.0) (9.739,20.0) (10.344,21.0) (10.959,21.0) (11.584,22.0) (12.219,22.0) (12.865,23.0) (13.521,24.0) (14.188,24.0) (14.868,24.0) (15.559,25.0) (16.263,25.0) (16.979,26.0) (17.709,27.0) (18.453,27.0) (19.212,28.0) (19.985,28.0) (20.774,29.0) (21.580,29.0) (22.402,30.0) (23.242,31.0) (24.101,32.0) (24.979,32.0) (25.877,33.0) (26.797,34.0) (27.738,34.0) (28.703,35.0) (29.693,36.0) (30.708,36.0) (31.750,37.0) (32.821,38.0) (33.922,39.0) (35.055,39.0) (36.222,40.0) (37.425,40.0) (38.667,41.0) (39.949,42.0) (41.275,42.0) (42.647,43.0) (44.069,45.0) (45.546,46.0) (47.080,46.0) (48.678,47.0) (50.343,49.0) (52.083,50.0) (53.904,51.0) (55.815,53.0) (57.823,54.0) (59.941,54.0) (62.181,56.0) (64.557,57.0) (67.088,58.0) (69.794,60.0) (72.701,62.0) (75.844,65.0) (79.262,67.0) (83.008,68.0) (87.153,71.0) (91.792,73.0) (97.058,76.0) (103.147,79.0) (110.367,81.0) (119.234,85.0) (126.511,87.0) (128.563,89.0) (130.730,93.0) (133.025,97.0) (135.463,98.0) (138.064,101.0) (140.850,102.0) (143.852,102.0) (147.103,103.0) (150.651,105.0) (154.553,109.0) (158.891,109.0) (163.772,115.0) (169.352,116.0) (175.867,118.0) (183.692,122.0) (193.492,126.0) (206.613,130.0) (226.533,136.0) (269.375,191.0)};
+\end{axis}
+\end{tikzpicture}
+
+\raggedright
+Gamma : points alignés, sauf la plus grande latence ($191$~ms, pour $157$~ms attendus). Exponentielle : trop de petites valeurs prévues, et une queue beaucoup trop longue ($269$~ms).
 \end{frame}
 
-\begin{frame}{Valeur $p$ par bootstrap paramétrique}
-    \begin{exampleblock}{Algorithme}
-        \begin{enumerate}
-            \item Ajuster $\hat{\bm{\theta}}$ sur les données, calculer $D_{\text{obs}}$.
-            \item Pour $b = 1, \dots, B$ : tirer $n$ valeurs selon $F(\cdot\,; \hat{\bm{\theta}})$, \textbf{réajuster} $\hat{\bm{\theta}}^{(b)}$, calculer $D^{(b)}$.
-            \item $p = \bigl(1 + \#\{D^{(b)} \ge D_{\text{obs}}\}\bigr) / (B + 1)$.
-        \end{enumerate}
-    \end{exampleblock}
-    Le réajustement à l'étape 2 reproduit l'effet de l'estimation. Coût : $B$ ajustements (quelques secondes pour $B = 500$, $n = 500$).
-    \vspace{0.2cm}
-    \begin{center}
-    \small
-    \begin{tabular}{llcc}
-    \toprule
-    \textbf{Données} & \textbf{Loi} & \textbf{$p$ naïve} & \textbf{$p$ bootstrap} \\
-    \midrule
-    Latences & Gamma & 0,695 & 0,29 \\
-    Latences & Exponentielle & $< 10^{-4}$ & 0,002 \\
-    Inter-arrivées, 14h--15h & Exponentielle & 0,646 & 0,43 \\
-    Inter-arrivées, journée & Exponentielle & 0,070 & \textbf{0,008} \\
-    \bottomrule
-    \end{tabular}
-    \end{center}
-    Sur la journée, seul le test corrigé détecte le mélange de régimes.
+\begin{frame}{Le diagramme P-P}
+Le {\blue diagramme P-P} trace les points $\bigl( p_i,\ F(x_{(i)}; \hat{\bm{\theta}}) \bigr)$ dans le carré $[0,1]^2$.
+
+\centering
+\begin{tikzpicture}
+\begin{axis}[ch7, width=5.3cm, height=4.7cm, title={\footnotesize Gamma ajustée},
+    xmin=0, xmax=1, ymin=0, ymax=1,
+    xlabel={$p_i$}, ylabel={$F(x_{(i)}; \hat{\bm{\theta}})$}]
+    \addplot[briqueChaine, dashed, thick, domain=0:1] {x};
+    \addplot[only marks, mark=*, mark size=0.9pt, bleuUni] coordinates {(0.0050,0.0073) (0.0170,0.0125) (0.0290,0.0271) (0.0410,0.0365) (0.0530,0.0593) (0.0650,0.0725) (0.0770,0.0725) (0.0890,0.0867) (0.1010,0.1019) (0.1130,0.1180) (0.1250,0.1349) (0.1370,0.1524) (0.1490,0.1524) (0.1610,0.1705) (0.1730,0.1891) (0.1850,0.2081) (0.1970,0.2274) (0.2090,0.2274) (0.2210,0.2274) (0.2330,0.2470) (0.2450,0.2470) (0.2570,0.2668) (0.2690,0.2668) (0.2810,0.2866) (0.2930,0.3066) (0.3050,0.3066) (0.3170,0.3066) (0.3290,0.3265) (0.3410,0.3265) (0.3530,0.3464) (0.3650,0.3661) (0.3770,0.3661) (0.3890,0.3857) (0.4010,0.3857) (0.4130,0.4052) (0.4250,0.4052) (0.4370,0.4244) (0.4490,0.4433) (0.4610,0.4620) (0.4730,0.4620) (0.4850,0.4803) (0.4970,0.4983) (0.5090,0.4983) (0.5210,0.5160) (0.5330,0.5333) (0.5450,0.5333) (0.5570,0.5502) (0.5690,0.5667) (0.5810,0.5828) (0.5930,0.5828) (0.6050,0.5985) (0.6170,0.5985) (0.6290,0.6138) (0.6410,0.6287) (0.6530,0.6287) (0.6650,0.6432) (0.6770,0.6709) (0.6890,0.6841) (0.7010,0.6841) (0.7130,0.6969) (0.7250,0.7212) (0.7370,0.7328) (0.7490,0.7440) (0.7610,0.7652) (0.7730,0.7753) (0.7850,0.7753) (0.7970,0.7943) (0.8090,0.8033) (0.8210,0.8119) (0.8330,0.8282) (0.8450,0.8433) (0.8570,0.8637) (0.8690,0.8759) (0.8810,0.8817) (0.8930,0.8975) (0.9050,0.9070) (0.9170,0.9196) (0.9290,0.9307) (0.9410,0.9373) (0.9530,0.9487) (0.9650,0.9659) (0.9770,0.9798) (0.9890,0.9910)};
+\end{axis}
+\end{tikzpicture}
+\hspace{0.4cm}
+\begin{tikzpicture}
+\begin{axis}[ch7, width=5.3cm, height=4.7cm, title={\footnotesize Exponentielle ajustée},
+    xmin=0, xmax=1, ymin=0, ymax=1,
+    xlabel={$p_i$}, ylabel={$F(x_{(i)}; \hat{\bm{\theta}})$}]
+    \addplot[briqueChaine, dashed, thick, domain=0:1] {x};
+    \addplot[only marks, mark=*, mark size=0.9pt, bleuUni] coordinates {(0.0050,0.0975) (0.0170,0.1203) (0.0290,0.1643) (0.0410,0.1855) (0.0530,0.2262) (0.0650,0.2458) (0.0770,0.2458) (0.0890,0.2649) (0.1010,0.2835) (0.1130,0.3016) (0.1250,0.3193) (0.1370,0.3365) (0.1490,0.3365) (0.1610,0.3533) (0.1730,0.3697) (0.1850,0.3857) (0.1970,0.4012) (0.2090,0.4012) (0.2210,0.4012) (0.2330,0.4164) (0.2450,0.4164) (0.2570,0.4312) (0.2690,0.4312) (0.2810,0.4456) (0.2930,0.4596) (0.3050,0.4596) (0.3170,0.4596) (0.3290,0.4733) (0.3410,0.4733) (0.3530,0.4866) (0.3650,0.4996) (0.3770,0.4996) (0.3890,0.5123) (0.4010,0.5123) (0.4130,0.5246) (0.4250,0.5246) (0.4370,0.5367) (0.4490,0.5484) (0.4610,0.5598) (0.4730,0.5598) (0.4850,0.5710) (0.4970,0.5818) (0.5090,0.5818) (0.5210,0.5924) (0.5330,0.6027) (0.5450,0.6027) (0.5570,0.6128) (0.5690,0.6226) (0.5810,0.6322) (0.5930,0.6322) (0.6050,0.6415) (0.6170,0.6415) (0.6290,0.6505) (0.6410,0.6594) (0.6530,0.6594) (0.6650,0.6680) (0.6770,0.6846) (0.6890,0.6926) (0.7010,0.6926) (0.7130,0.7004) (0.7250,0.7154) (0.7370,0.7226) (0.7490,0.7296) (0.7610,0.7431) (0.7730,0.7496) (0.7850,0.7496) (0.7970,0.7621) (0.8090,0.7682) (0.8210,0.7740) (0.8330,0.7853) (0.8450,0.7961) (0.8570,0.8112) (0.8690,0.8206) (0.8810,0.8251) (0.8930,0.8381) (0.9050,0.8462) (0.9170,0.8576) (0.9290,0.8681) (0.9410,0.8747) (0.9530,0.8869) (0.9650,0.9079) (0.9770,0.9287) (0.9890,0.9515)};
+\end{axis}
+\end{tikzpicture}
+
+\raggedright
+Il met en évidence les écarts {\blue au centre} de la distribution, mais {\red écrase les queues} : la latence de $191$~ms, si visible sur le Q-Q, se perd ici dans le coin supérieur droit.
 \end{frame}
 
-\begin{frame}{Échantillons massifs : critères AIC et BIC}
-    Avec des dizaines de milliers de lignes de journal, les tests rejettent \textbf{toutes} les lois pour des écarts sans effet pratique.
-    \begin{block}{Classer plutôt que tester}
-        \[
-        \mathrm{AIC} = -2\, \ell(\hat{\bm{\theta}}) + 2p, \qquad \mathrm{BIC} = -2\, \ell(\hat{\bm{\theta}}) + p \ln n,
-        \]
-        on retient le modèle qui \textbf{minimise} le critère, puis on vérifie les queues au Q-Q plot.
-    \end{block}
-    \begin{center}
-    \small
-    \begin{tabular}{lrrr}
-    \toprule
-    \textbf{Famille} & \textbf{AIC} & \textbf{KS : $p$ naïve} & \textbf{AD : $p$ naïve} \\
-    \midrule
-    Exponentielle & 4665,5 & $<10^{-4}$ & $<10^{-4}$ \\
-    Gamma & \textbf{4470,0} & 0,695 & 0,956 \\
-    Weibull & 4487,2 & 0,190 & 0,167 \\
-    Log-normale & 4495,6 & 0,117 & 0,071 \\
-    \bottomrule
-    \end{tabular}
-    \end{center}
-    500 latences ; vraie loi $\mathrm{Gamma}(2{,}5;\, 16)$, moyenne 40~ms.
+\begin{frame}{Tests formels : le test de Kolmogorov-Smirnov}
+On teste $H_0$ : « les données suivent la loi $F$ ».
+
+\medskip
+La {\blue fonction de répartition empirique} est $F_n(x) = \frac{1}{n} \sum_{i=1}^n \ind\{x_i \le x\}$. Le test de {\blue Kolmogorov-Smirnov} (KS) mesure le plus grand écart vertical :
+\[
+{\red D_n = \sup_x \bigl| F_n(x) - F(x) \bigr|.}
+\]
+Comme $F_n$ est en escalier, le supremum se calcule aux points de l'échantillon : avec $u_i = F(x_{(i)})$,
+\[
+D_n = \max_{1 \le i \le n} \max\Bigl( \frac{i}{n} - u_i,\ u_i - \frac{i-1}{n} \Bigr).
+\]
+
+Si $F$ est continue et {\red entièrement spécifiée}, la loi de $D_n$ sous $H_0$ ne dépend pas de $F$ (chapitre~5) : elle est tabulée, d'où une valeur $p$.
+
+\medskip
+On rejette $H_0$ quand $D_n$ est trop grand, c'est-à-dire quand la valeur $p$ est petite.
 \end{frame}
 
-%==============================================================================
-\section{Sans données, lois empiriques}
-%==============================================================================
+\begin{frame}{La statistique $D_n$ sur les latences}
+\centering
+\begin{tikzpicture}
+\begin{axis}[ch7, width=13.4cm, height=5.5cm,
+    xmin=0, xmax=150, ymin=0, ymax=1.02,
+    xlabel={latence (ms)}, ylabel={probabilité cumulée},
+    legend pos=south east]
+    \addplot[const plot, black, thick] coordinates {(0,0) (3.0,0.0020) (4.0,0.0120) (5.0,0.0180) (6.0,0.0240) (7.0,0.0380) (8.0,0.0480) (9.0,0.0520) (10.0,0.0640) (11.0,0.0800) (12.0,0.0940) (13.0,0.1060) (14.0,0.1200) (15.0,0.1360) (16.0,0.1540) (17.0,0.1680) (18.0,0.1780) (19.0,0.1960) (20.0,0.2280) (21.0,0.2540) (22.0,0.2760) (23.0,0.2900) (24.0,0.3260) (25.0,0.3440) (26.0,0.3600) (27.0,0.3840) (28.0,0.4040) (29.0,0.4260) (30.0,0.4400) (31.0,0.4540) (32.0,0.4820) (33.0,0.4960) (34.0,0.5140) (35.0,0.5300) (36.0,0.5500) (37.0,0.5660) (38.0,0.5800) (39.0,0.5960) (40.0,0.6220) (41.0,0.6380) (42.0,0.6540) (43.0,0.6660) (44.0,0.6760) (45.0,0.6840) (46.0,0.7020) (47.0,0.7160) (48.0,0.7220) (49.0,0.7320) (50.0,0.7380) (51.0,0.7500) (52.0,0.7580) (53.0,0.7680) (54.0,0.7880) (55.0,0.7940) (56.0,0.8040) (57.0,0.8140) (58.0,0.8220) (59.0,0.8280) (60.0,0.8340) (61.0,0.8360) (62.0,0.8460) (63.0,0.8520) (64.0,0.8560) (65.0,0.8640) (66.0,0.8680) (67.0,0.8800) (68.0,0.8820) (69.0,0.8860) (70.0,0.8920) (71.0,0.9020) (73.0,0.9060) (74.0,0.9080) (75.0,0.9140) (76.0,0.9180) (77.0,0.9200) (78.0,0.9260) (79.0,0.9320) (80.0,0.9400) (81.0,0.9420) (82.0,0.9440) (84.0,0.9500) (85.0,0.9560) (87.0,0.9620) (89.0,0.9640) (93.0,0.9660) (97.0,0.9680) (98.0,0.9700) (101.0,0.9720) (102.0,0.9760) (103.0,0.9780) (105.0,0.9800) (109.0,0.9840) (115.0,0.9860) (116.0,0.9880) (118.0,0.9900) (122.0,0.9920) (126.0,0.9940) (130.0,0.9960) (136.0,0.9980) (150,0.998)};
+    \addlegendentry{$F_n$ (empirique)}
+    \addplot[red, very thick, smooth] coordinates {(0,0.0000)(2,0.0013)(4,0.0073)(6,0.0191)(8,0.0365)(10,0.0593)(12,0.0867)(14,0.1180)(16,0.1524)(18,0.1891)(20,0.2274)(22,0.2668)(24,0.3066)(26,0.3464)(28,0.3857)(30,0.4244)(32,0.4620)(34,0.4983)(36,0.5333)(38,0.5667)(40,0.5985)(42,0.6287)(44,0.6572)(46,0.6841)(48,0.7093)(50,0.7328)(52,0.7548)(54,0.7753)(56,0.7943)(58,0.8119)(60,0.8282)(62,0.8433)(64,0.8572)(66,0.8699)(68,0.8817)(70,0.8925)(72,0.9023)(74,0.9114)(76,0.9196)(78,0.9272)(80,0.9341)(82,0.9403)(84,0.9460)(86,0.9512)(88,0.9560)(90,0.9602)(92,0.9641)(94,0.9677)(96,0.9709)(98,0.9737)(100,0.9764)(102,0.9787)(104,0.9809)(106,0.9828)(108,0.9845)(110,0.9861)(112,0.9875)(114,0.9888)(116,0.9900)(118,0.9910)(120,0.9919)(122,0.9928)(124,0.9935)(126,0.9942)(128,0.9948)(130,0.9953)(132,0.9958)(134,0.9963)(136,0.9967)(138,0.9970)(140,0.9973)(142,0.9976)(144,0.9979)(146,0.9981)(148,0.9983)(150,0.9985)};
+    \addlegendentry{Gamma ajustée : $D_n = 0{,}031$}
+    \addplot[bleuUni, very thick, dashed, domain=0:150, samples=100] {1 - exp(-x/38.996)};
+    \addlegendentry{exponentielle ajustée : $D_n = 0{,}208$}
+    \draw[<->, thick, bleuUni] (axis cs:19,0.178) -- (axis cs:19,0.3857);
+    \node[font=\scriptsize, bleuUni, anchor=east] (lab) at (axis cs:12,0.5) {$D_n = 0{,}208$};
+    \draw[thin, bleuUni] (lab.south) -- (axis cs:18.6,0.3);
+\end{axis}
+\end{tikzpicture}
 
-\begin{frame}{Sans données (avis d'experts) et lois empiriques}
-    \begin{columns}[T]
-        \begin{column}{0.48\textwidth}
-            \begin{block}{1. Service pas encore déployé}
-                Les développeurs fournissent un minimum $a$, une valeur la plus fréquente $m$ et un maximum $b$ (banc d'essai) :
-                \begin{itemize}
-                    \item \texttt{TriangularDist(a, b, m)}, moyenne $\frac{a + m + b}{3}$ ;
-                    \item \textbf{Bêta-PERT}, moyenne $\frac{a + 4m + b}{6}$, profil plus lisse.
-                \end{itemize}
-            \end{block}
-        \end{column}
-        \begin{column}{0.48\textwidth}
-            \begin{exampleblock}{2. Aucune loi ne convient}
-                Ex.\ mélange de succès de cache rapides et d'échecs lents (bimodal) :
-                \begin{itemize}
-                    \item \textbf{rééchantillonnage} : \texttt{rand(rng, donnees)} ;
-                    \item \textbf{loi empirique continue} : interpoler entre $x_{(i)}$ et $x_{(i+1)}$,
-                    \[
-                    X = (1 - \gamma)\, x_{(i)} + \gamma\, x_{(i+1)},
-                    \]
-                    tirage en $\mathcal{O}(1)$ après un tri.
-                \end{itemize}
-            \end{exampleblock}
-        \end{column}
-    \end{columns}
+\raggedright
+Pour l'exponentielle, l'écart maximal est atteint à $19$~ms : le modèle y place $38{,}6\,\%$ des latences, le journal $17{,}8\,\%$. Pour la Gamma, il est atteint à $20$~ms et vaut $0{,}031$.
 \end{frame}
 
-%==============================================================================
-\section{Mise en \oe{}uvre en Julia}
-%==============================================================================
+\begin{frame}{Deux autres tests : Anderson-Darling et $\chi^2$}
+Le test d'{\blue Anderson-Darling} (AD) : la statistique $A_n^2$ est un écart quadratique entre $F_n$ et $F$, pondéré par $1 / \bigl( F(x)\,(1 - F(x)) \bigr)$.
 
-\begin{frame}[fragile]{Ajustement et tests en Julia}
+\medskip
+Ce poids est grand quand $F(x)$ est proche de $0$ ou de $1$ : le test donne plus de poids aux {\red queues}, et il est plus puissant que KS pour détecter une queue mal modélisée.
+
+\medskip
+Le test du {\blue $\chi^2$ de Pearson} : on découpe le support en $k$ classes, de probabilités $p_j$ sous $H_0$ et d'effectifs observés $O_j$ :
+\[
+{\red X^2 = \sum_{j=1}^k \frac{(O_j - n p_j)^2}{n p_j}.}
+\]
+Il s'applique aux lois discrètes comme aux lois continues. On prend des classes équiprobables, avec des effectifs attendus $n p_j \ge 5$. Sous $H_0$, avec $F$ entièrement spécifiée, $X^2$ suit approximativement une loi $\chi^2_{k-1}$.
+\end{frame}
+
+\begin{frame}{Les trois tests dans \texttt{HypothesisTests.jl}}
+\begin{center}
+\small
+\begin{tabularx}{\textwidth}{l l X}
+\toprule
+Test & Fonction & Statistique et usage \\
+\midrule
+Kolmogorov-Smirnov & \texttt{ExactOneSampleKSTest(x, d)} & $D_n$, plus grand écart entre $F_n$ et $F$ ; lois continues \\
+\addlinespace
+Anderson-Darling & \texttt{OneSampleADTest(x, d)} & $A_n^2$, écart quadratique pondéré vers les queues ; lois continues \\
+\addlinespace
+$\chi^2$ de Pearson & \texttt{ChisqTest(O, p)} & $X^2$ sur $k$ classes ; \texttt{O} : effectifs, \texttt{p} : probabilités \\
+\bottomrule
+\end{tabularx}
+\end{center}
+
+\medskip
+Dans les trois cas, \texttt{d} est une loi de \texttt{Distributions.jl} et \texttt{pvalue(test)} donne la valeur $p$.
+
+\medskip
+Si $H_0$ est vraie et la loi entièrement spécifiée, la valeur $p$ est uniforme sur $[0, 1]$ : rejeter quand $p < 0{,}05$ conduit à rejeter à tort dans $5\,\%$ des cas.
+\end{frame}
+
+\begin{frame}[fragile]{Ajuster et tester quatre familles}
 \begin{lstlisting}
 using Distributions, HypothesisTests, Printf
 
@@ -333,9 +727,123 @@ for (nom, Loi, p) in (("Exponentielle", Exponential, 1), ("Gamma", Gamma, 2),
             nom, aic, pvalue(ks), pvalue(ad))
 end
 \end{lstlisting}
+
+\begin{itemize}
+    \item \texttt{fit\_mle(Loi, x)} renvoie la loi ajustée, que l'on passe telle quelle aux tests.
+    \item \texttt{loglikelihood(d, x)} calcule $\ell(\hat{\bm{\theta}})$.
+    \item \texttt{p} est le nombre de paramètres de la famille ; il sert au critère AIC, que nous définirons à la section suivante.
+\end{itemize}
 \end{frame}
 
-\begin{frame}[fragile]{Bootstrap paramétrique en Julia}
+\begin{frame}{Résultats des tests sur les 500 latences}
+\begin{center}
+\begin{tabular}{lcccccc}
+\toprule
+ & \multicolumn{2}{c}{Kolmogorov-Smirnov} & \multicolumn{2}{c}{Anderson-Darling} & \multicolumn{2}{c}{$\chi^2$, 20 classes} \\
+\cmidrule(lr){2-3} \cmidrule(lr){4-5} \cmidrule(lr){6-7}
+Famille & $D_n$ & $p$ & $A_n^2$ & $p$ & $X^2$ & $p$ \\
+\midrule
+Exponentielle & $0{,}208$ & $< 10^{-4}$ & $35{,}25$ & $< 10^{-4}$ & $182{,}9$ & $< 10^{-4}$ \\
+Gamma & $0{,}031$ & $0{,}695$ & $0{,}27$ & $0{,}956$ & $27{,}4$ & $0{,}095$ \\
+Weibull & $0{,}048$ & $0{,}190$ & $1{,}54$ & $0{,}167$ & $17{,}8$ & $0{,}533$ \\
+Log-normale & $0{,}053$ & $0{,}117$ & $2{,}20$ & $0{,}071$ & $33{,}7$ & $0{,}020$ \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\medskip
+\begin{itemize}
+    \item L'exponentielle est rejetée sans appel par les trois tests.
+    \item Les trois autres familles ne sont pas rejetées par KS ni par AD au seuil de $5\,\%$.
+    \item Les tests ne s'accordent pas sur un classement : ce n'est pas leur rôle.
+\end{itemize}
+
+{\red Mais peut-on se fier à ces valeurs $p$ ?} Elles sont calculées comme si la loi testée avait été fixée avant de voir les données.
+\end{frame}
+
+%==============================================================================
+\section{Bootstrap et sélection}
+%==============================================================================
+
+\begin{frame}{Mise en garde : les paramètres ont été estimés}
+Les valeurs $p$ de \texttt{HypothesisTests.jl} supposent que $F$ est {\blue entièrement connue a priori}.
+
+\medskip
+Or on teste presque toujours une loi dont les paramètres ont été estimés {\red sur les mêmes données}.
+
+\medskip
+Conséquences :
+\begin{itemize}
+    \item la loi ajustée est « tirée » vers les données ;
+    \item la statistique ($D_n$, $A_n^2$, $X^2$) est plus petite qu'elle ne le serait avec la vraie loi ;
+    \item la valeur $p$ affichée est trop grande.
+\end{itemize}
+
+\medskip
+Le test devient {\red très conservateur} : il ne rejette presque jamais, même un modèle médiocre.
+
+\medskip
+Ne le croyons pas sur parole : vérifions-le par simulation.
+\end{frame}
+
+\begin{frame}[fragile]{Une expérience : le taux de rejet sous $H_0$}
+On tire $2\,000$ échantillons de taille $100$ d'une loi exponentielle de moyenne $3$ : $H_0$ est {\blue vraie}. On applique le test KS au seuil de $5\,\%$, d'abord avec le paramètre connu, puis avec le paramètre estimé sur chaque échantillon.
+\begin{lstlisting}
+function taux_rejet_ks(rng; n = 100, M = 2_000, estime = true)
+    rejets = 0
+    for _ in 1:M
+        ech = randexp(rng, n) .* 3.0                       # H0 vraie : Exp de moyenne 3
+        d = estime ? fit_mle(Exponential, ech) : Exponential(3.0)
+        rejets += pvalue(ExactOneSampleKSTest(ech, d)) < 0.05
+    end
+    return rejets / M
+end
+\end{lstlisting}
+Si la valeur $p$ est correcte, on doit rejeter dans environ $5\,\%$ des cas, soit une centaine de fois.
+\end{frame}
+
+\begin{frame}{Le résultat de l'expérience}
+\begin{center}
+\begin{tabular}{lcc}
+\toprule
+ & Rejets sur $2\,000$ & Taux de rejet (attendu : $5\,\%$) \\
+\midrule
+Paramètre connu : \texttt{Exponential(3.0)} & $105$ & $5{,}2\,\%$ \\
+Paramètre estimé par \texttt{fit\_mle} & $13$ & {\red $0{,}6\,\%$} \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\medskip
+Avec le paramètre estimé, le test rejette huit fois moins souvent qu'annoncé. Ce n'est pas une bonne nouvelle : il rejette aussi {\red trop rarement quand $H_0$ est fausse}, et l'on accepte des ajustements médiocres.
+
+\medskip
+Corrections :
+\begin{itemize}
+    \item $\chi^2$ : retirer un degré de liberté par paramètre estimé, $k - 1 - p$ au lieu de $k - 1$ ;
+    \item KS, AD : tables corrigées (Lilliefors pour la normale, Stephens pour l'exponentielle) ;
+    \item {\blue solution générale}, pour toute loi et tout test : le {\red bootstrap paramétrique}.
+\end{itemize}
+\end{frame}
+
+\begin{frame}{Le bootstrap paramétrique}
+Idée : on ne connaît pas la loi de $D_n$ quand les paramètres sont estimés, mais on sait la {\blue simuler}.
+
+\begin{block}{Algorithme (valeur $p$ par bootstrap paramétrique)}
+\begin{enumerate}
+    \item Ajuster $\hat{\bm{\theta}}$ sur les données et calculer la statistique observée $D_{\text{obs}}$.
+    \item Pour $b = 1, \dots, B$ : tirer un échantillon $\bm{x}^{(b)}$ de taille $n$ selon $F(\cdot\,; \hat{\bm{\theta}})$, {\red réajuster} $\hat{\bm{\theta}}^{(b)}$ sur $\bm{x}^{(b)}$, et calculer $D^{(b)}$ entre $\bm{x}^{(b)}$ et $F(\cdot\,; \hat{\bm{\theta}}^{(b)})$.
+    \item Valeur $p$ : $\displaystyle \frac{1 + \#\{ b : D^{(b)} \ge D_{\text{obs}} \}}{B + 1}$.
+\end{enumerate}
+\end{block}
+
+Le réajustement de l'étape 2 est essentiel : c'est lui qui reproduit l'effet de l'estimation. Sans lui, on retrouverait la valeur $p$ naïve.
+
+\medskip
+Coût : $B$ ajustements, soit quelques secondes pour $B = 500$ et $n = 500$.
+\end{frame}
+
+\begin{frame}[fragile]{Le bootstrap paramétrique en Julia}
 \begin{lstlisting}
 function stat_ks(x, d)                            # D_n = sup |F_n - F|
     u = cdf.(d, sort(x)); n = length(u)
@@ -353,51 +861,452 @@ function pvalue_bootstrap_ks(rng, x, Loi; B = 500)
     return D_obs, (depasse + 1) / (B + 1)
 end
 \end{lstlisting}
+\texttt{stat\_ks} applique la formule de $D_n$ vue plus haut. Le flux \texttt{rng} est réservé au bootstrap : il est distinct de ceux qui ont produit le journal (chapitre~5).
 \end{frame}
 
-\begin{frame}{Impact du modèle d'entrée sur la simulation du serveur}
-    Serveur mono-fil (M/G/1), charge $\rho = 0{,}8$, trois modèles de temps de service de \textbf{même moyenne}, mêmes nombres aléatoires (\texttt{reset\_stream!}) :
-    \begin{center}
-    \begin{tabular}{lc}
-    \toprule
-    \textbf{Modèle de service} & \textbf{Attente moyenne simulée $W_q$} \\
-    \midrule
-    Gamma ajustée & 110~ms \\
-    Empirique continue & 106~ms \\
-    Exponentielle naïve & \textbf{155~ms} (+41\,\%) \\
-    \bottomrule
-    \end{tabular}
-    \end{center}
-    \begin{block}{Pollaczek-Khinchine}
-        $W_q = \dfrac{\rho\,\E[S]}{2(1-\rho)}(1 + \mathrm{CV}_S^2)$ : la variance des temps de service compte autant que leur moyenne (109,5~ms prédits avec le CV empirique, 156~ms avec CV $= 1$).
-    \end{block}
+\begin{frame}{Latences et loi Gamma : la loi de $D_n$, simulée}
+\centering
+\begin{tikzpicture}
+\begin{axis}[ch7, width=13.4cm, height=5.3cm,
+    xmin=0, xmax=0.09, ymin=0, ymax=75,
+    xlabel={$D_n$}, ylabel={densité},
+    xtick={0,0.02,0.04,0.06,0.08}, scaled x ticks=false,
+    xticklabel style={/pgf/number format/fixed, /pgf/number format/precision=2},
+    legend pos=north east]
+    \addplot[ybar interval, fill=bleuUni!25, draw=bleuUni] coordinates {(0.0000,0.000) (0.0040,0.000) (0.0080,0.000) (0.0120,1.500) (0.0160,18.500) (0.0200,49.000) (0.0240,67.500) (0.0280,50.000) (0.0320,31.000) (0.0360,19.000) (0.0400,6.500) (0.0440,6.000) (0.0480,1.000) (0.0520,0.000) (0.0560,0.000) (0.0600,0.000)};
+    \addlegendentry{$D^{(b)}$, paramètres réestimés ($B = 500$)}
+    \addplot[black, thick, dashed, smooth] coordinates {(0.0120,0.0024) (0.0140,0.0796) (0.0160,0.7151) (0.0180,2.9625) (0.0200,7.5786) (0.0220,14.1765) (0.0240,21.4837) (0.0260,28.1379) (0.0280,33.2222) (0.0300,36.3751) (0.0320,37.6577) (0.0340,37.3661) (0.0360,35.8810) (0.0380,33.5745) (0.0400,30.7660) (0.0420,27.7074) (0.0440,24.5861) (0.0460,21.5344) (0.0480,18.6411) (0.0500,15.9617) (0.0520,13.5274) (0.0540,11.3516) (0.0560,9.4345) (0.0580,7.7678) (0.0600,6.3364) (0.0620,5.1217) (0.0640,4.1024) (0.0660,3.2564) (0.0680,2.5619) (0.0700,1.9976) (0.0720,1.5439) (0.0740,1.1828) (0.0760,0.8982) (0.0780,0.6762) (0.0800,0.5046) (0.0820,0.3733) (0.0840,0.2738) (0.0860,0.1991) (0.0880,0.1435) (0.0900,0.1026)};
+    \addlegendentry{loi de $D_{500}$, paramètres connus}
+    \draw[red, very thick] (axis cs:0.0314,0) -- (axis cs:0.0314,72);
+    \node[font=\scriptsize, red, anchor=north east] at (axis cs:0.0185,73) {$D_{\text{obs}} = 0{,}0314$};
+    \draw[red, thin] (axis cs:0.0185,69) -- (axis cs:0.0314,69);
+\end{axis}
+\end{tikzpicture}
+
+\raggedright
+$142$ des $500$ valeurs simulées atteignent $D_{\text{obs}}$ : $p = 143/501 = {\red 0{,}29}$, contre $0{,}695$ pour la valeur naïve. La Gamma n'est pas rejetée, mais l'accord est moins éclatant qu'annoncé.
 \end{frame}
 
-\begin{frame}{Synthèse du chapitre 7}
-    \begin{enumerate}
-        \item \textbf{Auditer d'abord} : censure (expirations), arrondi (zéros), cycle quotidien (NHPP), dépendance.
-        \item \textbf{Explorer} : $\widehat{\mathrm{CV}}$ et Cullen-Frey orientent le choix de famille.
-        \item \textbf{Estimer} avec \texttt{fit\_mle} ; \textbf{classer} avec AIC/BIC.
-        \item \textbf{Valider} : Q-Q plot pour les queues ; tests de \texttt{HypothesisTests.jl}, mais \textbf{avec une valeur $p$ corrigée (bootstrap)} quand les paramètres sont estimés.
-        \item \textbf{La variance compte} : même moyenne, CV différent $\Rightarrow$ attentes très différentes.
-        \item \textbf{Solutions de repli} : Bêta-PERT sans données, loi empirique continue quand aucune famille ne convient.
-    \end{enumerate}
+\begin{frame}{Valeurs $p$ naïves et corrigées}
+\begin{center}
+\begin{tabular}{llccc}
+\toprule
+Données ($n = 500$) & Loi ajustée & $D_n$ & $p$ naïve & $p$ bootstrap \\
+\midrule
+Latences & Gamma & $0{,}031$ & $0{,}695$ & $0{,}29$ \\
+Latences & Exponentielle & $0{,}208$ & $< 10^{-4}$ & $0{,}002$ \\
+Inter-arrivées, 14~h--15~h & Exponentielle & $0{,}033$ & $0{,}646$ & $0{,}43$ \\
+Inter-arrivées, taux variable & Exponentielle & $0{,}058$ & $0{,}070$ & {\red $0{,}008$} \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\begin{itemize}
+    \item La valeur $p$ corrigée est plus petite que la valeur naïve. ($0{,}002 = 1/501$ est le minimum possible avec $B = 500$.)
+    \item Dans une heure stable, l'exponentielle convient aux inter-arrivées.
+    \item Dernière ligne : une inter-arrivée sur 20 parmi les $10\,000$ premières de la journée, période où le taux varie. Le test naïf ne rejette pas au seuil de $5\,\%$ ; {\red seul le test corrigé détecte le mélange de régimes} repéré lors de l'audit.
+\end{itemize}
+\end{frame}
+
+\begin{frame}{Échantillons massifs : les tests rejettent tout}
+Un journal contient souvent des dizaines de milliers d'observations.
+
+\medskip
+Aucune loi paramétrique n'est \emph{exactement} la loi des données. Avec assez d'observations, les tests deviennent hypersensibles et {\red rejettent toutes les familles}, pour des écarts sans effet pratique sur la simulation.
+
+\medskip
+La question utile n'est plus « cette loi est-elle la vraie ? », mais
+\centerline{{\blue « laquelle de ces lois représente le mieux les données ? »}}
+
+\medskip
+On change donc d'outil :
+\begin{itemize}
+    \item pour {\blue classer} les familles candidates, des critères d'information ;
+    \item pour {\blue écarter} les familles clairement inadéquates, les tests, appliqués à un sous-échantillon de taille raisonnable. C'est pourquoi nous travaillons sur 500 latences.
+\end{itemize}
+\end{frame}
+
+\begin{frame}{Les critères d'information AIC et BIC}
+Comparer les log-vraisemblances maximales $\ell(\hat{\bm{\theta}})$ favoriserait toujours la famille qui a le plus de paramètres. On {\blue pénalise} donc le nombre $p$ de paramètres :
+\[
+{\red \mathrm{AIC} = -2\, \ell(\hat{\bm{\theta}}) + 2p, \qquad \mathrm{BIC} = -2\, \ell(\hat{\bm{\theta}}) + p \ln n.}
+\]
+On retient le modèle qui {\red minimise} le critère. Dès que $n \ge 8$, le BIC pénalise davantage.
+
+\begin{center}
+\small
+\begin{tabular}{lcccc}
+\toprule
+Famille & $p$ & $\ell(\hat{\bm{\theta}})$ & AIC & BIC \\
+\midrule
+Gamma & 2 & $-2233{,}0$ & {\red $4470{,}0$} & {\red $4478{,}5$} \\
+Weibull & 2 & $-2241{,}6$ & $4487{,}2$ & $4495{,}6$ \\
+Log-normale & 2 & $-2245{,}8$ & $4495{,}6$ & $4504{,}0$ \\
+Exponentielle & 1 & $-2331{,}7$ & $4665{,}5$ & $4669{,}7$ \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+La Gamma l'emporte, avec $17$ points d'avance sur Weibull ; l'exponentielle est à près de $200$ points.
+\end{frame}
+
+\begin{frame}{La décision}
+Pour les temps de service, nous retenons
+\[
+{\red \mathrm{Gamma}(\hat{\alpha} = 2{,}58;\ \hat{\theta} = 15{,}10 \text{ ms}),}
+\]
+parce que
+\begin{itemize}
+    \item elle minimise l'AIC et le BIC ;
+    \item elle n'est pas rejetée par le test KS corrigé ($p = 0{,}29$) ;
+    \item son diagramme Q-Q est aligné, y compris dans la queue, à une observation près.
+\end{itemize}
+
+\medskip
+Le critère d'information classe, le Q-Q plot vérifie les queues, le test écarte les candidats inadéquats : {\blue aucun des trois ne suffit seul}.
+
+\medskip
+Ici la vraie loi était $\mathrm{Gamma}(2{,}5;\, 16)$ : la démarche retrouve la bonne famille, et des paramètres proches. Avec de vraies données, on ne le saura jamais ; d'où l'intérêt de s'exercer sur un journal synthétique.
+\end{frame}
+
+%==============================================================================
+\section{Du modèle à la simulation}
+%==============================================================================
+
+\begin{frame}{Sans données : l'avis d'experts}
+Pour un service qui n'est pas encore déployé, aucune donnée n'existe.
+
+\medskip
+On demande aux développeurs trois valeurs, par exemple d'après un banc d'essai : un minimum $a$, une valeur la plus fréquente $m$ et un maximum $b$.
+
+\medskip
+Deux modèles bornés sur $[a, b]$, de mode $m$, sont courants.
+\begin{enumerate}
+    \item La {\blue loi triangulaire}, \texttt{TriangularDist(a, b, m)}, de moyenne
+    \[
+    {\red \frac{a + m + b}{3}.}
+    \]
+    \item La {\blue loi Bêta-PERT}, de moyenne
+    \[
+    {\red \frac{a + 4m + b}{6},}
+    \]
+    définie par $X = a + (b - a)\,B$ avec $B \sim \mathrm{Beta}(\alpha, \beta)$,
+    $\alpha = 1 + 4\,\dfrac{m - a}{b - a}$, $\beta = 1 + 4\,\dfrac{b - m}{b - a}$.
+\end{enumerate}
+\end{frame}
+
+\begin{frame}{Exemple : triangulaire ou Bêta-PERT ?}
+Latence d'un nouveau point d'accès : $a = 10$~ms, $m = 30$~ms, $b = 100$~ms.
+
+\centering
+\begin{tikzpicture}
+\begin{axis}[ch7, width=11.5cm, height=4.5cm,
+    xmin=0, xmax=110, ymin=0, ymax=0.028,
+    xlabel={latence (ms)}, ylabel={densité},
+    scaled y ticks=false,
+    yticklabel style={/pgf/number format/fixed, /pgf/number format/precision=3},
+    legend pos=north east]
+    \addplot[bleuUni, very thick] coordinates {(10,0) (30,0.0222222) (100,0)};
+    \addlegendentry{triangulaire, moyenne $46{,}7$ ms}
+    \addplot[red, very thick, dashed, domain=10:100, samples=120] {3.069598e-9 * (x-10)^0.888889 * (100-x)^3.111111};
+    \addlegendentry{Bêta-PERT, moyenne $38{,}3$ ms}
+\end{axis}
+\end{tikzpicture}
+
+\raggedright
+Ici $\alpha = 1 + 4 \cdot \frac{20}{90} = 1{,}89$ et $\beta = 1 + 4 \cdot \frac{70}{90} = 4{,}11$. La loi Bêta-PERT a un profil plus lisse et donne moins de poids aux extrêmes (écart-type $15{,}8$~ms contre $19{,}3$~ms). Les mêmes trois nombres donnent des moyennes qui diffèrent de $20\,\%$ : le choix est à signaler.
+\end{frame}
+
+\begin{frame}{Aucune loi ne convient : utiliser les données directement}
+Il arrive qu'aucune famille paramétrique ne convienne. Exemple : une distribution {\blue bimodale}, mélange de succès de cache rapides et d'échecs lents.
+
+\medskip
+{\blue Rééchantillonnage direct.} \texttt{rand(rng, donnees)} tire avec remise parmi les observations.
+\begin{itemize}
+    \item C'est simple, et cela ne suppose rien.
+    \item Mais seules les valeurs déjà vues sont produites, et {\red aucune ne dépasse $\max_i x_i$}.
+\end{itemize}
+
+\medskip
+{\blue Loi empirique continue.} On interpole linéairement la fonction de répartition entre les statistiques d'ordre :
+\[
+{\red F_{\text{emp}}(x_{(i)}) = \frac{i - 1}{n - 1}, \qquad i = 1, \dots, n.}
+\]
+Toutes les valeurs de $[x_{(1)}, x_{(n)}]$ deviennent possibles ; le maximum observé reste une borne.
+\end{frame}
+
+\begin{frame}{Générer selon la loi empirique continue}
+Inversion de $F_{\text{emp}}$ : pour $U \sim \mathcal{U}(0,1)$, on pose $v = (n-1)U$, $i = \lfloor v \rfloor + 1$, $\gamma = v - (i - 1)$, et
+\[
+{\red X = (1 - \gamma)\, x_{(i)} + \gamma\, x_{(i+1)}.}
+\]
+
+\vspace{-0.2cm}
+\centering
+\begin{tikzpicture}
+\begin{axis}[ch7, width=8.6cm, height=4.9cm,
+    xmin=0, xmax=100, ymin=0, ymax=1.05,
+    xlabel={$x$}, ylabel={$F_{\text{emp}}(x)$},
+    ytick={0,0.25,0.5,0.75,1},
+    yticklabel style={/pgf/number format/fixed, /pgf/number format/precision=2}]
+    \addplot[bleuUni, very thick, mark=*, mark size=1.8pt] coordinates {(12,0) (25,0.25) (31,0.5) (48,0.75) (90,1)};
+    \draw[red, thick, dashed, ->] (axis cs:0,0.6) -- (axis cs:37.8,0.6);
+    \draw[red, thick, dashed, ->] (axis cs:37.8,0.6) -- (axis cs:37.8,0);
+    \node[font=\scriptsize, red, anchor=south west] at (axis cs:1,0.6) {$U = 0{,}6$};
+    \node[font=\scriptsize, red, anchor=south west] at (axis cs:38.5,0.02) {$X = 37{,}8$};
+\end{axis}
+\end{tikzpicture}
+\hfill
+\begin{minipage}[b]{4.9cm}
+\raggedright\small
+Cinq observations triées :\\ $12,\ 25,\ 31,\ 48,\ 90$.
+
+\medskip
+$U = 0{,}6$ : $v = 4 \times 0{,}6 = 2{,}4$,\\ donc $i = 3$ et $\gamma = 0{,}4$.
+
+\medskip
+$X = 0{,}6 \times 31 + 0{,}4 \times 48 = 37{,}8$.
+\vspace{0.5cm}
+\end{minipage}
+
+\raggedright
+Le tri coûte $\mathcal{O}(n \log n)$, une seule fois ; chaque tirage coûte ensuite $\mathcal{O}(1)$.
+\end{frame}
+
+\begin{frame}[fragile]{La loi empirique continue en Julia}
+\begin{lstlisting}
+struct LoiEmpiriqueContinue
+    x_trie::Vector{Float64}
+    LoiEmpiriqueContinue(x::Vector{Float64}) = new(sort(x))
+end
+
+function tirer(rng::AbstractRNG, d::LoiEmpiriqueContinue)
+    n = length(d.x_trie)
+    v = (n - 1) * rand(rng)
+    i = min(n - 1, floor(Int, v) + 1)
+    g = v - (i - 1)
+    return (1 - g) * d.x_trie[i] + g * d.x_trie[i + 1]
+end
+tirer(rng::AbstractRNG, d::Distribution) = rand(rng, d)
+\end{lstlisting}
+\begin{itemize}
+    \item Le constructeur trie une fois pour toutes.
+    \item La dernière ligne donne la même interface aux lois de \texttt{Distributions.jl} : le simulateur appelle \texttt{tirer(rng, loi)} sans savoir quel modèle d'entrée il utilise.
+\end{itemize}
+\end{frame}
+
+\begin{frame}{Le modèle d'entrée change-t-il vraiment le résultat ?}
+Dernière étape : brancher le modèle d'entrée sur le simulateur et mesurer.
+
+\medskip
+Le serveur est mono-fil et traite les requêtes dans l'ordre d'arrivée : une file {\blue M/G/1}. Les arrivées sont poissoniennes, de taux choisi pour une charge $\rho = 0{,}8$ : inter-arrivée moyenne de $39{,}00 / 0{,}8 = 48{,}7$~ms.
+
+\medskip
+On compare trois modèles de temps de service, ajustés aux {\blue mêmes 500 latences} :
+\begin{enumerate}
+    \item la loi Gamma ajustée par maximum de vraisemblance ;
+    \item la loi empirique continue ;
+    \item l'exponentielle « naïve », de même moyenne $39{,}00$~ms.
+\end{enumerate}
+
+\medskip
+Indicateur : l'attente moyenne en file $W_q$, sur $2 \times 10^7$~ms simulées (environ $409\,000$ requêtes).
+\end{frame}
+
+\begin{frame}[fragile]{Comparer à aléas égaux}
+\begin{lstlisting}
+g7 = MRG32k3aGen(7)
+fa, fs = next_stream!(g7), next_stream!(g7)      # arrivées, services
+
+function attente_moyenne(loi, moy_inter; T = 2.0e7)          # T en ms
+    reset_stream!(fa); reset_stream!(fs)
+    sim = Simulation()
+    serveur = Resource(sim, 1)
+    attentes = Float64[]
+    @process clients(sim, serveur, fa, fs, moy_inter, loi, attentes)
+    run(sim, T)
+    return mean(attentes)
+end
+\end{lstlisting}
+\begin{itemize}
+    \item Les processus \texttt{clients} et \texttt{requete} sont ceux d'une file à un serveur (chapitres 3 et 4) ; le temps de service est tiré par \texttt{tirer(rng\_s, loi)}.
+    \item \texttt{reset\_stream!} rembobine les deux flux avant chaque simulation : les trois modèles voient {\blue les mêmes arrivées}. Les différences observées viennent du modèle d'entrée, pas du hasard (nombres aléatoires communs, chapitre~13).
+\end{itemize}
+\end{frame}
+
+\begin{frame}{Résultats : la variance compte autant que la moyenne}
+\begin{center}
+\begin{tabular}{lccc}
+\toprule
+Modèle de service & Moyenne (ms) & $\mathrm{CV}^2$ & $W_q$ simulé (ms) \\
+\midrule
+Gamma ajustée & $39{,}0$ & $0{,}39$ & $110{,}1$ \\
+Empirique continue & $38{,}9$ & $0{,}39$ & $105{,}9$ \\
+Exponentielle naïve & $39{,}0$ & $1$ & {\red $155{,}3$} \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\medskip
+Avec la même moyenne, l'exponentielle {\red surestime l'attente de $41\,\%$}.
+
+\medskip
+Les deux modèles fidèles aux données sont d'accord à $4\,\%$ près. L'interpolation de la loi empirique abaisse légèrement la moyenne et la variance, d'où une attente un peu plus faible.
+
+\medskip
+Un modèle d'entrée qui reproduit la moyenne mais pas la dispersion donne une réponse fausse, et aucune réplication supplémentaire ne la corrigera : c'est l'incertitude d'entrée du début de la séance.
+\end{frame}
+
+\begin{frame}{L'explication : la formule de Pollaczek-Khinchine}
+Pour une file M/G/1 de charge $\rho$ et de temps de service $S$ (chapitre~10) :
+\[
+{\red W_q = \frac{\rho\, \E[S]}{2\,(1 - \rho)}\, \bigl( 1 + \mathrm{CV}_S^2 \bigr).}
+\]
+
+\vspace{-0.3cm}
+\centering
+\begin{tikzpicture}
+\begin{axis}[ch7, width=9.0cm, height=4.6cm,
+    xmin=0, xmax=1.15, ymin=60, ymax=175,
+    xlabel={$\mathrm{CV}_S^2$}, ylabel={$W_q$ (ms)},
+    xtick={0,0.25,0.5,0.75,1},
+    xticklabel style={/pgf/number format/fixed, /pgf/number format/precision=2},
+    legend pos=south east]
+    \addplot[bleuUni, very thick, domain=0:1.15] {77.992*(1+x)};
+    \addlegendentry{formule, $\rho = 0{,}8$, $\E[S] = 39$ ms}
+    \addplot[only marks, mark=*, mark size=2.2pt, red] coordinates {(0.3872,110.06) (0.3897,105.94) (1,155.25)};
+    \addlegendentry{simulations}
+\end{axis}
+\end{tikzpicture}
+\hfill
+\begin{minipage}[b]{4.6cm}
+\raggedright\small
+$\dfrac{0{,}8 \times 39{,}00}{2 \times 0{,}2} = 78{,}0$~ms.
+
+\medskip
+CV empirique ($\CVh^2 = 0{,}404$) :\\ $78{,}0 \times 1{,}404 = 109{,}5$~ms.
+
+\medskip
+$\mathrm{CV} = 1$ : $78{,}0 \times 2 = 156{,}0$~ms.
+\vspace{0.4cm}
+\end{minipage}
+
+\raggedright
+$W_q$ est proportionnel à $1 + \mathrm{CV}_S^2$ : la formule prédit l'écart observé, $2 / 1{,}404 = 1{,}42$.
+\end{frame}
+
+\begin{frame}{À retenir}
+\begin{enumerate}
+    \item {\blue Auditer d'abord} : censure (expirations, rejets), arrondi (zéros, ex æquo), cycle quotidien (processus de Poisson non homogène), dépendance.
+    \item {\blue Explorer} : $\CVh$, asymétrie, aplatissement et diagramme de Cullen-Frey orientent le choix d'une famille, sans trancher.
+    \item {\blue Estimer} par maximum de vraisemblance avec \texttt{fit\_mle} ; attention à la paramétrisation par l'échelle.
+    \item {\blue Valider} : Q-Q plot pour les queues ; tests KS, AD, $\chi^2$, mais avec une {\red valeur $p$ corrigée par bootstrap paramétrique} quand les paramètres sont estimés.
+    \item {\blue Classer} avec AIC ou BIC quand l'échantillon est massif.
+    \item {\blue Solutions de repli} : triangulaire ou Bêta-PERT sans données, loi empirique continue quand aucune famille ne convient.
+    \item {\blue La variance compte} : même moyenne et CV différent donnent des attentes très différentes, et aucune réplication supplémentaire ne corrige un mauvais modèle d'entrée.
+\end{enumerate}
+\end{frame}
+
+\begin{frame}{Pour aller plus loin}
+\begin{itemize}
+    \item Notes de cours, chapitre~7 : dérivations des estimateurs du maximum de vraisemblance (annexe), exercices (lois de Pareto et exponentielle décalée, $\chi^2$ pour une loi de Poisson, sensibilité d'une file au modèle d'entrée, audit d'un journal).
+    \item Notebook \texttt{07\_input\_modeling.ipynb} : toutes les analyses de la séance, à refaire et à modifier.
+    \item A.~M.~Law, \emph{Simulation Modeling and Analysis}, 5\textsuperscript{e} édition, McGraw-Hill, 2015 : chapitre sur le choix des lois d'entrée.
+    \item A.~C.~Cullen et H.~C.~Frey, \emph{Probabilistic Techniques in Exposure Assessment}, Plenum Press, 1999 : le diagramme qui porte leur nom.
+    \item H.~Chernoff et E.~L.~Lehmann, « The use of maximum likelihood estimates in $\chi^2$ tests for goodness of fit », \emph{Annals of Mathematical Statistics}, 1954.
+    \item M.~A.~Stephens, « EDF statistics for goodness of fit and some comparisons », \emph{Journal of the American Statistical Association}, 1974.
+\end{itemize}
+
+\medskip
+Suite du cours : l'architecture logicielle d'un simulateur (chapitre~8).
 \end{frame}
 
 \appendix
 \section{Matériel supplémentaire}
 
 \begin{frame}
-    \suppframetitle{Durées de réparation d'un équipement industriel}
-    L'exemple classique : 500 durées de réparation, vraie loi $\mathrm{Gamma}(3{,}5;\, 4)$ (moyenne 14~min).
-    \begin{itemize}
-        \item $\widehat{\mathrm{CV}} = 0{,}56$, $\hat{\gamma}_1 \approx 1{,}0$, $\hat{\beta}_2 \approx 4{,}3$ : près de la droite Gamma.
-        \item AIC : Gamma 3330, Weibull 3347, log-normale 3348, exponentielle 3606.
-        \item Valeur $p$ bootstrap (KS, Gamma) $\approx 0{,}4$ : pas de rejet.
-    \end{itemize}
-    \begin{alertblock}{Censure à droite}
-        Sur une fenêtre de 6 mois, une machine encore en service donne seulement $T_i > 180$ jours. Vraisemblance correcte : $\prod_{\text{pannes}} f(x_i) \prod_{\text{censurées}} \bigl(1 - F(c_i)\bigr)$.
-    \end{alertblock}
+\suppframetitle{Durées de réparation d'un équipement industriel}
+L'exemple classique de la littérature : $500$ durées de réparation d'une machine, tirées dans le notebook d'une loi $\mathrm{Gamma}(3{,}5;\, 4)$, de moyenne $14$~min. Même démarche.
+
+\medskip
+\begin{itemize}
+    \item Exploration : $\CVh = 0{,}56$, $\hat{\gamma}_1 = 1{,}02$, $\hat{\beta}_2 = 4{,}28$. Sur la droite Gamma, à la même abscisse : $3 + 1{,}5 \times 1{,}02^2 = 4{,}55$. Le point en est proche.
+    \item Classement par AIC :
+    \begin{center}
+    \small
+    \begin{tabular}{lcccc}
+    \toprule
+    Famille & Gamma & Weibull & Log-normale & Exponentielle \\
+    \midrule
+    AIC & {\red $3329{,}7$} & $3347{,}0$ & $3348{,}0$ & $3605{,}8$ \\
+    \bottomrule
+    \end{tabular}
+    \end{center}
+    \item Test KS de la loi Gamma ajustée : $D_n = 0{,}028$, valeur $p$ par bootstrap $0{,}42$. Pas de rejet.
+\end{itemize}
+
+\medskip
+Dans un magasin, même piège que pour le service web : les ventes servies ne sont pas la demande réelle (ruptures de stock).
+\end{frame}
+
+\begin{frame}
+\suppframetitle{Censure à droite : la vraisemblance correcte}
+Sur une fenêtre d'observation de 6 mois, une machine encore en service à la fin fournit seulement l'information $T_i > 180$ jours : sa durée de vie est {\blue censurée à droite} en $c_i = 180$.
+
+\medskip
+Ignorer ces machines, ou les traiter comme des pannes à 180 jours, {\red sous-estime} la durée de vie moyenne.
+
+\medskip
+Une panne observée en $x_i$ contribue à la vraisemblance par sa densité $f(x_i; \bm{\theta})$ ; une observation censurée en $c_i$ contribue par la probabilité de survivre jusque-là :
+\[
+{\red L(\bm{\theta}) = \prod_{\text{pannes}} f(x_i; \bm{\theta}) \prod_{\text{censurées}} \bigl( 1 - F(c_i; \bm{\theta}) \bigr).}
+\]
+
+Le même raisonnement s'applique aux requêtes expirées du journal : une requête abandonnée après 1~s contribue par $1 - F(1000; \bm{\theta})$.
+\end{frame}
+
+\begin{frame}
+\suppframetitle{La statistique d'Anderson-Darling}
+Avec $\hat{u}_i = F(x_{(i)}; \hat{\bm{\theta}})$,
+\[
+{\red A_n^2 = n \int \frac{\bigl( F_n(x) - F(x) \bigr)^2}{F(x)\,\bigl(1 - F(x)\bigr)} \dd F(x)}
+= -n - \frac{1}{n} \sum_{i=1}^n (2i - 1) \bigl[ \ln \hat{u}_i + \ln(1 - \hat{u}_{n+1-i}) \bigr].
+\]
+
+\medskip
+Pourquoi ce poids ? Pour $x$ fixé, $n F_n(x)$ suit une loi binomiale, donc
+\[
+\Var\bigl( F_n(x) \bigr) = \frac{F(x)\,\bigl(1 - F(x)\bigr)}{n}.
+\]
+Cette variance est faible dans les queues : un petit écart y est significatif. La pondération $1 / (F(1 - F))$ ramène tous les écarts à la même échelle.
+
+\medskip
+La seconde expression contient $\ln \hat{u}_i$ et $\ln(1 - \hat{u}_i)$ : comme le MLE, la statistique échoue sur une observation hors du support de la loi testée.
+\end{frame}
+
+\begin{frame}
+\suppframetitle{Degrés de liberté du $\chi^2$}
+\begin{itemize}
+    \item Si les $p$ paramètres sont estimés par maximum de vraisemblance {\blue sur les effectifs groupés} $O_1, \dots, O_k$, alors $X^2$ converge en loi vers $\chi^2_{k-1-p}$ (Fisher).
+    \item S'ils sont estimés {\blue sur les données brutes}, comme le fait \texttt{fit\_mle}, la loi limite est comprise entre $\chi^2_{k-1-p}$ et $\chi^2_{k-1}$ (Chernoff et Lehmann, 1954).
+\end{itemize}
+
+\medskip
+Retirer $p$ degrés de liberté rend alors le test légèrement anticonservateur ; ne pas les retirer le rend conservateur. La vraie valeur $p$ est {\red entre les deux}.
+
+\medskip
+Exemple : latences et loi Gamma, $k = 20$ classes, $p = 2$, $X^2 = 27{,}44$.
+\begin{center}
+\small
+\begin{tabular}{lcc}
+\toprule
+Loi de référence & $\chi^2_{19}$ (valeur de \texttt{ChisqTest}) & $\chi^2_{17}$ \\
+\midrule
+Valeur $p$ & $0{,}095$ & $0{,}052$ \\
+\bottomrule
+\end{tabular}
+\end{center}
+Le bootstrap paramétrique évite ce dilemme.
 \end{frame}
 
 \end{document}

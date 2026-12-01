@@ -64,7 +64,7 @@ Les notes, les présentations et les notebooks sont numérotés par **chapitre**
 │   └── NN_*.tex            # Présentations des chapitres 1 à 16
 ├── notebooks/
 │   └── NN_*.ipynb          # Notebooks Jupyter des chapitres 1 à 15
-└── pdf/                    # PDF compilés (non versionnés)
+└── pdf/                    # PDF compilés (versionnés : plan de cours, notes, présentations)
 ```
 
 ---

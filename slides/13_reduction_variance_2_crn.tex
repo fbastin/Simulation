@@ -1,7 +1,15 @@
-\documentclass[usepdftitle=false,aspectratio=169,10pt]{beamer}
+\documentclass[usepdftitle=false,aspectratio=169,compress]{beamer}
 \input{preamble_beamer.tex}
 
 \subtitle{Chapitre 13 : Réduction de la variance (partie 2) --- Nombres aléatoires communs, stratification, événements rares}
+
+% Styles TikZ propres à cette présentation
+\tikzset{
+    boiteA/.style={rectangle, draw=bleuUni, fill=bleuUni!12, minimum width=1.75cm, minimum height=0.7cm, font=\footnotesize},
+    boiteS/.style={rectangle, draw=briqueChaine, fill=briqueChaine!12, minimum width=1.75cm, minimum height=0.7cm, font=\footnotesize},
+    service/.style={draw=bleuUni, fill=bleuUni!25},
+    attente/.style={draw=gray, fill=gray!20, densely dashed}
+}
 
 \begin{document}
 
@@ -9,77 +17,560 @@
     \titlepage
 \end{frame}
 
-\begin{frame}{Plan de la séance}
-    \begin{enumerate}
-        \item \textbf{Nombres aléatoires communs (CRN)} : comparer deux variantes
-        \item La synchronisation, un problème de \textbf{conception logicielle}
-        \item Application : choisir une politique de répartition de charge
-        \item Stratification (en bref)
-        \item Introduction aux événements rares : échantillonnage préférentiel
-    \end{enumerate}
+\begin{frame}
+\frametitle{Objectifs de la séance}
+
+Le chapitre~12 réduisait la variance de l'estimateur d'\emph{une} performance. Ici, on s'intéresse à deux autres situations : {\blue comparer} deux variantes d'un système, et estimer la probabilité d'un {\blue événement rare}.
+
+\mbox{}
+
+À la fin de la séance, vous saurez :
+\begin{itemize}
+    \item comparer deux variantes avec des {\blue nombres aléatoires communs} (CRN) et construire l'intervalle de confiance de leur différence ;
+    \item concevoir un simulateur dont les flux aléatoires restent {\blue synchronisés} d'une variante à l'autre ;
+    \item {\blue stratifier} une simulation selon une variable de loi connue ;
+    \item expliquer pourquoi le Monte-Carlo direct échoue pour un événement rare, et appliquer l'{\blue échantillonnage préférentiel} à un cas simple.
+\end{itemize}
 \end{frame}
 
-\begin{frame}{CRN : principe}
-    \begin{itemize}
-        \item On veut $\Delta = \E[Y_1] - \E[Y_2]$ ; différences appariées $D_r = Y_{1,r} - Y_{2,r}$
-        \[
-            \Var(D_r) = \Var(Y_1) + \Var(Y_2) - 2\Cov(Y_1, Y_2)
-        \]
-        \item Mêmes aléas pour les deux variantes $\Rightarrow$ un pic de requêtes gonfle $Y_1$ \emph{et} $Y_2$ $\Rightarrow$ $\Cov > 0$
-    \end{itemize}
-    \begin{theoreme}
-        Si $h_1$ et $h_2$ sont monotones dans le même sens en chaque uniforme, $\Cov(h_1(\bm{U}), h_2(\bm{U})) \ge 0$.
-    \end{theoreme}
-    \begin{block}{Test $t$ apparié}
-        \[
-            \bar{D}_R \pm t_{R-1,\,1-\alpha/2}\frac{S_D}{\sqrt{R}} \qquad \text{(un \texttt{Tally} des différences, \texttt{confint})}
-        \]
-    \end{block}
+\begin{frame}
+\frametitle{Plan de la séance}
+\tableofcontents
 \end{frame}
 
-\begin{frame}{Le piège : un flux unique se désynchronise}
-    \begin{itemize}
-        \item Un seul générateur ; durée de service tirée \emph{au début du service}
-        \item Politique 1 : la requête 2 attend $\Rightarrow$ le prochain $U$ sert à l'arrivée 3
-        \item Politique 2 : la requête 2 va à l'autre serveur, libre $\Rightarrow$ le même $U$ sert à son service
-        \item Dès lors, les deux trajectoires n'ont plus rien en commun : $\Cov \approx 0$
-    \end{itemize}
-    \begin{center}
-    \begin{tikzpicture}[scale=0.8,
-        boxA/.style={rectangle, draw=bleuUni, fill=bleuUni!12, minimum width=1.2cm, minimum height=0.55cm, font=\scriptsize\bfseries},
-        boxS/.style={rectangle, draw=briqueChaine, fill=briqueChaine!12, minimum width=1.2cm, minimum height=0.55cm, font=\scriptsize\bfseries}]
-        \node[left, font=\footnotesize] at (0, 1.0) {Politique 1};
-        \node[boxA] at (0.8, 1.0) {$U_1 \to A_1$};
-        \node[boxS] at (2.3, 1.0) {$U_2 \to S_1$};
-        \node[boxA] at (3.8, 1.0) {$U_3 \to A_2$};
-        \node[boxA] at (5.3, 1.0) {$U_4 \to A_3$};
-        \node[left, font=\footnotesize] at (0, 0) {Politique 2};
-        \node[boxA] at (0.8, 0) {$U_1 \to A_1$};
-        \node[boxS] at (2.3, 0) {$U_2 \to S_1$};
-        \node[boxA] at (3.8, 0) {$U_3 \to A_2$};
-        \node[boxS] at (5.3, 0) {$U_4 \to S_2$};
-        \draw[very thick, briqueChaine, {Stealth}-{Stealth}] (5.3, 0.7) -- (5.3, 0.3);
-    \end{tikzpicture}
-    \end{center}
+%======================================================================
+\section{Nombres aléatoires communs}
+%======================================================================
+
+\begin{frame}
+\frametitle{Comparer plutôt que mesurer}
+
+En pratique, on simule rarement un système pour connaître sa performance absolue : on veut {\blue comparer} des variantes.
+\begin{itemize}
+    \item Quelle politique de répartition de charge choisir ?
+    \item Faut-il un troisième serveur ?
+    \item Le nouveau cache vaut-il la peine ?
+\end{itemize}
+
+\mbox{}
+
+La quantité d'intérêt est une {\blue différence} entre les performances moyennes $\mu_1$ et $\mu_2$ des deux variantes :
+\[
+    {\red \Delta = \mu_1 - \mu_2 = \E[Y_1] - \E[Y_2]}.
+\]
+
+Ce qui compte est le signe de $\Delta$ et son ordre de grandeur. Or $\Delta$ est souvent petit devant $\mu_1$ et $\mu_2$ : il faut l'estimer beaucoup plus précisément que chaque moyenne.
 \end{frame}
 
-\begin{frame}{Règles de synchronisation}
-    \begin{enumerate}
-        \item \textbf{Un flux par source d'aléa} : arrivées, travail, patience, choix aléatoires\dots
-        \item \textbf{Pré-attribution} : tirer tous les aléas d'une requête \emph{à sa création} ; les tirer même si une variante ne les utilise pas
-        \item \textbf{Inversion} si les lois diffèrent entre variantes : garder l'uniforme
-        \item \textbf{Rejouer le sous-flux} : variante 1, \texttt{reset\_substream!}, variante 2, \texttt{next\_substream!}
-    \end{enumerate}
-    \vspace{0.3cm}
-    \begin{alertblock}{À retenir}
-        La synchronisation est une affaire de \textbf{conception du simulateur}, pas de germe.
-    \end{alertblock}
+\begin{frame}
+\frametitle{Différences appariées}
+
+On exécute $R$ réplications de chaque système et on forme les {\blue différences appariées}
+\[
+    {\red D_r = Y_{1,r} - Y_{2,r}}, \qquad r = 1, \ldots, R.
+\]
+
+Leur moyenne $\bar{D}_R$ estime $\Delta$ {\blue sans biais}, que $Y_{1,r}$ et $Y_{2,r}$ soient indépendants ou non :
+\[
+    \E[\bar{D}_R] = \E[Y_1] - \E[Y_2] = \Delta .
+\]
+
+\mbox{}
+
+La dépendance entre $Y_{1,r}$ et $Y_{2,r}$ ne touche donc pas l'espérance. Elle agit sur la variance :
+\[
+    {\red \Var(D_r) = \Var(Y_1) + \Var(Y_2) - 2\,\Cov(Y_1, Y_2)}.
+\]
 \end{frame}
 
-\begin{frame}[fragile]{Répartiteur de charge synchronisé}
+\begin{frame}
+\frametitle{L'idée des nombres aléatoires communs}
+
+Avec des réplications indépendantes, $\Cov(Y_1, Y_2) = 0$ : les variances s'additionnent.
+
+\mbox{}
+
+La méthode des {\blue nombres aléatoires communs} (\emph{common random numbers}, CRN) soumet les deux systèmes {\blue aux mêmes aléas} : mêmes instants d'arrivée, mêmes quantités de travail.
+
+\mbox{}
+
+Une réplication où arrive par hasard un pic de requêtes rend alors $Y_1$ et $Y_2$ grands \emph{ensemble} :
+\begin{itemize}
+    \item la covariance est positive ;
+    \item la différence $D_r$ est stable d'une réplication à l'autre.
+\end{itemize}
+
+\mbox{}
+
+On compare les deux systèmes « dans les mêmes conditions ». C'est la technique de réduction de variance la plus utilisée en simulation à événements discrets : elle s'applique à presque toute comparaison et ne coûte rien de plus.
+\end{frame}
+
+\begin{frame}
+\frametitle{Un exemple à la main : cinq requêtes, deux serveurs}
+
+Cinq requêtes arrivent devant deux serveurs, chacun avec sa file. Chaque requête porte son instant d'arrivée et sa quantité de travail :
+\begin{center}
+\begin{tabular}{lccccc}
+\toprule
+Requête $i$ & 1 & 2 & 3 & 4 & 5 \\
+\midrule
+Arrivée & $0$ & $1$ & $2$ & $3{,}2$ & $4{,}5$ \\
+Travail & $4$ & $0{,}5$ & $1$ & $2$ & $1$ \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+On soumet ces mêmes requêtes à deux politiques de répartition :
+\begin{itemize}
+    \item {\blue tourniquet} : serveurs 1, 2, 1, 2, 1 ;
+    \item {\blue file la plus courte} (JSQ, \emph{join the shortest queue}) : le serveur le moins chargé à l'arrivée ; à égalité (requête~1), le serveur~1.
+\end{itemize}
+
+La réponse $Y$ est le temps de séjour moyen des cinq requêtes.
+\end{frame}
+
+\begin{frame}
+\frametitle{Un exemple à la main (suite)}
+
+\begin{center}
+\begin{tikzpicture}[x=1.75cm, y=0.62cm, font=\footnotesize]
+    % ---------- tourniquet ----------
+    \node[anchor=west, font=\footnotesize\bfseries] at (-1.55, 4.9) {Tourniquet};
+    \node[anchor=east] at (-0.1, 4.0) {serveur 1};
+    \node[anchor=east] at (-0.1, 3.0) {serveur 2};
+    \draw[service] (0, 3.65) rectangle (4, 4.35) node[pos=.5] {1};
+    \draw[attente] (2, 4.4) rectangle (4, 4.75) node[pos=.5, font=\tiny] {3 attend};
+    \draw[service] (4, 3.65) rectangle (5, 4.35) node[pos=.5] {3};
+    \draw[attente] (4.5, 4.4) rectangle (5, 4.75);
+    \draw[service] (5, 3.65) rectangle (6, 4.35) node[pos=.5] {5};
+    \draw[service] (1, 2.65) rectangle (1.5, 3.35) node[pos=.5] {2};
+    \draw[service] (3.2, 2.65) rectangle (5.2, 3.35) node[pos=.5] {4};
+    % ---------- JSQ ----------
+    \node[anchor=west, font=\footnotesize\bfseries] at (-1.55, 1.9) {JSQ};
+    \node[anchor=east] at (-0.1, 1.0) {serveur 1};
+    \node[anchor=east] at (-0.1, 0.0) {serveur 2};
+    \draw[service] (0, 0.65) rectangle (4, 1.35) node[pos=.5] {1};
+    \draw[service] (4.5, 0.65) rectangle (5.5, 1.35) node[pos=.5] {5};
+    \draw[service] (1, -0.35) rectangle (1.5, 0.35) node[pos=.5] {2};
+    \draw[service] (2, -0.35) rectangle (3, 0.35) node[pos=.5] {3};
+    \draw[service] (3.2, -0.35) rectangle (5.2, 0.35) node[pos=.5] {4};
+    % ---------- axe ----------
+    \draw[->, gray] (0, -0.9) -- (6.5, -0.9) node[right, black] {$t$};
+    \foreach \t in {0,...,6} \draw[gray] (\t, -0.9) -- (\t, -1.02) node[below, black, inner sep=2pt] {\scriptsize\t};
+    \foreach \t in {0, 1, 2, 3.2, 4.5} \draw[gray!60, densely dotted] (\t, -0.9) -- (\t, 4.75);
+\end{tikzpicture}
+\end{center}
+
+\vspace{-2mm}
+\begin{center}
+\begin{tabular}{lcccccc}
+\toprule
+Temps de séjour & 1 & 2 & 3 & 4 & 5 & Moyenne \\
+\midrule
+Tourniquet & $4$ & $0{,}5$ & $3$ & $2$ & $1{,}5$ & $2{,}2$ \\
+JSQ & $4$ & $0{,}5$ & $1$ & $2$ & $1$ & $1{,}7$ \\
+\bottomrule
+\end{tabular}
+\end{center}
+\end{frame}
+
+\begin{frame}
+\frametitle{Un exemple à la main : ce qu'il montre}
+
+Sur ce scénario, $D = 2{,}2 - 1{,}7 = 0{,}5$ en faveur de JSQ.
+
+\mbox{}
+
+Les deux politiques ont reçu {\blue les mêmes requêtes}. La longue requête~1 pèse autant dans les deux moyennes : elle disparaît de la différence.
+\begin{itemize}
+    \item Ce qui reste dans $D$ vient des seules {\blue décisions} : le tourniquet place les requêtes 3 et 5 derrière un serveur occupé, JSQ non.
+    \item Avec un scénario tiré indépendamment pour chaque politique, $D$ mêlerait l'effet de la politique et celui de la chance : l'une aurait reçu la longue requête, l'autre peut-être pas.
+\end{itemize}
+
+\mbox{}
+
+Dans une simulation, les requêtes sont tirées au hasard à chaque réplication. Les CRN reproduisent cette situation : à la réplication $r$, {\red les deux variantes reçoivent le même scénario}.
+\end{frame}
+
+\begin{frame}
+\frametitle{Combien gagne-t-on ?}
+
+Notons $\sigma_1^2$ et $\sigma_2^2$ les variances de $Y_1$ et $Y_2$, et $c = \Corr(Y_1, Y_2)$ sous CRN. Le {\blue facteur de réduction de variance} (chapitre~12) vaut
+\[
+    {\red \mathrm{VRF} = \frac{\Var(D_r) \text{ (indépendantes)}}{\Var(D_r) \text{ (CRN)}} = \frac{\sigma_1^2 + \sigma_2^2}{\sigma_1^2 + \sigma_2^2 - 2c\,\sigma_1\sigma_2}}.
+\]
+
+\vspace{-2mm}
+\begin{columns}[c]
+\begin{column}{0.47\textwidth}
+Si $\sigma_1 = \sigma_2$, il reste $\mathrm{VRF} = 1/(1 - c)$ :
+\begin{itemize}
+    \item $c = 0{,}5$ : deux fois moins de réplications ;
+    \item $c = 0{,}9$ : dix fois moins ;
+    \item $c = 0{,}95$ : vingt fois moins.
+\end{itemize}
+Si $c < 0$, le VRF est inférieur à $1$ : les CRN font alors perdre de la précision.
+\end{column}
+\begin{column}{0.5\textwidth}
+\begin{center}
+\begin{tikzpicture}
+\begin{axis}[width=7cm, height=4.6cm, xlabel={$c$}, ylabel={VRF}, xmin=-0.5, xmax=1, ymin=0, ymax=22,
+    xtick={-0.5,0,0.5,0.9}, xticklabels={$-0{,}5$,$0$,$0{,}5$,$0{,}9$}, ytick={1,5,10,20}, tick label style={font=\scriptsize}, label style={font=\footnotesize},
+    axis lines=left, clip=false]
+    \addplot[blue, thick, domain=-0.5:0.953, samples=200] {1/(1-x)};
+    \addplot[gray, dashed, domain=-0.5:1] {1};
+    \addplot[only marks, mark=*, mark size=1.6pt, red] coordinates {(0.5,2) (0.9,10) (0.95,20)};
+\end{axis}
+\end{tikzpicture}
+\end{center}
+\end{column}
+\end{columns}
+\end{frame}
+
+\begin{frame}
+\frametitle{Quand la covariance est-elle positive ?}
+
+Une réplication est une fonction déterministe des uniformes qu'elle consomme : $Y_1 = h_1(\bm{U})$ et $Y_2 = h_2(\bm{U})$, avec le {\blue même} vecteur $\bm{U}$ sous CRN.
+
+\mbox{}
+
+\begin{theoreme}[Monotonie de même sens et covariance positive]
+Soit $\bm{U}$ un vecteur d'uniformes indépendantes. Si $h_1$ et $h_2$ sont monotones \emph{dans le même sens} en chaque coordonnée, alors
+\[
+    \Cov\big(h_1(\bm{U}), h_2(\bm{U})\big) \ge 0 .
+\]
+\end{theoreme}
+
+\mbox{}
+
+{\footnotesize Idée de la preuve : pour une seule uniforme et $h_1$, $h_2$ croissantes, $(h_1(U) - h_1(V))(h_2(U) - h_2(V)) \ge 0$ pour $U$, $V$ indépendantes, et l'espérance de ce produit vaut $2\,\Cov(h_1(U), h_2(U))$. Démonstration complète : annexe du chapitre~13 des notes.}
+\end{frame}
+
+\begin{frame}
+\frametitle{Quand la covariance est-elle positive ? (suite)}
+
+C'est le même argument que pour les variables antithétiques (chapitre~12), avec une conclusion inversée : on y cherchait une covariance négative entre deux réplications d'un même système ; on cherche ici une covariance {\blue positive} entre deux systèmes.
+
+\mbox{}
+
+Dans une file d'attente, la récurrence de Lindley montre que l'attente est
+\begin{itemize}
+    \item {\blue croissante} en les durées de service ;
+    \item {\blue décroissante} en les temps entre arrivées.
+\end{itemize}
+Deux variantes d'un même système réagissent le plus souvent dans le même sens à ces aléas.
+
+\mbox{}
+
+Le théorème donne une condition suffisante, rarement vérifiable sur un simulateur complet. En pratique, on {\blue mesure} la corrélation entre $Y_{1,r}$ et $Y_{2,r}$.
+\end{frame}
+
+\begin{frame}
+\frametitle{Intervalle de confiance : le test $t$ apparié}
+
+Sous CRN, $Y_{1,r}$ et $Y_{2,r}$ sont dépendants, mais les réplications restent indépendantes entre elles : les différences $D_1, \ldots, D_R$ sont {\blue i.i.d.}
+
+\mbox{}
+
+On leur applique l'intervalle de confiance habituel d'une moyenne (chapitre~11) :
+\[
+    {\red \bar{D}_R \pm t_{R-1,\,1-\alpha/2}\, \frac{S_D}{\sqrt{R}}},
+\]
+où $S_D$ est l'écart-type empirique des $D_r$. C'est l'intervalle du {\blue test $t$ apparié}.
+
+\mbox{}
+
+\begin{itemize}
+    \item Si l'intervalle ne contient pas $0$, la différence est significative.
+    \item Avec \texttt{SimCollectors} : un \texttt{Tally} des différences, puis \texttt{confint}.
+    \item On ne construit pas l'intervalle à partir des deux échantillons séparés : ce calcul suppose l'indépendance et ignorerait la covariance, donc tout le gain.
+\end{itemize}
+\end{frame}
+
+%======================================================================
+\section{Synchronisation}
+%======================================================================
+
+\begin{frame}
+\frametitle{Le même germe ne suffit pas}
+
+Il ne suffit pas de redémarrer le même générateur pour les deux systèmes.
+
+\mbox{}
+
+Les mêmes uniformes doivent servir {\blue au même usage} dans les deux variantes : la $k$-ième uniforme qui a donné le travail de la requête~7 dans le système~1 doit donner le travail de la requête~7 dans le système~2.
+
+\mbox{}
+
+{\red Dans un simulateur orienté processus, un flux unique partagé par toutes les sources d'aléa se désynchronise presque immédiatement dès que les systèmes diffèrent.}
+
+\mbox{}
+
+La raison : l'ordre dans lequel les processus consomment les nombres aléatoires dépend de l'état du système, donc de la variante simulée.
+\end{frame}
+
+\begin{frame}
+\frametitle{Un flux unique se désynchronise}
+
+On compare deux politiques de répartition devant deux serveurs, avec un seul générateur ; chaque requête tire sa durée de service {\blue au début de son service}.
+
+\begin{center}
+\begin{tikzpicture}[x=1cm, y=1cm]
+    \node[anchor=east, font=\footnotesize] at (-0.2, 1.2) {Politique 1};
+    \node[boiteA] at (1.0, 1.2) {$U_1 \to A_1$};
+    \node[boiteS] at (3.0, 1.2) {$U_2 \to S_1$};
+    \node[boiteA] at (5.0, 1.2) {$U_3 \to A_2$};
+    \node[boiteA] at (7.0, 1.2) {$U_4 \to A_3$};
+    \node[anchor=east, font=\footnotesize] at (-0.2, 0) {Politique 2};
+    \node[boiteA] at (1.0, 0) {$U_1 \to A_1$};
+    \node[boiteS] at (3.0, 0) {$U_2 \to S_1$};
+    \node[boiteA] at (5.0, 0) {$U_3 \to A_2$};
+    \node[boiteS] at (7.0, 0) {$U_4 \to S_2$};
+    \draw[very thick, red, {Stealth}-{Stealth}] (7.0, 0.82) -- (7.0, 0.38);
+    \node[anchor=west, font=\footnotesize, red] at (8.1, 0.6) {usages différents};
+\end{tikzpicture}
+\end{center}
+
+{\footnotesize $A_i$ : temps avant l'arrivée $i$ ; $S_i$ : durée de service de la requête $i$.}
+\begin{itemize}
+    \item Politique 1 : la requête 2 attend derrière la requête 1. Elle ne tire pas encore sa durée de service ; le nombre suivant sert au temps avant l'arrivée 3.
+    \item Politique 2 : la requête 2 va à l'autre serveur, libre. Elle tire tout de suite sa durée de service.
+\end{itemize}
+\end{frame}
+
+\begin{frame}
+\frametitle{Un flux unique se désynchronise (suite)}
+
+À partir de $U_4$, le même nombre sert à un temps entre arrivées dans un système et à une durée de service dans l'autre.
+
+\mbox{}
+
+Les deux trajectoires n'ont plus rien en commun :
+\begin{itemize}
+    \item les arrivées ne se produisent plus aux mêmes instants ;
+    \item la requête $i$ n'a plus la même durée de service ;
+    \item $\Cov(Y_1, Y_2)$ retombe près de $0$.
+\end{itemize}
+
+\mbox{}
+
+On a pourtant « utilisé le même germe ». L'estimateur reste sans biais et l'intervalle du test $t$ apparié reste valide, mais {\red on n'a rien gagné}.
+
+\mbox{}
+
+Le décalage ne se voit pas dans les résultats : seule la corrélation mesurée (ou le VRF) le révèle.
+\end{frame}
+
+\begin{frame}
+\frametitle{Le remède : flux dédiés et pré-attribution}
+
+\begin{center}
+\begin{tikzpicture}[x=1cm, y=1cm]
+    \node[anchor=east, font=\footnotesize] at (-0.2, 1.2) {flux des arrivées};
+    \node[boiteA] at (1.0, 1.2) {$U_{A,1} \to A_1$};
+    \node[boiteA] at (3.2, 1.2) {$U_{A,2} \to A_2$};
+    \node[boiteA] at (5.4, 1.2) {$U_{A,3} \to A_3$};
+    \node at (7.0, 1.2) {$\cdots$};
+    \node[anchor=east, font=\footnotesize] at (-0.2, 0) {flux du travail};
+    \node[boiteS] at (1.0, 0) {$U_{S,1} \to S_1$};
+    \node[boiteS] at (3.2, 0) {$U_{S,2} \to S_2$};
+    \node[boiteS] at (5.4, 0) {$U_{S,3} \to S_3$};
+    \node at (7.0, 0) {$\cdots$};
+    \foreach \x/\i in {1.0/1, 3.2/2, 5.4/3} {
+        \draw[gray, rounded corners=3pt, densely dashed] (\x-1.0, -0.5) rectangle (\x+1.0, 1.7);
+        \node[font=\scriptsize, gray!50!black] at (\x, 1.95) {requête \i};
+    }
+\end{tikzpicture}
+\end{center}
+
+Chaque source d'aléa a son propre flux, et chaque requête reçoit {\blue à sa création} tout ce qui la concerne.
+
+\mbox{}
+
+La requête $i$ reçoit toujours le couple $(A_i, S_i)$, {\red quelle que soit la variante} et quel que soit l'ordre dans lequel les requêtes sont servies.
+\end{frame}
+
+\begin{frame}
+\frametitle{Règles de synchronisation}
+
+\begin{block}{Algorithme : synchronisation des CRN}
+\begin{enumerate}
+    \item {\blue Un flux par source d'aléa} : arrivées, durées de service, patiences, choix aléatoires\ldots
+    \item {\blue Pré-attribution} : dès qu'une requête est créée, tirer \emph{tous} ses attributs aléatoires et les passer en arguments à son processus.
+    \item {\blue Inversion} : si les lois diffèrent entre les variantes, conserver l'uniforme et la transformer par $F^{-1}$ dans chacune.
+    \item {\blue Même sous-flux pour les deux variantes} dans la réplication $r$.
+\end{enumerate}
+\end{block}
+
+\mbox{}
+
+Les diapositives suivantes reprennent ces règles une à une.
+\end{frame}
+
+\begin{frame}[fragile]
+\frametitle{Règles 1 et 2 : flux dédiés, pré-attribution}
+
+{\blue Règle 1.} Un flux \texttt{MRG32k3a} distinct par source d'aléa (chapitre~5) :
 \begin{lstlisting}
-charge(r::Resource) = r.level + length(r.put_queue)    # en service + en attente
+flux = Tuple(next_stream!(MRG32k3aGen(2026), 3))   # arrivées, travail, choix
+\end{lstlisting}
 
+Ainsi, un tirage de plus sur une source ne décale pas les autres.
+
+\mbox{}
+
+{\blue Règle 2.} Les attributs d'une requête (durée de travail, patience, uniforme de choix) sont tirés à sa création, pas au moment où ils servent.
+\begin{itemize}
+    \item Même si les requêtes sont servies dans un ordre différent, chacune garde ses aléas.
+    \item On tire un attribut {\red même si une des variantes ne l'utilise pas} : sinon le flux correspondant avance dans une variante et pas dans l'autre.
+\end{itemize}
+\end{frame}
+
+\begin{frame}[fragile]
+\frametitle{Règle 3 : inversion}
+
+Les deux variantes peuvent avoir des lois différentes pour une même grandeur : par exemple, deux vitesses de serveur.
+
+\mbox{}
+
+On ne peut alors plus partager la durée elle-même. On partage l'{\blue uniforme}, transformée par la fonction de répartition inverse de chaque variante (chapitre~6) :
+\[
+    {\red S^{(1)} = F_1^{-1}(U), \qquad S^{(2)} = F_2^{-1}(U)}.
+\]
+
+Comme $F_1^{-1}$ et $F_2^{-1}$ sont croissantes, un grand $U$ donne une longue durée dans les deux systèmes : la monotonie de même sens est préservée.
+
+\mbox{}
+
+En Julia, avec \texttt{Distributions} :
+\begin{lstlisting}
+u = rand(fs)                  # à la création de la requête, flux dédié
+duree = quantile(loi_s, u)    # loi_s : la loi de service de la variante simulée
+\end{lstlisting}
+\end{frame}
+
+\begin{frame}
+\frametitle{Règle 4 : le même sous-flux pour les deux variantes}
+
+Chaque flux est découpé en {\blue sous-flux} (chapitre~5). La réplication $r$ utilise le sous-flux $r$ de chaque flux, pour les deux variantes.
+
+\begin{center}
+\begin{tikzpicture}[x=1cm, y=0.8cm, font=\footnotesize]
+    \foreach \y/\nom in {2/arrivées, 1/travail, 0/choix} {
+        \node[anchor=east] at (-0.2, \y) {flux \nom};
+        \foreach \k in {0, 1, 2} {
+            \draw[fill=gray!12, draw=gray] (3*\k, \y-0.3) rectangle (3*\k+3, \y+0.3);
+        }
+        \node at (9.5, \y) {$\cdots$};
+    }
+    \foreach \k/\r in {0/1, 1/2, 2/3} \node[font=\scriptsize] at (3*\k+1.5, 2.75) {sous-flux \r};
+    % réplication 1
+    \draw[blue, thick, -{Stealth}] (0.1, 2.08) -- (2.3, 2.08) node[pos=0.5, above=-2pt, font=\tiny] {variante 1};
+    \draw[red, thick, -{Stealth}] (0.1, 1.9) -- (2.0, 1.9) node[pos=0.5, below=-2pt, font=\tiny] {variante 2};
+    \draw[blue, thick, -{Stealth}] (0.1, 1.08) -- (2.3, 1.08);
+    \draw[red, thick, -{Stealth}] (0.1, 0.9) -- (2.0, 0.9);
+    \draw[blue, thick, -{Stealth}] (0.1, 0.08) -- (2.3, 0.08);
+    \draw[red, thick, -{Stealth}] (0.1, -0.1) -- (2.0, -0.1);
+    % réplication 2
+    \foreach \y in {2, 1, 0} {
+        \draw[blue, thick, -{Stealth}] (3.1, \y+0.08) -- (5.0, \y+0.08);
+        \draw[red, thick, -{Stealth}] (3.1, \y-0.1) -- (5.4, \y-0.1);
+    }
+    \draw[<->, gray!50!black] (0, -0.65) -- (3, -0.65) node[pos=0.5, below] {réplication 1};
+    \draw[<->, gray!50!black] (3, -0.65) -- (6, -0.65) node[pos=0.5, below] {réplication 2};
+    \draw[<->, gray!50!black] (6, -0.65) -- (9, -0.65) node[pos=0.5, below] {réplication 3};
+\end{tikzpicture}
+\end{center}
+
+\vspace{-2mm}
+\begin{enumerate}
+    \item Simuler la variante~1.
+    \item \texttt{reset\_substream!} sur chaque flux : retour au début du sous-flux courant.
+    \item Simuler la variante~2 : elle relit les mêmes nombres.
+    \item \texttt{next\_substream!} sur chaque flux : passage au sous-flux suivant.
+\end{enumerate}
+{\footnotesize Les deux variantes peuvent consommer des quantités différentes de nombres : le saut de sous-flux réaligne tout pour la réplication suivante.}
+\end{frame}
+
+%======================================================================
+\section{Répartition de charge}
+%======================================================================
+
+\begin{frame}
+\frametitle{Application : choisir une politique de répartition}
+
+\begin{columns}[c]
+\begin{column}{0.5\textwidth}
+Un répartiteur reçoit $\lambda = 1{,}6$ requêtes/s pendant $T = 500$~s et les envoie à l'un de deux serveurs ($\mu = 1$), qui ont chacun leur file FIFO.
+
+\mbox{}
+
+La charge est $\rho = \lambda/(2\mu) = 0{,}8$.
+\end{column}
+\begin{column}{0.48\textwidth}
+\begin{center}
+\begin{tikzpicture}[x=1cm, y=1cm, font=\footnotesize, >={Stealth}]
+    \draw[->, thick] (-1.5, 0) -- (-0.45, 0) node[pos=0.4, above] {$\lambda = 1{,}6$};
+    \node[draw=bleuUni, fill=bleuUni!12, diamond, inner sep=2pt, minimum size=0.9cm] (rep) at (0, 0) {};
+    \node[font=\scriptsize] at (0, -0.75) {répartiteur};
+    \foreach \y/\k in {0.8/1, -0.8/2} {
+        \foreach \i in {0, 1, 2, 3} \draw (1.3+0.35*\i, \y-0.25) rectangle (1.65+0.35*\i, \y+0.25);
+        \node[draw=briqueChaine, fill=briqueChaine!12, circle, minimum size=0.75cm, inner sep=0pt] (s\k) at (3.4, \y) {$\mu = 1$};
+        \draw[->, thick] (rep) -- (1.3, \y);
+        \draw[->, thick] (s\k) -- (4.5, \y);
+    }
+\end{tikzpicture}
+\end{center}
+\end{column}
+\end{columns}
+
+\mbox{}
+
+Trois politiques :
+\begin{itemize}
+    \item {\blue aléatoire} : un serveur au hasard, avec probabilité $1/2$ ;
+    \item {\blue tourniquet} : alternativement 1, 2, 1, 2\ldots{} ;
+    \item {\blue file la plus courte} (JSQ) : le serveur le moins chargé, l'égalité étant départagée au hasard.
+\end{itemize}
+
+La réponse $Y$ est le temps de séjour moyen. On estime $\Delta = \E[Y_{\text{politique 1}}] - \E[Y_{\text{politique 2}}]$.
+\end{frame}
+
+\begin{frame}[fragile]
+\frametitle{Le choix du serveur}
+
+La longueur d'une file se lit dans la ressource elle-même : requêtes en service plus requêtes en attente.
+
+\begin{lstlisting}
+charge(r::Resource) = r.level + length(r.put_queue)     # en service + en attente
+
+function choisir(politique, serveurs, u, compteur)
+    if politique == :aleatoire
+        return u < 0.5 ? 1 : 2
+    elseif politique == :tourniquet
+        compteur[] += 1
+        return isodd(compteur[]) ? 1 : 2
+    else                                  # :jsq ; égalité départagée par u
+        c1, c2 = charge(serveurs[1]), charge(serveurs[2])
+        return c1 < c2 ? 1 : c2 < c1 ? 2 : (u < 0.5 ? 1 : 2)
+    end
+end
+\end{lstlisting}
+
+La fonction ne tire aucun nombre aléatoire : elle {\blue reçoit} l'uniforme \texttt{u}. Le tourniquet l'ignore, JSQ ne s'en sert qu'en cas d'égalité.
+\end{frame}
+
+\begin{frame}[fragile]
+\frametitle{Le répartiteur synchronisé}
+
+\begin{lstlisting}
+@resumable function requete(sim, srv, travail, sejours)
+    t0 = now(sim)
+    @yield request(srv)
+    @yield timeout(sim, travail)
+    @yield release(srv)
+    add!(sejours, now(sim) - t0)
+end
 @resumable function repartiteur(sim, serveurs, politique, lambda, mu, fa, fs, fc, sejours)
     compteur = Ref(0)
     while true
@@ -90,158 +581,938 @@ charge(r::Resource) = r.level + length(r.put_queue)    # en service + en attente
         @process requete(sim, serveurs[k], travail, sejours)
     end
 end
-
-flux = Tuple(next_stream!(MRG32k3aGen(2026), 3))   # arrivées, travail, choix
-for r in 1:R
-    a = simuler(p1, flux); foreach(reset_substream!, flux)
-    b = simuler(p2, flux); foreach(next_substream!, flux)
-    add!(D, a - b)
-end
 \end{lstlisting}
+
+Règle~1 : trois flux \texttt{fa}, \texttt{fs}, \texttt{fc}. Règle~2 : \texttt{travail} et \texttt{u} sont tirés à l'arrivée et passés à la requête, qui ne tire plus rien.
 \end{frame}
 
-\begin{frame}{Résultats : 2 serveurs, $\rho = 0{,}8$, $R = 200$}
-    \begin{center}
-        \begin{tabular}{llccc}
-            \toprule
-            Comparaison & Méthode & $\hat{\Delta}$ & IC à $95\,\%$ & VRF \\
-            \midrule
-            aléatoire $-$ JSQ & indépendantes & $1{,}864$ & $[1{,}660 ; 2{,}069]$ & $1$ \\
-             & CRN naïf & $1{,}933$ & $[1{,}710 ; 2{,}155]$ & $0{,}8$ \\
-             & CRN synchronisé & $1{,}724$ & $[1{,}615 ; 1{,}832]$ & $3{,}6$ \\
-            \midrule
-            tourniquet $-$ JSQ & indépendantes & $0{,}859$ & $[0{,}688 ; 1{,}030]$ & $1$ \\
-             & CRN naïf & $0{,}744$ & $[0{,}589 ; 0{,}899]$ & $1{,}2$ \\
-             & CRN synchronisé & $0{,}761$ & $[0{,}710 ; 0{,}812]$ & $11{,}4$ \\
-            \bottomrule
-        \end{tabular}
-    \end{center}
-    \begin{itemize}
-        \item JSQ (file la plus courte) gagne nettement ; le tourniquet bat le hasard
-        \item Corrélation sous CRN synchronisé : $0{,}84$ et $0{,}95$
-        \item CRN naïf : aucun gain. Attention : si les variantes réagissent en sens inverse, les CRN \emph{nuisent} (mesurer $\widehat{\Corr}$)
-    \end{itemize}
-\end{frame}
+\begin{frame}[fragile]
+\frametitle{Rejouer le même sous-flux}
 
-\begin{frame}{Stratification (en bref)}
-    \begin{itemize}
-        \item Découper selon une variable $Z$ de loi connue, en strates de probabilités $p_k$
-        \item Fixer à l'avance $n_k$ simulations par strate : $\hat{\mu} = \sum_k p_k \bar{Y}_k$
-        \item Allocation \textbf{proportionnelle} $n_k = np_k$ : jamais pire que le Monte-Carlo
-        \item Allocation de \textbf{Neyman} $n_k \propto p_k\sigma_k$ : optimale ($\sigma_k$ estimés sur un pilote)
-    \end{itemize}
-    \begin{exampleblock}{Fenêtre de $10$~s, strates selon le nombre de requêtes $N \sim \mathrm{Poisson}(8)$}
-        Sachant $N = m$ : $m$ uniformes triées. VRF proportionnelle $1{,}41$, Neyman $1{,}59$.\\
-        Gain modeste : la variabilité vient surtout des durées de service.
-    \end{exampleblock}
-\end{frame}
-
-\begin{frame}{Événements rares : le mur}
-    \begin{itemize}
-        \item Débordement de tampon, panne de toutes les répliques : $p \approx 10^{-6}$ ou moins
-        \item Erreur relative du Monte-Carlo direct : $\approx 1/\sqrt{Rp}$
-        \item $10\,\%$ d'erreur pour $p = 10^{-6}$ : $R \approx 10^8$ trajectoires, presque toutes sans l'événement
-    \end{itemize}
-    \begin{block}{Échantillonnage préférentiel}
-        Simuler sous une loi $g$ qui rend l'événement fréquent, et corriger :
-        \[
-            \E_f[h(\bm{X})] = \E_g[h(\bm{X})L(\bm{X})], \qquad L = \frac{f}{g}
-        \]
-        Pour une trajectoire, $L$ = produit des rapports de chaque tirage (une multiplication par tirage).
-    \end{block}
-\end{frame}
-
-\begin{frame}{Application : débordement du tampon d'un routeur}
-    \begin{itemize}
-        \item Paquets au taux $\lambda = 0{,}4$, transmission au taux $\mu = 1$
-        \item Partant d'un paquet, probabilité d'atteindre $B = 20$ avant de vider le tampon :
-        \[
-            p_B = \frac{1-\rho}{1-\rho^B}\rho^{B-1} \approx 1{,}65 \cdot 10^{-8}
-        \]
-        \item Loi d'importance : \textbf{échanger $\lambda$ et $\mu$} ; le tampon dérive vers le haut
-    \end{itemize}
-    \begin{exampleblock}{Résultat ($20\,000$ trajectoires)}
-        $1{,}652 \cdot 10^{-8}$, erreur relative $0{,}6\,\%$ : VRF $\approx 10^8$.\\
-        Monte-Carlo direct : $6 \cdot 10^{11}$ trajectoires pour $1\,\%$ d'erreur.
-    \end{exampleblock}
-    \begin{alertblock}{Attention}
-        Une mauvaise loi $g$ peut rendre la variance énorme, voire infinie.
-    \end{alertblock}
-\end{frame}
-
-\begin{frame}[fragile]{Échantillonnage préférentiel en Julia}
 \begin{lstlisting}
-p_haut = lambda / (lambda + mu)      # loi d'origine
-q_haut = mu / (lambda + mu)          # loi d'importance (lambda <-> mu)
-L_haut, L_bas = p_haut / q_haut, (1 - p_haut) / (1 - q_haut)
-est = Tally("IS")
-for _ in 1:R
-    n, L = 1, 1.0
-    while 0 < n < B
-        if rand(rng) < q_haut
-            n += 1; L *= L_haut
-        else
-            n -= 1; L *= L_bas
-        end
-    end
-    add!(est, n == B ? L : 0.0)      # h(X) L(X)
+function simuler(politique, flux; lambda = 1.6, mu = 1.0, T = 500.0)
+    sim = Simulation()
+    serveurs = [Resource(sim, 1), Resource(sim, 1)]
+    sejours = Tally()
+    @process repartiteur(sim, serveurs, politique, lambda, mu, flux..., sejours)
+    run(sim, T)
+    return mean(sejours)
 end
-confint(est)
+function comparer_crn(p1, p2; R = 200)
+    flux = Tuple(next_stream!(MRG32k3aGen(2026), 3))   # arrivées, travail, choix
+    D = Tally("difference")
+    for r in 1:R
+        a = simuler(p1, flux); foreach(reset_substream!, flux)  # même sous-flux r
+        b = simuler(p2, flux); foreach(next_substream!, flux)   # sous-flux r + 1
+        add!(D, a - b)
+    end
+    return mean(D), confint(D)
+end
 \end{lstlisting}
+
+Règle~4 dans la boucle ; \texttt{confint(D)} est l'intervalle du test $t$ apparié.
 \end{frame}
 
-\begin{frame}{Synthèse des techniques de réduction de la variance}
-    \small
-    \begin{tabularx}{\textwidth}{l X X}
-        \toprule
-        \textbf{Technique} & \textbf{Condition de succès} & \textbf{Exigence logicielle} \\
-        \midrule
-        Antithétiques & Réponse monotone & Inversion, flux synchronisés \\
-        Contrôles & Corrélation avec des entrées d'espérance exacte & Collecter les moyennes des entrées \\
-        Conditionnement & $\E[Y \mid Z]$ calculable & Observer $Z$ \\
-        CRN & Variantes de même sens & Flux dédiés, pré-attribution, rejouer \\
-        Stratification & Variable de loi connue qui explique $Y$ & Simulation conditionnelle \\
-        Préférentiel & Événement rare, bonne loi $g$ & Calculer $L$ au fil de l'eau \\
-        \bottomrule
-    \end{tabularx}
+\begin{frame}[fragile]
+\frametitle{Trois façons de comparer}
+
+Le notebook du chapitre compare trois plans, sur $R = 200$ réplications :
+\begin{itemize}
+    \item {\blue indépendantes} : chaque politique a ses propres flux ;
+    \item {\blue CRN naïf} : un seul flux rejoué, durée de service tirée au début du service ;
+    \item {\blue CRN synchronisé} : le code des diapositives précédentes.
+\end{itemize}
+
+\mbox{}
+
+La version naïve ne diffère que par l'endroit où la durée est tirée :
+\begin{lstlisting}
+@resumable function requete_naive(sim, srv, mu, rng, sejours)
+    t0 = now(sim)
+    @yield request(srv)
+    @yield timeout(sim, rand(rng, Exponential(1 / mu)))   # tiré trop tard !
+    @yield release(srv)
+    add!(sejours, now(sim) - t0)
+end
+\end{lstlisting}
+
+L'ordre de consommation du flux dépend alors de l'état des files, donc de la politique.
 \end{frame}
 
-\begin{frame}{Résumé du chapitre 13}
-    \begin{itemize}
-        \item Les CRN sont la technique de base pour \textbf{comparer} : gratuites et souvent très efficaces
-        \item Elles exigent un simulateur bien conçu : flux dédiés, pré-attribution, rejeu des sous-flux
-        \item Stratification : utile si une variable de loi connue explique la réponse
-        \item Événements rares : échantillonnage préférentiel, puissant mais délicat
-        \item Démonstrations : annexe du chapitre~13 des notes
-    \end{itemize}
+\begin{frame}
+\frametitle{Résultats : aléatoire contre JSQ}
+
+Deux serveurs, $\rho = 0{,}8$, $T = 500$~s, $R = 200$ réplications ; $\Delta = \E[Y_{\text{aléatoire}}] - \E[Y_{\text{JSQ}}]$.
+
+\begin{center}
+\begin{tabular}{lccc}
+\toprule
+Méthode & $\hat{\Delta}$ & IC à $95\,\%$ & VRF \\
+\midrule
+indépendantes & $1{,}864$ & $[1{,}660 \,;\, 2{,}069]$ & $1$ \\
+CRN naïf & $1{,}933$ & $[1{,}710 \,;\, 2{,}155]$ & $0{,}8$ \\
+CRN synchronisé & $1{,}724$ & $[1{,}615 \,;\, 1{,}832]$ & $3{,}6$ \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\begin{itemize}
+    \item Les trois intervalles sont compatibles et excluent $0$ : JSQ est nettement meilleure. L'écart est grand, n'importe quelle méthode le détecte.
+    \item Le CRN naïf ne gagne rien : son VRF de $0{,}8$ ne se distingue pas de $1$.
+    \item Sous CRN synchronisé, $\widehat{\Corr}(Y_1, Y_2) = 0{,}84$ et l'intervalle est $1{,}9$ fois plus étroit.
+\end{itemize}
 \end{frame}
 
+\begin{frame}
+\frametitle{Résultats : tourniquet contre JSQ}
+
+Même expérience ; $\Delta = \E[Y_{\text{tourniquet}}] - \E[Y_{\text{JSQ}}]$.
+
+\begin{center}
+\begin{tabular}{lccc}
+\toprule
+Méthode & $\hat{\Delta}$ & IC à $95\,\%$ & VRF \\
+\midrule
+indépendantes & $0{,}859$ & $[0{,}688 \,;\, 1{,}030]$ & $1$ \\
+CRN naïf & $0{,}744$ & $[0{,}589 \,;\, 0{,}899]$ & $1{,}2$ \\
+CRN synchronisé & $0{,}761$ & $[0{,}710 \,;\, 0{,}812]$ & $11{,}4$ \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\begin{itemize}
+    \item Le tourniquet, qui régularise les arrivées sur chaque serveur, est meilleur que le hasard ($0{,}76$ contre $1{,}72$ d'écart à JSQ), mais JSQ reste devant.
+    \item C'est la comparaison la plus fine, et celle où les CRN rapportent le plus : $\widehat{\Corr}(Y_1, Y_2) = 0{,}95$.
+    \item Un VRF de $11{,}4$ : il faudrait environ $11$ fois plus de réplications indépendantes, soit $2\,300$ au lieu de $200$, pour la même précision.
+\end{itemize}
+\end{frame}
+
+\begin{frame}
+\frametitle{Ce que voient les CRN}
+
+Chaque point est une réplication : temps de séjour moyen sous tourniquet ($Y_1$) et sous JSQ ($Y_2$).
+
+\begin{center}
+\begin{tikzpicture}
+\begin{axis}[name=ind, width=6.6cm, height=5.6cm, xmin=1.5, xmax=8, ymin=1.5, ymax=8,
+    xlabel={$Y_1$ (tourniquet)}, ylabel={$Y_2$ (JSQ)}, title={Réplications indépendantes}, title style={font=\footnotesize},
+    tick label style={font=\scriptsize}, label style={font=\footnotesize}, xtick={2,4,6,8}, ytick={2,4,6,8}]
+    \addplot[gray, dashed, domain=1.5:8] {x};
+    \addplot[only marks, mark=*, mark size=0.8pt, blue] coordinates {
+        (4.752,2.565) (3.497,2.262) (3.658,3.376) (2.660,2.663) (4.709,3.137) (2.758,2.088) (3.289,4.388)
+        (5.184,2.059) (3.473,2.424) (4.258,3.082) (2.642,2.660) (2.978,2.522) (4.193,2.753) (4.151,1.928)
+        (3.436,2.373) (2.995,3.251) (4.526,2.288) (3.129,3.058) (2.613,2.631) (2.413,2.418) (4.009,2.675)
+        (2.696,2.784) (4.769,1.951) (2.740,2.088) (2.956,2.248) (2.119,2.655) (2.534,2.849) (3.222,2.241)
+        (3.715,3.643) (3.871,2.557) (2.966,2.575) (3.668,2.685) (2.966,2.548) (3.983,2.101) (3.256,2.846)
+        (3.805,4.762) (6.408,1.911) (3.820,2.927) (2.895,3.466) (5.746,2.888) (4.249,3.115) (6.323,2.748)
+        (3.923,2.535) (3.755,1.953) (3.742,4.932) (5.145,2.403) (3.720,2.196) (2.664,2.310) (7.332,3.499)
+        (3.817,3.963) (3.573,5.481) (3.659,2.985) (4.515,4.425) (3.583,3.604) (4.631,2.844) (2.630,2.680)
+        (4.020,2.536) (2.532,2.245) (3.051,2.713) (4.320,6.134) (3.728,2.226) (2.472,2.237) (3.854,3.768)
+        (3.856,2.445) (3.784,3.296) (5.698,3.736) (4.414,2.449) (3.783,3.035) (3.200,3.364) (4.049,2.529)
+        (3.280,5.995) (3.528,2.984) (3.121,3.390) (4.936,2.275) (3.887,3.851) (2.503,2.877) (3.057,2.547)
+        (3.141,2.447) (3.805,3.397) (3.765,2.726) (3.251,2.159) (3.592,4.103) (3.878,2.164) (3.951,2.461)
+        (3.408,2.977) (3.140,3.071) (3.144,2.489) (2.944,2.425) (4.185,3.153) (3.300,1.832) (4.304,3.432)
+        (4.113,3.217) (3.493,2.139) (3.893,2.695) (2.941,2.796) (4.038,3.957) (4.571,2.933) (4.196,3.892)
+        (2.400,2.132) (3.453,2.705) (2.857,2.982) (3.012,3.589) (7.335,3.072) (3.762,2.226) (6.476,1.946)
+        (4.227,3.496) (3.281,1.616) (4.452,2.448) (2.795,2.549) (2.813,2.182) (3.967,2.037) (4.274,2.522)
+        (2.510,2.960) (3.598,2.575) (4.048,2.537) (2.889,1.833) (3.652,2.738) (3.086,3.486) (4.665,2.090)
+        (4.767,2.853) (5.173,2.307) (4.467,4.130) (5.926,2.380) (3.471,3.412) (3.648,2.351) (3.497,4.034)
+        (2.643,2.242) (4.207,6.163) (7.673,3.075) (2.162,2.728) (2.803,2.025) (4.225,3.770) (4.602,2.810)
+        (2.784,2.157) (3.086,4.262) (3.393,2.431) (4.494,3.693) (3.280,2.064) (2.230,2.441) (5.325,2.745)
+        (4.523,2.563) (2.951,2.643) (3.685,2.096) (2.817,3.051) (4.140,2.520) (3.769,2.675) (3.006,2.132)
+        (3.365,2.994) (3.321,4.188) (2.814,3.435) (2.822,3.052) (2.939,3.154) (3.114,2.576) (4.223,1.713)
+        (2.870,2.780) (3.627,2.049) (5.453,2.828) (2.643,3.733) (2.857,2.266) (4.150,3.012) (6.277,2.911)
+        (4.738,2.173) (2.828,3.003) (5.828,2.210) (3.654,3.424) (6.055,3.355) (4.901,2.746) (3.491,2.456)
+        (4.021,3.312) (3.794,3.418) (3.038,2.222) (3.590,3.284) (5.194,2.892) (3.497,3.578) (3.379,3.125)
+        (3.478,2.550) (2.840,2.424) (4.048,2.802) (3.790,3.179) (4.125,2.740) (4.432,2.937) (2.586,2.418)
+        (2.843,1.819) (3.641,4.135) (2.978,3.411) (3.558,2.110) (4.176,3.131) (4.194,1.966) (3.454,2.516)
+        (2.755,3.158) (2.634,2.770) (2.519,2.506) (3.909,4.586) (2.589,3.420) (4.244,2.412) (3.207,2.635)
+        (5.385,2.470) (3.352,4.844) (2.805,2.342) (2.761,2.410)
+    };
+\end{axis}
+\begin{axis}[at={(ind.east)}, anchor=west, xshift=1.6cm, width=6.6cm, height=5.6cm, xmin=1.5, xmax=8, ymin=1.5, ymax=8,
+    xlabel={$Y_1$ (tourniquet)}, ylabel={$Y_2$ (JSQ)}, title={CRN synchronisés}, title style={font=\footnotesize},
+    tick label style={font=\scriptsize}, label style={font=\footnotesize}, xtick={2,4,6,8}, ytick={2,4,6,8}]
+    \addplot[gray, dashed, domain=1.5:8] {x};
+    \addplot[only marks, mark=*, mark size=0.8pt, red] coordinates {
+        (3.009,2.214) (4.390,3.496) (4.911,3.535) (4.882,4.151) (3.907,2.522) (3.561,2.975) (2.989,2.366)
+        (2.513,2.146) (3.389,3.066) (3.192,2.511) (3.604,2.895) (2.793,2.114) (4.098,3.116) (3.400,2.519)
+        (3.396,2.589) (3.928,2.854) (2.916,2.416) (3.981,2.671) (3.771,2.514) (2.594,2.031) (3.527,2.753)
+        (3.054,2.635) (3.609,3.011) (2.831,2.129) (3.455,2.600) (2.651,2.147) (2.650,2.109) (4.495,3.776)
+        (3.535,2.952) (5.940,4.789) (4.163,2.658) (2.968,2.389) (3.366,2.669) (3.398,2.650) (4.754,3.464)
+        (3.086,2.412) (2.616,2.132) (3.297,2.817) (2.527,2.127) (3.114,2.617) (2.844,2.212) (3.226,2.606)
+        (3.568,2.788) (3.542,2.782) (6.944,6.250) (3.232,2.636) (3.500,2.818) (2.796,2.201) (3.644,2.766)
+        (7.419,5.690) (3.358,2.326) (2.314,1.911) (4.586,3.593) (3.747,2.696) (3.300,2.391) (3.353,2.728)
+        (6.317,5.128) (2.675,2.142) (2.678,2.377) (2.479,1.771) (3.621,2.743) (3.580,2.774) (4.147,3.413)
+        (2.396,2.039) (3.613,3.075) (3.611,2.532) (2.870,2.190) (3.776,3.258) (3.282,2.782) (3.154,2.467)
+        (2.755,2.127) (4.182,3.557) (4.089,2.997) (3.390,2.609) (2.386,1.956) (3.025,2.553) (2.699,2.166)
+        (3.290,2.564) (2.714,2.409) (6.276,4.646) (2.693,2.038) (3.233,2.572) (3.150,2.657) (2.932,2.672)
+        (2.485,2.068) (2.702,2.085) (4.390,3.176) (2.554,2.073) (4.376,3.654) (3.157,2.203) (3.319,2.853)
+        (5.432,4.099) (2.972,2.397) (3.171,2.625) (3.951,3.187) (2.943,2.247) (3.550,2.928) (4.954,3.390)
+        (3.391,2.463) (2.377,1.987) (5.207,3.533) (2.561,2.114) (4.090,3.481) (3.754,2.465) (3.089,2.513)
+        (2.625,2.106) (3.909,3.171) (3.300,2.392) (3.182,2.765) (3.874,3.367) (4.160,3.695) (2.498,2.073)
+        (3.564,2.791) (3.383,2.709) (2.839,2.513) (2.614,2.023) (3.574,2.575) (3.142,2.265) (2.519,1.974)
+        (2.691,2.260) (2.618,2.025) (3.345,2.576) (2.761,2.053) (4.375,3.533) (2.618,2.220) (2.790,2.441)
+        (5.691,4.991) (2.787,2.180) (3.030,2.521) (4.385,3.521) (3.250,2.419) (2.947,2.422) (3.466,2.778)
+        (2.968,2.222) (6.174,5.946) (3.250,2.294) (5.998,4.683) (5.297,4.554) (4.036,3.446) (3.533,2.822)
+        (3.852,3.218) (3.320,2.490) (5.335,4.822) (5.848,4.702) (2.911,2.459) (6.486,4.509) (4.255,2.915)
+        (5.460,4.826) (2.767,2.324) (4.342,3.643) (5.148,4.235) (3.947,2.890) (3.293,2.460) (3.834,2.962)
+        (5.062,4.310) (2.773,2.114) (3.237,2.573) (2.857,2.287) (2.368,1.971) (3.736,2.934) (4.180,3.026)
+        (2.717,2.368) (3.518,2.559) (6.328,4.983) (4.114,3.314) (6.255,3.550) (5.448,3.973) (6.410,4.102)
+        (3.825,3.388) (2.631,2.110) (3.748,3.224) (6.789,5.817) (4.875,3.942) (4.134,3.314) (3.523,2.858)
+        (2.395,1.971) (3.901,2.989) (4.344,3.511) (3.183,2.563) (3.135,2.351) (2.772,2.237) (3.835,2.867)
+        (2.787,2.213) (2.966,2.400) (4.089,2.587) (3.792,2.604) (3.356,2.838) (2.810,2.310) (3.900,3.035)
+        (2.883,2.564) (3.447,2.823) (4.480,3.405) (4.655,4.373) (2.321,1.933) (2.416,1.931) (3.440,2.838)
+        (5.345,3.620) (2.669,2.176) (3.566,3.052) (3.540,3.041)
+    };
+\end{axis}
+\end{tikzpicture}
+\end{center}
+
+\vspace{-2mm}
+{\footnotesize Sous CRN, les points longent une parallèle à la diagonale (en tirets : $Y_2 = Y_1$) : $D = Y_1 - Y_2$ varie peu.}
+\end{frame}
+
+\begin{frame}
+\frametitle{Vérifier le VRF à la main}
+
+Tourniquet contre JSQ, $R = 200$. Les écarts-types empiriques des deux réponses sous CRN sont $s_1 = 1{,}04$ et $s_2 = 0{,}84$, leur corrélation $c = 0{,}947$.
+
+\mbox{}
+
+Variance de la différence sous CRN :
+\[
+    s_D^2 = 1{,}04^2 + 0{,}84^2 - 2 \times 0{,}947 \times 1{,}04 \times 0{,}84 \approx 0{,}13, \qquad s_D = 0{,}363 .
+\]
+
+Demi-largeur de l'intervalle, avec $t_{199,\,0{,}975} = 1{,}97$ :
+\[
+    1{,}97 \times \frac{0{,}363}{\sqrt{200}} = 0{,}051 \qquad \Longrightarrow \qquad 0{,}761 \pm 0{,}051 .
+\]
+
+Avec des réplications indépendantes, on a mesuré $s_D = 1{,}226$, d'où
+\[
+    {\red \mathrm{VRF} = \Big(\frac{1{,}226}{0{,}363}\Big)^2 \approx 11{,}4}.
+\]
+
+{\footnotesize La formule $1/(1 - c)$ donnerait $19$ : elle suppose $\sigma_1 = \sigma_2$, ce qui n'est pas le cas ici.}
+\end{frame}
+
+\begin{frame}
+\frametitle{Les CRN peuvent nuire}
+
+Le gain repose sur une covariance positive. Elle n'est pas garantie.
+
+\mbox{}
+
+Si une variante répond {\blue en sens inverse} aux mêmes aléas (par exemple, un mécanisme qui profite des pics de charge) :
+\begin{itemize}
+    \item la covariance devient négative ;
+    \item $\Var(D_r) = \Var(Y_1) + \Var(Y_2) - 2\,\Cov(Y_1, Y_2)$ dépasse la somme des variances ;
+    \item les CRN {\red augmentent} la variance.
+\end{itemize}
+
+\mbox{}
+
+On le détecte en estimant $\widehat{\Corr}(Y_1, Y_2)$ sur les réplications, ce qui ne coûte rien : il suffit de conserver les $Y_{1,r}$ et les $Y_{2,r}$ en plus de leurs différences.
+
+\mbox{}
+
+Dans tous les cas, l'estimateur reste sans biais et l'intervalle apparié reste valide.
+\end{frame}
+
+\begin{frame}
+\frametitle{CRN : bilan}
+
+\begin{itemize}
+    \item Les CRN sont la technique de base pour {\blue comparer} : aucun calcul supplémentaire, un gain souvent important.
+    \item Le gain est le plus grand là où on en a le plus besoin : quand les variantes se ressemblent et que $\Delta$ est petit.
+    \item {\red La synchronisation est une affaire de conception logicielle, pas de germe} : un flux par source, pré-attribution, inversion, rejeu des sous-flux.
+    \item Un simulateur qui tire ses aléas « là où ils servent » doit être restructuré pour en profiter : mieux vaut y penser dès la conception (chapitre~8).
+\end{itemize}
+
+\mbox{}
+
+Le chapitre~14 étend la comparaison à plus de deux variantes et aux plans d'expériences ; les CRN y restent l'outil de base.
+\end{frame}
+
+%======================================================================
+\section{Stratification}
+%======================================================================
+
+\begin{frame}
+\frametitle{Stratification : l'idée}
+
+On revient à l'estimation d'une seule moyenne $\mu = \E[Y]$.
+
+\mbox{}
+
+Supposons qu'une variable auxiliaire $Z$, {\blue de loi connue}, explique une partie de $Y$. On découpe ses valeurs en $K$ {\blue strates}, de probabilités $p_1, \ldots, p_K$ connues.
+
+\mbox{}
+
+Avec le Monte-Carlo ordinaire, le nombre de réplications qui tombent dans chaque strate est aléatoire : une part de la variance de $\bar{Y}$ vient de ce hasard.
+
+\mbox{}
+
+La {\blue stratification} supprime cette part : on {\red fixe à l'avance} le nombre $n_k$ de simulations dans la strate $k$, et on simule $Y$ conditionnellement à la strate.
+
+\mbox{}
+
+Il faut donc savoir simuler le système {\blue sachant} que $Z$ est dans une strate donnée : c'est l'exigence logicielle de la méthode.
+\end{frame}
+
+\begin{frame}
+\frametitle{L'estimateur stratifié}
+
+Notons $\mu_k$ et $\sigma_k^2$ la moyenne et la variance de $Y$ dans la strate $k$, et $\bar{Y}_k$ la moyenne des $n_k$ simulations faites dans cette strate.
+
+\mbox{}
+
+\begin{block}{Définition : estimateur stratifié}
+\[
+    \hat{\mu}_{\text{strat}} = \sum_{k=1}^K p_k \bar{Y}_k, \qquad
+    \Var(\hat{\mu}_{\text{strat}}) = \sum_{k=1}^K p_k^2\, \frac{\sigma_k^2}{n_k}.
+\]
+\end{block}
+
+\mbox{}
+
+\begin{itemize}
+    \item Il est {\blue sans biais} : $\E[\hat{\mu}_{\text{strat}}] = \sum_k p_k \mu_k = \mu$, par la formule des espérances totales.
+    \item Les strates sont simulées indépendamment : les variances s'additionnent.
+    \item Reste à choisir l'{\blue allocation} $n_1, \ldots, n_K$, avec $\sum_k n_k = n$.
+\end{itemize}
+\end{frame}
+
+\begin{frame}
+\frametitle{Deux allocations}
+
+\begin{theoreme}[Allocations proportionnelle et de Neyman]
+\begin{enumerate}
+    \item Avec l'{\blue allocation proportionnelle} $n_k = n p_k$,
+    \[
+        \Var(\hat{\mu}_{\text{prop}}) = \frac{1}{n} \sum_{k=1}^K p_k \sigma_k^2 \;\le\; \frac{\Var(Y)}{n} .
+    \]
+    \item L'{\blue allocation de Neyman} $n_k \propto p_k \sigma_k$ minimise la variance de $\hat{\mu}_{\text{strat}}$, qui vaut alors
+    \[
+        \Var(\hat{\mu}_{\text{Neyman}}) = \frac{1}{n} \Big( \sum_{k=1}^K p_k \sigma_k \Big)^2 .
+    \]
+\end{enumerate}
+\end{theoreme}
+
+{\footnotesize Les $n_k$ sont traités comme des réels ; en pratique, on arrondit. Démonstration : annexe du chapitre~13 des notes.}
+\end{frame}
+
+\begin{frame}
+\frametitle{Deux allocations : lecture}
+
+La variance de $Y$ se décompose selon la strate (variance totale, chapitre~12) :
+\[
+    \Var(Y) = \underbrace{\sum_{k} p_k \sigma_k^2}_{\text{{\blue dans} les strates}} + \underbrace{\sum_{k} p_k (\mu_k - \mu)^2}_{\text{{\blue entre} les strates}} .
+\]
+
+\begin{itemize}
+    \item L'allocation proportionnelle {\red retire toute la variance entre strates}. Elle n'est donc jamais pire que le Monte-Carlo.
+    \item Elle gagne d'autant plus que les moyennes $\mu_k$ diffèrent : $Z$ doit {\blue expliquer} $Y$.
+    \item Neyman met plus de simulations là où $Y$ varie le plus. Par l'inégalité de Cauchy-Schwarz, $\big(\sum_k p_k\sigma_k\big)^2 \le \sum_k p_k\sigma_k^2$ : elle fait au moins aussi bien que la proportionnelle.
+    \item Les $\sigma_k$ sont inconnus : on les estime sur une petite {\blue étude pilote}.
+\end{itemize}
+\end{frame}
+
+\begin{frame}
+\frametitle{Exemple : le nombre de requêtes d'une fenêtre}
+
+\begin{columns}[c]
+\begin{column}{0.44\textwidth}
+Un serveur ($\mu = 1$) démarre vide et reçoit des requêtes au taux $\lambda = 0{,}8$ pendant une fenêtre de $10$~s. $Y$ est l'attente moyenne des requêtes de la fenêtre.
+
+\mbox{}
+
+Le nombre d'arrivées $N$ suit une loi de {\blue Poisson de moyenne $8$} : sa loi est connue. On stratifie selon $N$, en quatre strates.
+\end{column}
+\begin{column}{0.54\textwidth}
+\begin{center}
+\begin{tikzpicture}
+\begin{axis}[width=8.2cm, height=5.2cm, ybar, bar width=5pt, xmin=-0.7, xmax=18.7, ymin=0, ymax=0.16,
+    xlabel={$m$}, ylabel={$\Prob(N = m)$}, xtick={0,5,8,11,15}, ytick={0,0.05,0.10,0.15},
+    yticklabels={$0$,$0{,}05$,$0{,}10$,$0{,}15$}, tick label style={font=\scriptsize}, label style={font=\footnotesize},
+    axis lines=left, bar shift=0pt, enlarge x limits=false]
+    \addplot[fill=bleuUni!70, draw=bleuUni] coordinates {(0,0.00034) (1,0.00268) (2,0.01073) (3,0.02863) (4,0.05725) (5,0.0916)};
+    \addplot[fill=orange!80, draw=orange!70!black] coordinates {(6,0.12214) (7,0.13959) (8,0.13959)};
+    \addplot[fill=vertCode!70, draw=vertCode!70!black] coordinates {(9,0.12408) (10,0.09926) (11,0.07219)};
+    \addplot[fill=briqueChaine!70, draw=briqueChaine] coordinates {(12,0.04813) (13,0.02962) (14,0.01692) (15,0.00903) (16,0.00451) (17,0.00212) (18,0.00094)};
+\end{axis}
+\end{tikzpicture}
+\end{center}
+\end{column}
+\end{columns}
+
+\begin{center}
+\begin{tabular}{lcccc}
+\toprule
+Strate & {\color{bleuUni} $N \le 5$} & {\color{orange!70!black} $6 \le N \le 8$} & {\color{vertCode!70!black} $9 \le N \le 11$} & {\color{briqueChaine} $N \ge 12$} \\
+\midrule
+$p_k$ & $0{,}191$ & $0{,}401$ & $0{,}296$ & $0{,}112$ \\
+\bottomrule
+\end{tabular}
+\end{center}
+\end{frame}
+
+\begin{frame}[fragile]
+\frametitle{Exemple (suite) : simuler dans une strate}
+
+Il faut simuler la fenêtre {\blue sachant} $N = m$. Pour un processus de Poisson, c'est simple : sachant $N = m$, les instants d'arrivée sont {\red $m$ uniformes triées} sur la fenêtre.
+
+\begin{lstlisting}
+function attente_sachant_n(m, T, mu, rng)
+    m == 0 && return 0.0
+    arrivees = sort!(rand(rng, m) .* T)
+    t_libre, total = 0.0, 0.0
+    for t in arrivees
+        debut = max(t, t_libre)             # récurrence de Lindley
+        total += debut - t
+        t_libre = debut + rand(rng, Exponential(1 / mu))
+    end
+    return total / m
+end
+\end{lstlisting}
+
+Dans la strate $k$, on tire d'abord $N$ selon la loi de Poisson {\blue tronquée} à la strate (par inversion), puis on appelle cette fonction.
+\end{frame}
+
+\begin{frame}
+\frametitle{Exemple (suite) : les quatre strates}
+
+Avec $n = 2\,000$ simulations en allocation proportionnelle (notebook du chapitre) :
+
+\begin{center}
+\begin{tabular}{lccccc}
+\toprule
+Strate & $p_k$ & $\bar{Y}_k$ & $\hat{\sigma}_k$ & $n_k$ proportionnelle & $n_k$ Neyman \\
+\midrule
+$N \le 5$ & $0{,}191$ & $0{,}307$ & $0{,}579$ & $382$ & $219$ \\
+$6 \le N \le 8$ & $0{,}401$ & $0{,}824$ & $0{,}878$ & $803$ & $697$ \\
+$9 \le N \le 11$ & $0{,}296$ & $1{,}423$ & $1{,}133$ & $591$ & $663$ \\
+$N \ge 12$ & $0{,}112$ & $2{,}616$ & $1{,}897$ & $224$ & $420$ \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\begin{itemize}
+    \item L'attente moyenne croît avec $N$, de $0{,}31$ à $2{,}62$ : la strate explique une partie de $Y$.
+    \item L'écart-type croît aussi : Neyman déplace des simulations vers les fenêtres chargées, près de deux fois plus dans la dernière strate ($420$ au lieu de $224$).
+    \item Estimateur stratifié : $\hat{\mu}_{\text{strat}} = \sum_k p_k \bar{Y}_k = 1{,}103$.
+\end{itemize}
+\end{frame}
+
+\begin{frame}
+\frametitle{Exemple (suite) : le gain}
+
+Variance dans les strates et variance entre les strates, d'après le tableau :
+\[
+    \sum_k p_k \hat{\sigma}_k^2 = 1{,}16, \qquad \sum_k p_k (\bar{Y}_k - \hat{\mu}_{\text{strat}})^2 = 0{,}44 .
+\]
+
+\begin{itemize}
+    \item Allocation proportionnelle : variance $1{,}16/2\,000$, soit $1{,}1028 \pm 0{,}0471$. Le Monte-Carlo ordinaire, avec autant de simulations, donne $1{,}1335 \pm 0{,}0560$ : {\red VRF $= 1{,}41$}.
+    \item Allocation de Neyman : $\big(\sum_k p_k\hat{\sigma}_k\big)^2 = 1{,}01^2 = 1{,}02$ au lieu de $1{,}16$, soit un {\red VRF prévu de $1{,}59$}.
+\end{itemize}
+
+\mbox{}
+
+Le gain est modeste. La strate fixe le nombre d'arrivées, mais l'essentiel de la variabilité vient des {\blue durées de service}, qu'elle ne fixe pas : la variance dans les strates ($1{,}16$) domine la variance entre strates ($0{,}44$).
+
+\mbox{}
+
+La stratification vaut la peine quand une variable de loi connue explique une grande part de la réponse.
+\end{frame}
+
+%======================================================================
+\section{Événements rares}
+%======================================================================
+
+\begin{frame}
+\frametitle{Le mur des événements rares}
+
+Les systèmes informatiques fiables ont des probabilités de défaillance très petites :
+\begin{itemize}
+    \item débordement du tampon d'un routeur ;
+    \item panne simultanée de toutes les répliques d'un service ;
+    \item violation d'un délai critique.
+\end{itemize}
+On cherche $p = \Prob(\text{défaillance})$, avec $p = 10^{-6}$ ou moins.
+
+\mbox{}
+
+Le Monte-Carlo direct simule $R$ trajectoires et compte celles où l'événement se produit : $\hat{p} = (\text{nombre d'occurrences})/R$, de variance $p(1-p)/R$.
+
+\mbox{}
+
+Ce qui compte est l'{\blue erreur relative} : une précision de $10^{-4}$ est excellente si $p = 0{,}1$, inutile si $p = 10^{-6}$.
+\[
+    {\red \frac{\sqrt{\Var(\hat{p})}}{p} = \sqrt{\frac{1 - p}{Rp}} \approx \frac{1}{\sqrt{Rp}}}.
+\]
+\end{frame}
+
+\begin{frame}
+\frametitle{Le mur des événements rares (suite)}
+
+L'erreur relative dépend de $Rp$, le {\blue nombre attendu d'occurrences} de l'événement. Pour $10\,\%$ d'erreur relative, il faut $Rp \approx 100$ ; pour $1\,\%$, $Rp \approx 10\,000$.
+
+\begin{center}
+\begin{tabular}{lcccc}
+\toprule
+$p$ & $10^{-2}$ & $10^{-4}$ & $10^{-6}$ & $10^{-8}$ \\
+\midrule
+$R$ pour $10\,\%$ d'erreur relative & $10^{4}$ & $10^{6}$ & $10^{8}$ & $10^{10}$ \\
+$R$ pour $1\,\%$ d'erreur relative & $10^{6}$ & $10^{8}$ & $10^{10}$ & $10^{12}$ \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\begin{itemize}
+    \item Pour $p = 10^{-6}$ et $10\,\%$ d'erreur : $10^8$ trajectoires, dont une centaine seulement montrent l'événement. Presque tout le calcul est gaspillé.
+    \item Avec trop peu de trajectoires, on n'observe aucune occurrence : $\hat{p} = 0$, et l'on ne sait rien de l'ordre de grandeur de $p$.
+\end{itemize}
+
+\mbox{}
+
+Les VRF rencontrés jusqu'ici sont de l'ordre de $1$ à $20$. Il en faut ici un de plusieurs millions : il faut {\red changer la loi sous laquelle on simule}.
+\end{frame}
+
+\begin{frame}
+\frametitle{Échantillonnage préférentiel : l'identité de base}
+
+L'{\blue échantillonnage préférentiel} (\emph{importance sampling}, IS) simule sous une autre loi $g$, qui rend l'événement fréquent, puis corrige chaque observation.
+
+\mbox{}
+
+\begin{proposition}[Changement de loi]
+Soit $\bm{X}$ de densité $f$, et $g$ une densité telle que $g(\bm{x}) > 0$ partout où $h(\bm{x}) f(\bm{x}) \neq 0$. Alors
+\[
+    \E_f[h(\bm{X})] = \E_g\big[h(\bm{X})\, L(\bm{X})\big], \qquad L(\bm{x}) = \frac{f(\bm{x})}{g(\bm{x})} .
+\]
+\end{proposition}
+
+\mbox{}
+
+$L$ est le {\blue rapport de vraisemblance}. L'indice de $\E$ désigne la loi sous laquelle $\bm{X}$ est tiré.
+
+\mbox{}
+
+{\footnotesize Idée de la preuve : $\int h f = \int h\,(f/g)\, g$. Détails : annexe du chapitre~13 des notes.}
+\end{frame}
+
+\begin{frame}
+\frametitle{L'estimateur et sa variance}
+
+On tire $\bm{X}_1, \ldots, \bm{X}_R$ i.i.d.\ {\blue selon $g$} et on calcule
+\[
+    {\red \hat{\mu}_{\text{IS}} = \frac{1}{R} \sum_{r=1}^R h(\bm{X}_r)\, L(\bm{X}_r)}.
+\]
+
+Il est sans biais pour $\mu = \E_f[h(\bm{X})]$. Sa variance par tirage est
+\[
+    \Var_g(hL) = \E_f\big[h^2 L\big] - \mu^2 .
+\]
+
+\begin{itemize}
+    \item Pour une probabilité, $h$ est l'indicatrice de l'événement : chaque trajectoire qui le réalise compte pour $L$, et non pour $1$.
+    \item Si $h \ge 0$, la densité $g^* = hf/\mu$ rend $hL$ constant, égal à $\mu$ : {\blue variance nulle}. Elle est inutilisable, puisqu'elle dépend de $\mu$, mais elle indique la direction.
+    \item Une bonne loi $g$ est grande là où $hf$ est grand, et ses queues sont au moins aussi lourdes que celles de $f$.
+\end{itemize}
+\end{frame}
+
+\begin{frame}
+\frametitle{Le rapport de vraisemblance d'une trajectoire}
+
+Une trajectoire de simulation est une suite de tirages indépendants $x_1, x_2, \ldots, x_m$. Sa densité est le produit des densités des tirages, sous $f$ comme sous $g$.
+
+\mbox{}
+
+Le rapport de vraisemblance est donc le {\blue produit des rapports de chaque tirage} :
+\[
+    {\red L = \prod_{i=1}^{m} \frac{f_i(x_i)}{g_i(x_i)}}.
+\]
+
+\mbox{}
+
+Il se calcule au fil de la simulation :
+\begin{itemize}
+    \item on initialise $L = 1$ au début de la trajectoire ;
+    \item chaque tirage fait sous la loi modifiée multiplie $L$ par son rapport ;
+    \item un tirage dont la loi n'a pas été modifiée multiplie $L$ par $1$.
+\end{itemize}
+
+\mbox{}
+
+Le surcoût est d'une multiplication par tirage.
+\end{frame}
+
+\begin{frame}
+\frametitle{Exemple : débordement du tampon d'un routeur}
+
+Un routeur reçoit des paquets au taux $\lambda = 0{,}4$ et les transmet au taux $\mu = 1$ ($\rho = 0{,}4$).
+
+\mbox{}
+
+Partant d'{\blue un paquet} dans le tampon, quelle est la probabilité $p_B$ que le tampon atteigne $B = 20$ paquets avant de se vider ?
+
+\mbox{}
+
+Seule compte la suite des transitions :
+\begin{itemize}
+    \item $+1$ (une arrivée), avec probabilité $p = \lambda/(\lambda + \mu) = 2/7 \approx 0{,}29$ ;
+    \item $-1$ (un départ), avec probabilité $1 - p = 5/7$.
+\end{itemize}
+
+C'est le problème de la ruine du joueur, dont la solution est connue (annexe des notes) :
+\[
+    {\red p_B = \frac{1 - \rho}{1 - \rho^B}\, \rho^{B-1} \approx 1{,}65 \cdot 10^{-8}}.
+\]
+
+On dispose donc de la valeur exacte pour juger les estimateurs.
+\end{frame}
+
+\begin{frame}
+\frametitle{Exemple (suite) : échanger $\lambda$ et $\mu$}
+
+Sous la loi d'origine, le tampon dérive vers le bas. Loi d'importance : on {\blue échange $\lambda$ et $\mu$}. La probabilité de montée devient $q = \mu/(\lambda + \mu) = 5/7$ : le tampon dérive vers le haut.
+
+\begin{center}
+\begin{tikzpicture}
+\begin{axis}[width=12.5cm, height=5.3cm, xmin=0, xmax=40, ymin=0, ymax=22,
+    xlabel={nombre de transitions}, ylabel={paquets dans le tampon}, ytick={0,5,10,15,20},
+    tick label style={font=\scriptsize}, label style={font=\footnotesize}, axis lines=left, clip=false]
+    \addplot[gray, dashed] coordinates {(0,20) (40,20)} node[pos=1, right, black, font=\footnotesize] {$B$};
+    \addplot[blue, thick, mark=*, mark size=1pt] coordinates {(0,1) (1,0)};
+    \addplot[blue, thick, mark=*, mark size=1pt] coordinates {(0,1) (1,2) (2,1) (3,2) (4,1) (5,0)};
+    \addplot[blue, thick, mark=*, mark size=1pt] coordinates {(0,1) (1,2) (2,1) (3,2) (4,1) (5,2) (6,3) (7,2) (8,1) (9,2) (10,3) (11,2) (12,1) (13,0)};
+    \addplot[red, thick] coordinates {(0,1) (1,2) (2,1) (3,2) (4,3) (5,4) (6,5) (7,4) (8,5) (9,6) (10,7) (11,8) (12,9) (13,10) (14,11) (15,12) (16,13) (17,14) (18,15) (19,16) (20,17) (21,18) (22,17) (23,18) (24,19) (25,20)};
+    \addplot[red, thick] coordinates {(0,1) (1,2) (2,1) (3,0)};
+    \addplot[red, thick] coordinates {(0,1) (1,2) (2,1) (3,2) (4,3) (5,2) (6,3) (7,4) (8,5) (9,6) (10,5) (11,6) (12,5) (13,6) (14,7) (15,8) (16,9) (17,10) (18,9) (19,8) (20,9) (21,10) (22,11) (23,12) (24,13) (25,12) (26,11) (27,12) (28,13) (29,14) (30,15) (31,16) (32,17) (33,18) (34,19) (35,18) (36,19) (37,20)};
+    \node[blue, font=\footnotesize, anchor=west] at (axis cs:14,1.6) {sous la loi d'origine ($p = 2/7$)};
+    \node[red, font=\footnotesize, anchor=east] at (axis cs:21.5,18.3) {sous la loi d'importance ($q = 5/7$)};
+\end{axis}
+\end{tikzpicture}
+\end{center}
+
+\vspace{-2mm}
+{\footnotesize Trajectoires simulées. Chaque montée multiplie $L$ par $p/q = 0{,}4$, chaque descente par $(1-p)/(1-q) = 2{,}5$.}
+\end{frame}
+
+\begin{frame}
+\frametitle{Exemple (suite) : pourquoi cela fonctionne si bien}
+
+Une trajectoire qui déborde part de $1$ et atteint $20$ : si elle compte $k$ descentes, elle compte $19 + k$ montées. Son rapport de vraisemblance vaut
+\[
+    L = 0{,}4^{\,19 + k} \times 2{,}5^{\,k} = 0{,}4^{19} = {\red \rho^{B-1} \approx 2{,}75 \cdot 10^{-8}},
+\]
+{\blue quel que soit $k$} : les montées et les descentes en trop se compensent exactement.
+
+\mbox{}
+
+Chaque trajectoire vaut donc $\rho^{B-1}$ si elle déborde, $0$ sinon. Sous la loi d'importance, le débordement a la probabilité (ruine du joueur, avec $q$ à la place de $p$)
+\[
+    \frac{1 - \rho}{1 - \rho^B} \approx 0{,}60 .
+\]
+
+L'estimateur est $\rho^{B-1}$ fois la proportion de trajectoires qui débordent, et l'on retrouve $p_B = 0{,}60 \times 2{,}75 \cdot 10^{-8} = 1{,}65 \cdot 10^{-8}$.
+
+\mbox{}
+
+On a remplacé l'estimation d'une probabilité de $10^{-8}$ par celle d'une probabilité de $0{,}6$.
+\end{frame}
+
+\begin{frame}[fragile]
+\frametitle{Exemple (suite) : le code}
+
+\begin{lstlisting}
+function debordement_is(lambda, mu, B; R = 20_000, germe = 42)
+    rng = next_stream!(MRG32k3aGen(germe))
+    p_haut = lambda / (lambda + mu)      # loi d'origine
+    q_haut = mu / (lambda + mu)          # loi d'importance (lambda <-> mu)
+    L_haut, L_bas = p_haut / q_haut, (1 - p_haut) / (1 - q_haut)
+    est = Tally("IS")
+    for _ in 1:R
+        n, L = 1, 1.0
+        while 0 < n < B
+            if rand(rng) < q_haut
+                n += 1; L *= L_haut
+            else
+                n -= 1; L *= L_bas
+            end
+        end
+        add!(est, n == B ? L : 0.0)      # h(X) L(X)
+    end
+    return mean(est), confint(est)
+end
+\end{lstlisting}
+
+On tire sous $q$ (\texttt{q\_haut}) et on accumule $L$ : une multiplication par transition.
+\end{frame}
+
+\begin{frame}
+\frametitle{Exemple (suite) : résultats}
+
+Avec $R = 20\,000$ trajectoires :
+\begin{center}
+\begin{tabular}{lc}
+\toprule
+Valeur exacte $p_B$ & $1{,}649 \cdot 10^{-8}$ \\
+Échantillonnage préférentiel & $1{,}652 \cdot 10^{-8} \pm 0{,}019 \cdot 10^{-8}$ \\
+Erreur relative & $0{,}6\,\%$ \\
+VRF par rapport au Monte-Carlo direct & $9 \cdot 10^{7}$, soit environ $10^8$ \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+L'erreur relative se prévoit : la proportion de débordements est une proportion de $0{,}6$, donc
+\[
+    \sqrt{\frac{1 - 0{,}6}{0{,}6\, R}} = \frac{0{,}82}{\sqrt{R}} = 0{,}58\,\% \quad \text{pour } R = 20\,000 .
+\]
+
+\begin{itemize}
+    \item Pour $1\,\%$ d'erreur relative : environ $6\,700$ trajectoires sous la loi d'importance.
+    \item Monte-Carlo direct, même précision : {\red $6 \cdot 10^{11}$ trajectoires}.
+\end{itemize}
+\end{frame}
+
+\begin{frame}
+\frametitle{Un outil puissant mais délicat}
+
+\begin{columns}[c]
+\begin{column}{0.46\textwidth}
+Même exemple, avec une probabilité de montée $q$ quelconque sous la loi d'importance.
+
+\mbox{}
+
+\begin{itemize}
+    \item $q = p = 2/7$ : Monte-Carlo direct.
+    \item $q = 5/7$ : l'échange de $\lambda$ et $\mu$, proche du minimum.
+    \item $q = 0{,}5$ : erreur relative $20$ fois plus grande qu'avec l'échange.
+    \item Loi exagérée, $q \ge 0{,}80$ : {\red variance infinie}.
+\end{itemize}
+\end{column}
+\begin{column}{0.53\textwidth}
+\begin{center}
+\begin{tikzpicture}
+\begin{semilogyaxis}[width=8cm, height=5.8cm, xmin=0.25, xmax=0.9, ymin=0.3, ymax=20000,
+    xlabel={$q$}, ylabel={erreur relative $\times \sqrt{R}$}, xtick={0.3,0.5,0.7,0.9},
+    xticklabels={$0{,}3$,$0{,}5$,$0{,}7$,$0{,}9$}, tick label style={font=\scriptsize}, label style={font=\footnotesize},
+    axis lines=left, clip=false]
+    \fill[red!12] (axis cs:0.796,0.3) rectangle (axis cs:0.9,20000);
+    \node[red, font=\scriptsize, align=center] at (axis cs:0.848,30) {variance\\infinie};
+    \addplot[blue, thick] coordinates {(0.2857,7787) (0.290,6440) (0.300,4211) (0.310,2818) (0.320,1925) (0.330,1340) (0.340,947.8) (0.350,680.7) (0.360,495.7) (0.370,365.6) (0.380,272.8) (0.390,205.9) (0.400,156.9) (0.410,120.8) (0.420,93.83) (0.430,73.51) (0.440,58.07) (0.450,46.23) (0.460,37.08) (0.470,29.95) (0.480,24.36) (0.490,19.94) (0.500,16.43) (0.510,13.62) (0.520,11.35) (0.530,9.518) (0.540,8.023) (0.550,6.799) (0.560,5.789) (0.570,4.953) (0.580,4.256) (0.590,3.672) (0.600,3.18) (0.610,2.763) (0.620,2.407) (0.630,2.103) (0.640,1.842) (0.650,1.617) (0.660,1.422) (0.670,1.254) (0.680,1.111) (0.690,0.9925) (0.700,0.8989) (0.710,0.8341) (0.720,0.8038) (0.730,0.816) (0.740,0.8808) (0.750,1.013) (0.760,1.239) (0.770,1.626) (0.780,2.385) (0.785,3.134) (0.790,4.713) (0.793,7.272) (0.795,14.49)};
+    \addplot[only marks, mark=*, mark size=1.8pt, red] coordinates {(0.2857,7787) (0.7143,0.816)};
+    \node[font=\scriptsize, anchor=west] at (axis cs:0.295,7787) {direct : $7\,800$};
+    \node[font=\scriptsize, anchor=north] at (axis cs:0.7,0.72) {échange : $0{,}82$};
+\end{semilogyaxis}
+\end{tikzpicture}
+\end{center}
+\end{column}
+\end{columns}
+
+{\footnotesize Courbe exacte ($B = 20$, $\lambda = 0{,}4$, $\mu = 1$) : écart-type par trajectoire divisé par $p_B$. Une variance infinie ne se voit pas clairement sur l'échantillon. Le choix de $g$ relève de la théorie des grandes déviations (voir le supplément).}
+\end{frame}
+
+%======================================================================
+\section{Synthèse}
+%======================================================================
+
+\begin{frame}
+\frametitle{Synthèse des techniques des chapitres 12 et 13}
+
+\small
+\renewcommand{\arraystretch}{1.25}
+\begin{tabularx}{\textwidth}{l X X}
+    \toprule
+    \textbf{Technique} & \textbf{Condition de succès} & \textbf{Exigence logicielle} \\
+    \midrule
+    Antithétiques & Réponse monotone en les uniformes & Inversion, flux synchronisés \\
+    Contrôles & Forte corrélation avec des entrées d'espérance exacte & Collecter les moyennes des entrées \\
+    Conditionnement & $\E[Y \mid Z]$ calculable & Observer $Z$ dans le modèle \\
+    CRN & Variantes qui réagissent dans le même sens & Un flux par source, pré-attribution, rejeu des sous-flux \\
+    Stratification & Variable de loi connue qui explique $Y$ & Simuler conditionnellement à la strate \\
+    Préférentiel & Événement rare, bonne loi $g$ & Calculer $L$ au fil de la simulation \\
+    \bottomrule
+\end{tabularx}
+\end{frame}
+
+\begin{frame}
+\frametitle{À retenir}
+
+\begin{itemize}
+    \item Pour {\blue comparer} deux variantes, on leur soumet les mêmes aléas : $\Var(D) = \Var(Y_1) + \Var(Y_2) - 2\,\Cov(Y_1, Y_2)$, et l'intervalle est celui du test $t$ apparié.
+    \item Les CRN exigent un simulateur {\blue synchronisé} : un flux par source d'aléa, pré-attribution des aléas à chaque requête, inversion, même sous-flux pour les deux variantes.
+    \item On mesure toujours la corrélation : un CRN mal synchronisé ne gagne rien, et des variantes qui réagissent en sens inverse font perdre.
+    \item La {\blue stratification} retire la variance entre strates ; elle vaut ce que vaut le pouvoir explicatif de la variable de stratification.
+    \item Pour un {\blue événement rare}, l'erreur relative du Monte-Carlo direct est $1/\sqrt{Rp}$. L'échantillonnage préférentiel simule sous une loi $g$ et pondère par $L = f/g$ ; le choix de $g$ décide de tout.
+    \item Les démonstrations sont dans l'annexe du chapitre~13 des notes.
+\end{itemize}
+\end{frame}
+
+\begin{frame}
+\frametitle{Pour aller plus loin}
+
+\begin{itemize}
+    \item Notes de cours, chapitre~13 : exercices sur la désynchronisation, l'ajout d'un serveur, la stratification selon le travail total et le choix de la loi d'importance.
+    \item Notebook \texttt{13\_crn\_importance\_sampling.ipynb} : toutes les expériences de cette séance.
+    \item A.~M.~Law, \emph{Simulation Modeling and Analysis}, 5\textsuperscript{e} édition, McGraw-Hill, 2015 : comparaison de systèmes et nombres aléatoires communs.
+    \item S.~Asmussen et P.~W.~Glynn, \emph{Stochastic Simulation: Algorithms and Analysis}, Springer, 2007 : réduction de variance, échantillonnage préférentiel, événements rares.
+    \item G.~Rubino et B.~Tuffin (dir.), \emph{Rare Event Simulation using Monte Carlo Methods}, Wiley, 2009.
+\end{itemize}
+
+\mbox{}
+
+Chapitre~14 : comparaison de plusieurs systèmes et plans d'expériences.
+\end{frame}
+
+%======================================================================
 \appendix
 \section{Matériel supplémentaire}
+%======================================================================
 
 \begin{frame}
-    \suppframetitle{Exemple classique : centre d'appels avec abandons}
-    \begin{itemize}
-        \item $c = 2$ agents rapides ($\E[S] = 0{,}9$) contre $c = 3$ agents lents ($\E[S] = 1{,}3$)
-        \item Appels au taux $2$ ; abandon si la patience (exponentielle, moyenne $5$) est épuisée
-        \item Chaque appel reçoit à sa création ses uniformes de service et de patience
-    \end{itemize}
-    \begin{exampleblock}{Résultats ($300$ réplications)}
-        Indépendantes : $\hat{\Delta} = 0{,}108 \pm 0{,}013$. CRN : $0{,}108 \pm 0{,}003$, VRF $23$.
-    \end{exampleblock}
+\suppframetitle{Centre d'appels avec abandons}
+
+Un centre d'appels hésite entre deux configurations :
+\begin{itemize}
+    \item $c = 2$ agents rapides, de durée moyenne de service $0{,}9$ ;
+    \item $c = 3$ agents plus lents, de durée moyenne $1{,}3$.
+\end{itemize}
+
+\mbox{}
+
+Les appels arrivent au taux $2$. Un client {\blue abandonne} si sa patience (exponentielle de moyenne $5$) est épuisée avant le début du service. On compare l'attente moyenne, jusqu'au service ou à l'abandon.
+
+\mbox{}
+
+Les quatre règles de synchronisation s'appliquent :
+\begin{itemize}
+    \item trois flux : arrivées, service, patience ;
+    \item chaque appel reçoit à sa création {\blue deux uniformes}, pour sa durée de service et sa patience ;
+    \item la loi de service diffère entre les configurations : la durée s'obtient par {\blue inversion} dans chacune.
+\end{itemize}
+\end{frame}
+
+\begin{frame}[fragile]
+\suppframetitle{Centre d'appels : le processus d'un appel}
+
+\begin{lstlisting}
+struct Appel
+    u_service::Float64
+    u_patience::Float64
+end
+@resumable function appel(sim, agents, a::Appel, loi_s, attentes)
+    t0 = now(sim)
+    req = request(agents)
+    patience = quantile(Exponential(5.0), a.u_patience)
+    @yield req | timeout(sim, patience)
+    if state(req) == ConcurrentSim.idle      # toujours en file : abandon
+        cancel(agents, req)
+        add!(attentes, patience)
+    else
+        add!(attentes, now(sim) - t0)
+        @yield timeout(sim, quantile(loi_s, a.u_service))
+        @yield release(agents)
+    end
+end
+\end{lstlisting}
+
+Motif d'abandon du chapitre~3 ; \texttt{loi\_s} est la loi de service de la configuration simulée.
 \end{frame}
 
 \begin{frame}
-    \suppframetitle{Basculement exponentiel}
-    \begin{itemize}
-        \item Densité basculée : $g_\theta(x) = e^{\theta x} f(x) / M(\theta)$, rapport $L_\theta(x) = M(\theta)e^{-\theta x}$
-        \item Une exponentielle de taux $\lambda$ basculée reste exponentielle, de taux $\lambda - \theta$
-        \item L'échange $\lambda \leftrightarrow \mu$ du routeur est un basculement de ce type
-    \end{itemize}
-    \begin{exampleblock}{$\Prob(S_{20} \ge 50)$, $S_{20}$ somme de $20$ exponentielles de taux $1$}
-        Taux basculé $20/50 = 0{,}4$ ; $L = 0{,}4^{-20}e^{-0{,}6\,S_{20}}$.\\
-        Exact $4{,}79 \cdot 10^{-7}$ ; IS avec $20\,000$ tirages : erreur relative $2\,\%$, VRF $\approx 3 \cdot 10^5$.
-    \end{exampleblock}
+\suppframetitle{Centre d'appels : résultats}
+
+Sur $300$ réplications de $400$ unités de temps, la différence des attentes moyennes ($2$ agents rapides moins $3$ agents lents) est estimée par :
+\begin{center}
+\begin{tabular}{lcc}
+\toprule
+Méthode & $\hat{\Delta}$ et demi-largeur à $95\,\%$ & VRF \\
+\midrule
+Flux indépendants & $0{,}108 \pm 0{,}013$ & $1$ \\
+CRN synchronisés & $0{,}108 \pm 0{,}003$ & $23$ \\
+\bottomrule
+\end{tabular}
+\end{center}
+
+\begin{itemize}
+    \item Les trois agents lents donnent une attente un peu plus courte, et la différence est significative dans les deux cas.
+    \item Avec les CRN, l'intervalle est près de cinq fois plus étroit.
+    \item Les deux configurations diffèrent par le nombre de serveurs \emph{et} par la loi de service : la pré-attribution et l'inversion maintiennent quand même l'alignement.
+\end{itemize}
+\end{frame}
+
+\begin{frame}
+\suppframetitle{Basculement exponentiel}
+
+Comment choisir systématiquement la loi d'importance $g$ ?
+
+\mbox{}
+
+Soit $X$ de densité $f$ et de fonction génératrice des moments $M(\theta) = \E[e^{\theta X}]$, supposée finie. La {\blue densité basculée} de paramètre $\theta$ est
+\[
+    {\red g_\theta(x) = \frac{e^{\theta x}}{M(\theta)}\, f(x)}, \qquad L_\theta(x) = \frac{f(x)}{g_\theta(x)} = M(\theta)\, e^{-\theta x} .
+\]
+
+\begin{itemize}
+    \item $\theta > 0$ favorise les grandes valeurs de $X$, $\theta < 0$ les petites.
+    \item Pour une loi exponentielle de taux $\lambda$ et $\theta < \lambda$ : $M(\theta) = \lambda/(\lambda - \theta)$, et $g_\theta$ est encore exponentielle, de taux $\lambda - \theta$.
+    \item L'échange $\lambda \leftrightarrow \mu$ de l'exemple du routeur est un basculement de ce type.
+    \item Pour une somme de $n$ variables i.i.d., $L = M(\theta)^n e^{-\theta S_n}$ : il ne dépend que de la somme.
+\end{itemize}
+\end{frame}
+
+\begin{frame}
+\suppframetitle{Basculement exponentiel : une grande somme}
+
+Soit $S_{20} = X_1 + \cdots + X_{20}$, avec $X_i$ exponentielles de taux $1$. On veut $p = \Prob(S_{20} \ge 50) \approx 4{,}79 \cdot 10^{-7}$.
+
+\begin{center}
+\begin{tikzpicture}
+\begin{axis}[width=12cm, height=4.6cm, xmin=0, xmax=110, ymin=0, ymax=0.1,
+    xlabel={$s$}, ylabel={densité de $S_{20}$}, ytick={0,0.05,0.1}, yticklabels={$0$,$0{,}05$,$0{,}10$},
+    tick label style={font=\scriptsize}, label style={font=\footnotesize}, axis lines=left, clip=false]
+    \addplot[blue, thick, domain=0.5:110, samples=200] {exp(19*ln(x) - x - 39.33988)};
+    \addplot[red, thick, domain=0.5:110, samples=200] {exp(19*ln(x) - 0.4*x - 39.33988 - 18.32581)};
+    \addplot[gray, dashed] coordinates {(50,0) (50,0.1)};
+    \node[font=\footnotesize, anchor=south] at (axis cs:50,0.1) {seuil $50$};
+    \node[blue, font=\footnotesize, anchor=west] at (axis cs:24,0.085) {loi d'origine (taux $1$)};
+    \node[red, font=\footnotesize, anchor=west] at (axis cs:62,0.036) {loi basculée (taux $0{,}4$)};
+\end{axis}
+\end{tikzpicture}
+\end{center}
+
+\vspace{-2mm}
+On choisit $\theta$ pour que la moyenne de $S_{20}$ sous $g_\theta$ soit le seuil : taux basculé $\tilde{\lambda} = 20/50 = 0{,}4$, soit $\theta = 0{,}6$. Le rapport de vraisemblance est
+\[
+    L = \tilde{\lambda}^{-20}\, e^{-(1 - \tilde{\lambda})\, S_{20}} .
+\]
+\end{frame}
+
+\begin{frame}[fragile]
+\suppframetitle{Basculement exponentiel : résultats}
+
+\begin{lstlisting}
+n, seuil, R = 20, 50.0, 20_000
+rng = next_stream!(MRG32k3aGen(2026))
+lt = n / seuil                       # taux basculé
+est = Tally()
+for _ in 1:R
+    s = sum(rand(rng, Exponential(1 / lt)) for _ in 1:n)
+    add!(est, s >= seuil ? (1 / lt)^n * exp(-(1 - lt) * s) : 0.0)
+end
+exact = ccdf(Gamma(n, 1.0), seuil)
+\end{lstlisting}
+
+Avec $20\,000$ tirages : $4{,}68 \cdot 10^{-7} \pm 0{,}19 \cdot 10^{-7}$, pour une valeur exacte de $4{,}79 \cdot 10^{-7}$.
+\begin{itemize}
+    \item Erreur relative de $2\,\%$, soit un VRF d'environ $3 \cdot 10^5$.
+    \item Ici $L$ n'est plus constant sur l'événement : le gain est moindre que pour le routeur, mais reste considérable.
+\end{itemize}
 \end{frame}
 
 \end{document}

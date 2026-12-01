@@ -1,20 +1,50 @@
-\documentclass[usepdftitle=false,aspectratio=169,10pt]{beamer}
+\documentclass[usepdftitle=false,aspectratio=169,compress]{beamer}
 \input{preamble_beamer.tex}
 
 \subtitle{Chapitre 6 : Génération de variables non uniformes et de processus de Poisson}
 
+% Styles propres à cette présentation
+\pgfplotsset{
+    ch6/.style={
+        axis lines=left,
+        tick label style={font=\scriptsize},
+        label style={font=\footnotesize},
+        legend style={font=\scriptsize, draw=none, fill=none},
+        every axis plot/.append style={line width=0.9pt},
+        trig format plots=rad,
+    }
+}
+\colorlet{val1}{bleuUni!55}
+\colorlet{val2}{orange!60}
+\colorlet{val3}{vertCode!55}
+\colorlet{val4}{briqueChaine!50}
+\colorlet{val5}{violetMotCle!40}
+
 \begin{document}
 
-%------------------------------------------------------------------------------
-% Diapositive 1 : Page de titre
-%------------------------------------------------------------------------------
 \begin{frame}
     \titlepage
 \end{frame}
 
-%------------------------------------------------------------------------------
-% Diapositive 2 : Plan de la séance
-%------------------------------------------------------------------------------
+\begin{frame}{Objectifs de la séance}
+Le chapitre 5 nous a donné une source fiable d'uniformes $U_1, U_2, \dots$ indépendants sur $(0,1)$. Il reste à les {\blue transformer} en ce que le modèle demande.
+
+\medskip
+
+À la fin de la séance, vous saurez :
+\begin{itemize}
+    \item générer une variable de loi donnée par {\blue inversion}, dans les cas continu et discret ;
+    \item construire un algorithme d'{\blue acceptation-rejet} et calculer son coût ;
+    \item reconnaître quand une {\blue composition}, une {\blue convolution} ou une transformation spécialisée s'applique ;
+    \item générer des {\blue vecteurs corrélés} (Cholesky, copule gaussienne) ;
+    \item générer un {\blue processus de Poisson non homogène} dans \texttt{ConcurrentSim.jl}, et le vérifier.
+\end{itemize}
+
+\medskip
+
+{\footnotesize Les démonstrations sont dans l'annexe du chapitre 6 des notes ; ici, chaque résultat est vérifié par simulation.}
+\end{frame}
+
 \begin{frame}{Plan de la séance}
     \tableofcontents
 \end{frame}
@@ -23,354 +53,1216 @@
 \section[Inversion]{Méthode de l'inversion}
 %==============================================================================
 
-%------------------------------------------------------------------------------
-% Diapositive 3 : Inverse généralisée et théorème fondamental
-%------------------------------------------------------------------------------
-\begin{frame}{La méthode de l'inversion : inverse généralisée}
-    \small
-    \begin{block}{Définition (Inverse généralisée / fonction quantile)}
-        Pour toute fonction de répartition $F : \R \to [0,1]$ (croissante et continue à droite), on définit :
-        \[
-        F^{-1}(u) = \inf \{ x \in \R : F(x) \ge u \}, \qquad \forall u \in (0,1).
-        \]
-    \end{block}
+\begin{frame}{Quatre familles de méthodes}
+Pour passer de $U \sim \mathcal{U}(0,1)$ à une loi prescrite, on dispose de quatre familles d'algorithmes :
+\begin{enumerate}
+    \item l'{\blue inversion} de la fonction de répartition ;
+    \item l'{\blue acceptation-rejet} ;
+    \item la {\blue composition} et la {\blue convolution} ;
+    \item les {\blue transformations spécialisées}, propres à une loi (normale, gamma, bêta).
+\end{enumerate}
 
-    \begin{exampleblock}{Théorème fondamental de l'inversion}
-        Si $U \sim \mathcal{U}(0,1)$, alors la variable aléatoire $X = F^{-1}(U)$ admet exactement $F$ pour fonction de répartition :
-        \[
-        \Prob\bigl(F^{-1}(U) \le x\bigr) = \Prob\bigl(U \le F(x)\bigr) = F(x), \qquad \forall x \in \R.
-        \]
-    \end{exampleblock}
+\medskip
 
-    \begin{itemize}
-        \item \textbf{Vérification par l'expérience} : un test de Kolmogorov-Smirnov sur $10^5$ tirages par inversion ne détecte aucun écart (valeur-$p$ de $0{,}35$ pour Weibull$(2, 10)$, $0{,}08$ pour Pareto$(1{,}5;\ 10)$). Démonstration : annexe du chapitre 6.
-        \item \textbf{Propriétés majeures} : consomme \textbf{exactement un seul} uniforme $U$ par tirage et \textbf{préserve la monotonie} ($u_1 \le u_2 \implies F^{-1}(u_1) \le F^{-1}(u_2)$), idéale pour la réduction de variance (CRN, antithétiques).
-    \end{itemize}
+On les compare selon quatre critères :
+\begin{itemize}
+    \item l'exactitude : la loi produite est-elle exactement la loi visée ?
+    \item le coût par tirage, et le coût du prétraitement éventuel ;
+    \item le nombre d'uniformes consommés par tirage : fixe ou aléatoire ?
+    \item la monotonie : $X$ est-elle une fonction croissante de $U$ ?
+\end{itemize}
 \end{frame}
 
-%------------------------------------------------------------------------------
-% Diapositive 4 : Inversion de lois continues usuelles
-%------------------------------------------------------------------------------
-\begin{frame}{Application de l'inversion aux lois continues classiques}
-    Lorsque $F$ est continue et strictement croissante, on résout analytiquement $F(x) = u$ :
+\begin{frame}{L'inverse généralisée}
+Soit $X$ une variable aléatoire réelle de fonction de répartition $F(x) = \Prob(X \le x)$.
 
-    \footnotesize
-    \renewcommand{\arraystretch}{1.05}
-    \begin{tabularx}{\textwidth}{l l l X}
-        \toprule
-        \textbf{Loi} & \textbf{Répartition $F(x)$} & \textbf{Formule d'inversion $X = F^{-1}(U)$} & \textbf{Usage typique en SED} \\
-        \midrule
-        Exponentielle $\mathrm{Exp}(\lambda)$ & $1 - e^{-\lambda x}$ & $-\dfrac{1}{\lambda} \ln(1 - U) \stackrel{d}{=} -\dfrac{1}{\lambda} \ln U$ & Temps inter-arrivées (HPP), service sans mémoire \\
-        Weibull $\mathrm{Weibull}(\alpha, \beta)$ & $1 - e^{-(x/\beta)^\alpha}$ & $\beta \bigl(-\ln(1 - U)\bigr)^{1/\alpha}$ & Temps avant panne, fiabilité ($\alpha > 1$ : usure) \\
-        Pareto $\mathrm{Pareto}(\alpha, x_m)$ & $1 - (x_m / x)^\alpha$ & $\dfrac{x_m}{(1 - U)^{1/\alpha}}$ & Tailles de fichiers et de réponses HTTP (queue lourde) \\
-        Cauchy $\mathrm{Cauchy}(x_0, \gamma)$ & $\frac{1}{2} + \frac{1}{\pi}\arctan\!\left(\frac{x-x_0}{\gamma}\right)$ & $x_0 + \gamma \tan\!\bigl(\pi(U - 1/2)\bigr)$ & Perturbations extrêmes (espérance non définie) \\
-        Loi tronquée sur $[a,b]$ & $\dfrac{F(x) - F(a)}{F(b) - F(a)}$ & $F^{-1}\!\Bigl(F(a) + \bigl(F(b)-F(a)\bigr)U\Bigr)$ & Toute loi bornée physiquement entre $a$ et $b$ \\
-        \bottomrule
-    \end{tabularx}
+\medskip
+
+$F$ est croissante et continue à droite, mais pas nécessairement strictement croissante (paliers) ni continue (sauts). On ne peut donc pas toujours l'inverser au sens usuel.
+
+\medskip
+
+\begin{block}{Définition (inverse généralisée, ou fonction quantile)}
+Pour toute fonction de répartition $F : \R \to [0,1]$ et tout $u \in (0,1)$,
+\[
+{\red F^{-1}(u) = \inf \{ x \in \R : F(x) \ge u \}}.
+\]
+\end{block}
+
+\medskip
+
+Lorsque $F$ est continue et strictement croissante sur son support, $F^{-1}$ est la bijection réciproque usuelle.
 \end{frame}
 
-%------------------------------------------------------------------------------
-% Diapositive 5 : Inversion dans le cas discret et méthode d'alias
-%------------------------------------------------------------------------------
-\begin{frame}{Cas discret : recherche séquentielle, binaire et tables d'alias}
-    Pour une loi discrète $\Prob(X = x_k) = p_k$ ($k = 1, \dots, K$) de cumulées $F_k = \sum_{j=1}^k p_j$ :
-    \[
-    X = F^{-1}(U) = x_k \iff F_{k-1} < U \le F_k.
-    \]
+\begin{frame}{L'inverse généralisée : lecture graphique}
+\begin{center}
+\begin{tikzpicture}
+\begin{axis}[ch6, name=cont, width=6.8cm, height=4.9cm,
+    xmin=0, xmax=6.2, ymin=0, ymax=1.12,
+    xlabel={$x$}, ylabel={$F(x)$}, ytick={0,0.5,1}, xtick={0,2,4,6},
+    title={\footnotesize Cas continu : $F(x) = 1 - e^{-0{,}75 x}$}, title style={yshift=-4pt}]
+    \addplot[gray, dashed, line width=0.4pt, domain=0:6] {1};
+    \addplot[bleuUni, domain=0:6, samples=80] {1 - exp(-0.75*x)};
+    \draw[red, dashed, line width=0.8pt, -{Stealth}] (axis cs:0,0.65) -- (axis cs:1.4,0.65) -- (axis cs:1.4,0);
+    \fill[red] (axis cs:1.4,0.65) circle (1.6pt);
+    \node[red, font=\scriptsize, anchor=south west, inner sep=1.5pt] at (axis cs:0,0.65) {$U = 0{,}65$};
+    \node[red, font=\scriptsize, anchor=south west, inner sep=2pt] at (axis cs:1.4,0) {$X = 1{,}40$};
+\end{axis}
+\begin{axis}[ch6, at={(cont.outer east)}, anchor=outer west, xshift=4mm, width=6.8cm, height=4.9cm,
+    xmin=0, xmax=6.2, ymin=0, ymax=1.12,
+    xlabel={$x$}, ylabel={$F(x)$}, ytick={0,0.5,1}, xtick={1,2,3,4,5},
+    title={\footnotesize Cas discret : cinq valeurs, sauts de $F$}, title style={yshift=-4pt}]
+    \addplot[gray, dashed, line width=0.4pt, domain=0:6] {1};
+    \draw[bleuUni, line width=1.1pt] (axis cs:0,0.00) -- (axis cs:1,0.00);
+    \draw[bleuUni, line width=1.1pt] (axis cs:1,0.10) -- (axis cs:2,0.10);
+    \draw[bleuUni, line width=1.1pt] (axis cs:2,0.35) -- (axis cs:3,0.35);
+    \draw[bleuUni, line width=1.1pt] (axis cs:3,0.40) -- (axis cs:4,0.40);
+    \draw[bleuUni, line width=1.1pt] (axis cs:4,0.80) -- (axis cs:5,0.80);
+    \draw[bleuUni, line width=1.1pt] (axis cs:5,1.00) -- (axis cs:6,1.00);
+    \fill[bleuUni] (axis cs:1,0.10) circle (1.5pt);
+    \fill[bleuUni] (axis cs:2,0.35) circle (1.5pt);
+    \fill[bleuUni] (axis cs:3,0.40) circle (1.5pt);
+    \fill[bleuUni] (axis cs:4,0.80) circle (1.5pt);
+    \fill[bleuUni] (axis cs:5,1.00) circle (1.5pt);
+    \draw[red, dashed, line width=0.8pt, -{Stealth}] (axis cs:0,0.62) -- (axis cs:4,0.62) -- (axis cs:4,0);
+    \node[red, font=\scriptsize, anchor=south west, inner sep=1.5pt] at (axis cs:0,0.62) {$U = 0{,}62$};
+    \node[red, font=\scriptsize, anchor=south west, inner sep=2pt] at (axis cs:4,0) {$X = 4$};
+\end{axis}
+\end{tikzpicture}
+\end{center}
 
-    \begin{columns}[T]
-        \begin{column}{0.32\textwidth}
-            \textbf{1. Recherche séquentielle}
-            \begin{itemize}
-                \item Tester $U \le F_1$, puis $U \le F_2$, etc.
-                \item Coût moyen : $\mathcal{O}\!\left(\sum_{k=1}^K k p_k\right)$.
-                \item Astuce : trier les $p_k$ par ordre décroissant !
-            \end{itemize}
-        \end{column}
-        \begin{column}{0.32\textwidth}
-            \textbf{2. Recherche binaire}
-            \begin{itemize}
-                \item Dichotomie dans le tableau $F[1..K]$ (\texttt{searchsortedfirst}).
-                \item Coût : $\mathcal{O}(\log K)$ par tirage.
-                \item Préserve la monotonie.
-            \end{itemize}
-        \end{column}
-        \begin{column}{0.32\textwidth}
-            \textbf{3. Méthode d'alias (Walker)}
-            \begin{itemize}
-                \item Prétraitement en $\mathcal{O}(K)$ : découpe en $K$ colonnes à 2 valeurs $(j, A_j)$ de seuil $q_j$.
-                \item \textbf{Tirage en $\mathcal{O}(1)$ strict} quel que soit $K$ !
-            \end{itemize}
-        \end{column}
-    \end{columns}
+\vspace{-2mm}
+On part de $U$ sur l'axe vertical, on rejoint le graphe de $F$, puis on descend : $F^{-1}(U)$ est le {\blue premier $x$ où $F$ atteint ou dépasse $U$}. Dans le cas discret, on tombe sur un saut.
+\end{frame}
+
+\begin{frame}{Le théorème de l'inversion}
+\begin{block}{Théorème (validité universelle de l'inversion)}
+Soit $F$ une fonction de répartition quelconque sur $\R$ et $U \sim \mathcal{U}(0,1)$. Alors $X = F^{-1}(U)$ admet exactement $F$ pour fonction de répartition :
+\[
+{\red \Prob\bigl(F^{-1}(U) \le x\bigr) = F(x)} \qquad \text{pour tout } x \in \R.
+\]
+\end{block}
+
+\medskip
+
+Aucune hypothèse sur $F$ : la loi peut être continue, discrète ou mixte.
+
+\medskip
+
+Idée de la preuve : grâce à la continuité à droite de $F$,
+\[
+F^{-1}(u) \le x \iff u \le F(x),
+\]
+et $\Prob\bigl(U \le F(x)\bigr) = F(x)$. Démonstration : annexe du chapitre 6 des notes.
+\end{frame}
+
+\begin{frame}
+\frametitle{Deux propriétés qui font de l'inversion la méthode de choix}
+{\blue Un seul uniforme par tirage.} Chaque réalisation de $X$ consomme exactement un $U$ : on sait toujours où l'on en est dans le flux aléatoire.
+
+\bigskip
+
+{\blue Monotonie.} L'application $u \mapsto F^{-1}(u)$ est croissante sur $(0,1)$ :
+\[
+u_1 \le u_2 \implies F^{-1}(u_1) \le F^{-1}(u_2).
+\]
+C'est la transformation qui rend $U$ et $X = F^{-1}(U)$ aussi positivement corrélées que possible.
+
+\bigskip
+
+Ces deux propriétés sont exploitées par la réduction de variance :
+\begin{itemize}
+    \item variables antithétiques, $F^{-1}(U)$ et $F^{-1}(1-U)$ (chapitre 12) ;
+    \item nombres aléatoires communs, le même $U$ pour deux systèmes comparés (chapitre 13).
+\end{itemize}
+\end{frame}
+
+\begin{frame}{Cas continu : la loi exponentielle}
+Si $F$ est continue, strictement croissante et inversible analytiquement, on résout $F(x) = u$.
+
+\medskip
+
+Pour la loi exponentielle $\mathrm{Exp}(\lambda)$, de taux $\lambda > 0$ et de moyenne $\theta = 1/\lambda$ :
+\[
+F(x) = 1 - e^{-\lambda x} = u \iff x = -\frac{1}{\lambda} \ln(1 - u),
+\qquad \text{d'où} \qquad
+{\red X = -\frac{1}{\lambda} \ln(1 - U)}.
+\]
+
+\medskip
+
+Comme $1 - U$ a la même loi que $U$, la formule $X = -\frac{1}{\lambda} \ln U$ donne aussi une exponentielle.
+
+\medskip
+
+Les deux formules ne sont pas interchangeables lorsque la monotonie compte :
+\begin{itemize}
+    \item avec $1 - U$, $X$ est croissante en $U$ (c'est $F^{-1}$) ;
+    \item avec $U$, $X$ est décroissante en $U$.
+\end{itemize}
+\end{frame}
+
+\begin{frame}{Cas continu : formules classiques}
+\begin{center}
+\renewcommand{\arraystretch}{1.9}
+\small
+\begin{tabular}{lll}
+    \toprule
+    Loi & $F(x)$ & $X = F^{-1}(U)$ \\
+    \midrule
+    $\mathrm{Exp}(\lambda)$ & $1 - e^{-\lambda x}$, \ $x \ge 0$ & $-\dfrac{1}{\lambda} \ln(1 - U)$ \\
+    $\mathrm{Weibull}(\alpha, \beta)$ & $1 - e^{-(x/\beta)^\alpha}$, \ $x \ge 0$ & $\beta \bigl(-\ln(1 - U)\bigr)^{1/\alpha}$ \\
+    $\mathrm{Pareto}(\alpha, x_m)$ & $1 - (x_m / x)^\alpha$, \ $x \ge x_m$ & $\dfrac{x_m}{(1 - U)^{1/\alpha}}$ \\
+    $\mathrm{Cauchy}(x_0, \gamma)$ & $\dfrac{1}{2} + \dfrac{1}{\pi}\arctan\!\Bigl(\dfrac{x-x_0}{\gamma}\Bigr)$ & $x_0 + \gamma \tan\!\bigl(\pi(U - 1/2)\bigr)$ \\
+    \bottomrule
+\end{tabular}
+\end{center}
+
+\smallskip
+
+\begin{itemize}
+    \item {\blue Weibull} (forme $\alpha$, échelle $\beta$) : temps avant panne, vieillissement d'équipements.
+    \item {\blue Pareto} (forme $\alpha$, seuil $x_m$) : tailles de fichiers et de réponses HTTP.
+\end{itemize}
+\end{frame}
+
+\begin{frame}{La loi de Pareto : une queue lourde}
+\begin{columns}[c]
+\begin{column}{0.49\textwidth}
+Pour $1 < \alpha \le 2$, la moyenne $\dfrac{\alpha\, x_m}{\alpha - 1}$ existe, mais {\red la variance est infinie}.
+
+\medskip
+
+Exemple : $\mathrm{Pareto}(1{,}5;\ 10)$, de moyenne $30$.
+\begin{itemize}
+    \item Une valeur sur mille dépasse $1000$ ; pour une exponentielle de même moyenne, cette probabilité est de l'ordre de $10^{-15}$.
+    \item Sur $10^5$ tirages par inversion, la moyenne empirique vaut $29{,}5$ : elle converge très lentement.
+\end{itemize}
+\end{column}
+\begin{column}{0.47\textwidth}
+\centering
+\begin{tikzpicture}
+\begin{semilogyaxis}[ch6, width=6.0cm, height=5.2cm,
+    xmin=10, xmax=1000, ymin=1e-6, ymax=1.5,
+    xlabel={$x$}, ylabel={$\Prob(X > x)$},
+    ytick={1,1e-2,1e-4,1e-6}, xtick={10,250,500,750,1000}, scaled x ticks=false, /pgf/number format/1000 sep={\,},
+    legend pos=north east]
+    \addplot[bleuUni, domain=10:1000, samples=120] {(10/x)^1.5};
+    \addlegendentry{$\mathrm{Pareto}(1{,}5;\ 10)$}
+    \addplot[red, dashed, domain=10:415, samples=80] {exp(-x/30)};
+    \addlegendentry{$\mathrm{Exp}$ de moyenne $30$}
+\end{semilogyaxis}
+\end{tikzpicture}
+\end{column}
+\end{columns}
+
+\medskip
+
+Conséquence : dimensionner un cache ou une bande passante à partir d'une moyenne empirique est délicat.
+\end{frame}
+
+\begin{frame}[fragile]{Inversion en Julia, et vérification}
+Une ligne par loi ; \texttt{rng} est un flux de \texttt{RandomDataStreams.jl} (chapitre 5).
+
+\begin{lstlisting}
+weibull_inv(rng, alpha, beta) = beta * (-log(1 - rand(rng)))^(1 / alpha)
+pareto_inv(rng, alpha, xm) = xm / (1 - rand(rng))^(1 / alpha)   # réponses HTTP
+
+rng = next_stream!(MRG32k3aGen(2026))
+x = [weibull_inv(rng, 2.0, 10.0) for _ in 1:100_000]
+pvalue(ApproximateOneSampleKSTest(x, Weibull(2.0, 10.0)))      # HypothesisTests.jl
+\end{lstlisting}
+
+Le théorème se {\blue vérifie} : le test de Kolmogorov-Smirnov (chapitre 7) compare l'échantillon à la loi visée. Sur $10^5$ tirages :
+\begin{itemize}
+    \item $\mathrm{Weibull}(2, 10)$ : valeur-$p$ de $0{,}35$ ;
+    \item $\mathrm{Pareto}(1{,}5;\ 10)$ : valeur-$p$ de $0{,}08$.
+\end{itemize}
+Aucun écart n'est détecté.
+\end{frame}
+
+\begin{frame}{Cas discret : la règle}
+Soit $X$ à valeurs $x_1 < \dots < x_K$, avec $p_k = \Prob(X = x_k) > 0$. On pose $F_0 = 0$ et
+$F_k = \sum_{j=1}^k p_j$.
+
+\medskip
+
+La définition de l'inverse généralisée donne
+\[
+{\red F^{-1}(U) = x_k \iff F_{k-1} < U \le F_k}.
+\]
+
+Exemple suivi dans cette section ($K = 5$, $x_k = k$) :
+\begin{center}
+\small
+\begin{tabular}{lccccc}
+    \toprule
+    $k$ & 1 & 2 & 3 & 4 & 5 \\
+    \midrule
+    $p_k$ & $0{,}10$ & $0{,}25$ & $0{,}05$ & $0{,}40$ & $0{,}20$ \\
+    $F_k$ & $0{,}10$ & $0{,}35$ & $0{,}40$ & $0{,}80$ & $1{,}00$ \\
+    \bottomrule
+\end{tabular}
+\end{center}
+Pour $U = 0{,}62$ : $F_3 = 0{,}40 < 0{,}62 \le 0{,}80 = F_4$, donc $X = 4$.
+
+\medskip
+
+Reste à {\blue trouver $k$ efficacement}.
+\end{frame}
+
+\begin{frame}{Trouver $k$ : recherche séquentielle}
+On initialise $k = 1$ et $S = p_1$ ; tant que $U > S$, on pose $k \leftarrow k + 1$ et $S \leftarrow S + p_k$.
+
+\medskip
+
+Le nombre de comparaisons vaut $k$ lorsque $X = x_k$, soit en moyenne {\red $\sum_{k=1}^K k\, p_k$}.
+
+\medskip
+
+Dans l'exemple : $0{,}10 + 2(0{,}25) + 3(0{,}05) + 4(0{,}40) + 5(0{,}20) = 3{,}35$ comparaisons.
+
+\medskip
+
+\begin{itemize}
+    \item En testant les valeurs par probabilités décroissantes ($0{,}40$ ; $0{,}25$ ; $0{,}20$ ; $0{,}10$ ; $0{,}05$), la moyenne tombe à $2{,}15$ : c'est le minimum. On parcourt alors les valeurs dans un autre ordre que $x_1 < \dots < x_K$ : ce n'est plus $F^{-1}$, et la monotonie est perdue.
+    \item La méthode s'applique aux supports infinis en calculant $p_k$ à la volée. Pour la loi de Poisson $\mathcal{P}(\lambda)$, $p_{k+1} = \dfrac{\lambda}{k+1}\, p_k$.
+\end{itemize}
+\end{frame}
+
+\begin{frame}{Trouver $k$ : recherche binaire}
+On précalcule une fois le tableau des cumulées $F[1..K]$, en $\mathcal{O}(K)$.
+
+\medskip
+
+À chaque tirage, on cherche par dichotomie l'indice $k$ tel que $F_{k-1} < U \le F_k$ :
+\begin{itemize}
+    \item au plus {\red $\lceil \log_2 K \rceil$} comparaisons par tirage ;
+    \item en Julia : \texttt{searchsortedfirst(F, U)} ;
+    \item c'est toujours $F^{-1}(U)$ : {\blue la monotonie est préservée}.
+\end{itemize}
+
+\medskip
+
+Ordres de grandeur :
+\begin{center}
+\small
+\begin{tabular}{lccc}
+    \toprule
+    $K$ & $5$ & $1000$ & $10^6$ \\
+    \midrule
+    $\lceil \log_2 K \rceil$ & $3$ & $10$ & $20$ \\
+    \bottomrule
+\end{tabular}
+\end{center}
+
+Peut-on faire mieux que $\mathcal{O}(\log K)$ ? Oui, si l'on renonce à la monotonie.
+\end{frame}
+
+\begin{frame}{Tables d'alias de Walker-Vose : le principe}
+Idée (Walker, 1977 ; Vose, 1991) : répartir la masse de probabilité en {\blue $K$ colonnes équiprobables}, de hauteur $1/K$, chacune contenant {\blue au plus deux valeurs} :
+\begin{itemize}
+    \item la valeur $j$ elle-même, avec la probabilité conditionnelle $q_j \in (0,1]$ ;
+    \item une valeur de secours, l'{\blue alias} $A_j$, avec la probabilité $1 - q_j$.
+\end{itemize}
+Le prétraitement qui construit $(q_j, A_j)$ coûte $\mathcal{O}(K)$.
+
+\begin{block}{Algorithme (tirage par table d'alias)}
+\begin{enumerate}
+    \item Tirer $U \sim \mathcal{U}(0,1)$ ; poser $J = \lfloor K U \rfloor + 1$ et $V = K U - (J - 1)$.
+    \item Si $V \le q_J$, retourner $x_J$ ; sinon, retourner $x_{A_J}$.
+\end{enumerate}
+\end{block}
+
+$J$ est uniforme sur $\{1, \dots, K\}$, et $V \sim \mathcal{U}(0,1)$ en est indépendant : un seul uniforme, et un coût {\red $\mathcal{O}(1)$ quel que soit $K$}.
+\end{frame}
+
+\begin{frame}{Tables d'alias : l'exemple}
+\begin{center}
+\begin{tikzpicture}[x=0.8cm, y=1.45cm, font=\scriptsize]
+    % Avant : barres de hauteur K p_k
+    \foreach \k/\h/\c in {1/0.5/val1, 2/1.25/val2, 3/0.25/val3, 4/2.0/val4, 5/1.0/val5} {
+        \draw[fill=\c] (\k-0.4,0) rectangle (\k+0.4,\h);
+        \node[below] at (\k,0) {\k};
+        \node[above, inner sep=1.5pt] at (\k,\h) {\pgfmathprintnumber[use comma, fixed, precision=2]{\h}};
+    }
+    \draw[dashed, gray] (0.4,1) -- (5.6,1);
+    \draw[gray] (0.4,0) -- (5.6,0);
+    \node[left, inner sep=1pt] at (0.4,1) {$1$};
+    \node[font=\footnotesize] at (3,-0.42) {Avant : hauteurs $K p_k$};
+    \draw[-{Stealth}, thick, gray] (6.1,0.9) -- (7.4,0.9);
+    % Après : colonnes de hauteur 1
+    \begin{scope}[xshift=6.2cm]
+        \foreach \k/\q/\c/\a/\ca in {1/0.5/val1/4/val4, 2/1.0/val2/0/val2, 3/0.25/val3/5/val5, 4/0.75/val4/2/val2, 5/0.25/val5/4/val4} {
+            \draw[fill=\c] (\k-0.4,0) rectangle (\k+0.4,\q);
+            \node[below] at (\k,0) {\k};
+            \ifnum\a>0
+                \draw[fill=\ca] (\k-0.4,\q) rectangle (\k+0.4,1);
+                \pgfmathsetmacro{\ym}{(\q+1)/2}
+                \node at (\k,\ym) {\a};
+            \fi
+        }
+        \draw[gray] (0.4,0) -- (5.6,0);
+        \node[left, inner sep=1pt] at (0.4,1) {$1$};
+        \node[font=\footnotesize] at (3,-0.42) {Après : une valeur et son alias};
+    \end{scope}
+\end{tikzpicture}
+
+\smallskip
+\small
+\begin{tabular}{lccccc}
+    \toprule
+    $j$ & 1 & 2 & 3 & 4 & 5 \\
+    \midrule
+    $q_j$ & $0{,}50$ & $1$ & $0{,}25$ & $0{,}75$ & $0{,}25$ \\
+    $A_j$ & 4 & -- & 5 & 2 & 4 \\
+    \bottomrule
+\end{tabular}
+\end{center}
+
+\vspace{-1mm}
+Les barres trop hautes (2 et 4) comblent les colonnes trop basses. La masse est conservée : pour la valeur 4, $(0{,}75 + 0{,}50 + 0{,}75)/5 = 0{,}40$.
+\end{frame}
+
+\begin{frame}{Tables d'alias : deux tirages, et le bilan}
+Avec la table précédente ($K = 5$) :
+\begin{itemize}
+    \item $U = 0{,}62$ : $J = \lfloor 3{,}1 \rfloor + 1 = 4$, $V = 0{,}10 \le q_4 = 0{,}75$, donc $X = 4$ ;
+    \item $U = 0{,}95$ : $J = \lfloor 4{,}75 \rfloor + 1 = 5$, $V = 0{,}75 > q_5 = 0{,}25$, donc $X = A_5 = 4$.
+\end{itemize}
+L'inversion aurait donné $X = 5$ pour $U = 0{,}95$ : la table d'alias {\red n'est pas monotone} en $U$.
+
+\begin{center}
+\small
+\begin{tabular}{lccc}
+    \toprule
+    Méthode & Prétraitement & Coût par tirage & Monotone en $U$ \\
+    \midrule
+    Recherche séquentielle & aucun & $\sum_k k\, p_k$ & oui \\
+    Recherche binaire & $\mathcal{O}(K)$ & $\mathcal{O}(\log K)$ & oui \\
+    Table d'alias & $\mathcal{O}(K)$ & $\mathcal{O}(1)$ & non \\
+    \bottomrule
+\end{tabular}
+\end{center}
+
+Table d'alias : pour des millions de tirages à $K$ fini. Recherche binaire : pour synchroniser les tirages. Code : supplément.
 \end{frame}
 
 %==============================================================================
-\section[Acceptation-rejet]{Méthode d'acceptation-rejet (von Neumann)}
+\section[Acceptation-rejet]{Méthode d'acceptation-rejet}
 %==============================================================================
 
-%------------------------------------------------------------------------------
-% Diapositive 6 : Principe et algorithme d'acceptation-rejet
-%------------------------------------------------------------------------------
-\begin{frame}{Méthode d'acceptation-rejet de von Neumann (1951)}
-    Comment simuler selon une densité cible $f(x)$ lorsque $F^{-1}(u)$ n'a pas de forme analytique ?
-    On choisit une \textbf{densité instrumentale} $g(x)$ facile à simuler et une constante $c \ge 1$ telles que :
-    \[
-    \forall x \in \R^d, \qquad f(x) \le c\, g(x) \qquad (\text{enveloppe supérieure}).
-    \]
+\begin{frame}{Quand l'inversion ne suffit plus}
+Pour les lois gamma, bêta, normale, pour une loi tronquée ou une densité \emph{ad hoc}, $F^{-1}$ n'a pas d'expression analytique simple.
 
-    \begin{columns}[c]
-        \begin{column}{0.52\textwidth}
-            \begin{block}{Algorithme d'acceptation-rejet}
-                \begin{enumerate}
-                    \item Générer $Y \sim g$ et $U \sim \mathcal{U}(0,1)$ indépendant.
-                    \item Si $U \le \dfrac{f(Y)}{c\,g(Y)}$, \textbf{accepter} et retourner $X = Y$.
-                    \item Sinon, \textbf{rejeter} $Y$ et recommencer à l'étape 1.
-                \end{enumerate}
-            \end{block}
-        \end{column}
-        \begin{column}{0.44\textwidth}
-            \centering
-            \begin{tikzpicture}[>=Stealth, scale=0.8]
-                \draw[->, thick] (-0.2,0) -- (5.5,0) node[right, font=\scriptsize] {$x$};
-                \draw[->, thick] (0,-0.2) -- (0,3.4) node[above, font=\scriptsize] {Densité};
-                \draw[thick, dashed, briqueChaine, domain=0:5.2, samples=60]
-                    plot (\x, {3.0 * exp(-0.45 * \x)}) node[above left, pos=0.3, font=\scriptsize] {$c\,g(x)$};
-                \draw[very thick, bleuUni, domain=0:5.2, samples=60]
-                    plot (\x, {2.1 * \x * exp(-0.9 * \x)}) node[right, pos=0.5, font=\scriptsize] {$f(x)$};
-                \draw[thick, gray] (1.3, 0) node[below, black, font=\scriptsize] {$Y$} -- (1.3, 1.67);
-                \fill[vertCode] (1.3, 0.5) circle (2.5pt);
-                \fill[briqueChaine] (1.3, 1.3) circle (2.5pt);
-            \end{tikzpicture}
-        \end{column}
-    \end{columns}
+\medskip
+
+La méthode d'{\blue acceptation-rejet} (von Neumann, 1951) échantillonne exactement selon une {\blue densité cible} $f$ à partir de deux ingrédients :
+\begin{itemize}
+    \item une {\blue densité instrumentale} $g$, que l'on sait simuler facilement ;
+    \item une constante $c \ge 1$ telle que
+    \[
+    {\red f(x) \le c\, g(x)} \qquad \text{pour tout } x \in \R^d.
+    \]
+\end{itemize}
+
+\medskip
+
+La fonction $c\,g$ est l'{\blue enveloppe} (ou fonction chapeau) de $f$.
+
+\medskip
+
+On propose des candidats selon $g$, et l'on en écarte une partie pour corriger l'écart entre $g$ et $f$.
 \end{frame}
 
-%------------------------------------------------------------------------------
-% Diapositive 7 : Validité de l'acceptation-rejet
-%------------------------------------------------------------------------------
-\begin{frame}{Validité et efficacité de l'acceptation-rejet}
-    \begin{exampleblock}{Théorème (exactitude et nombre d'essais)}
-        \begin{enumerate}
-            \item La probabilité d'acceptation à chaque essai vaut $p_{\text{acc}} = 1/c$.
-            \item Le nombre d'essais $N$ suit une loi géométrique de moyenne $\E[N] = c$.
-            \item La valeur acceptée $X$ a exactement la densité cible $f$.
-        \end{enumerate}
-    \end{exampleblock}
-    \begin{itemize}
-        \item \textbf{Intuition :} $(Y, U\,c\,g(Y))$ est un point uniforme sous la courbe $c\,g$ ; on ne garde que les points tombés sous $f$. Aire sous $f$ : $1$ ; aire sous $c\,g$ : $c$. On accepte donc une fois sur $c$.
-        \item \textbf{Choix optimal} : $c^* = \sup_{x : g(x) > 0} f(x)/g(x)$.
-        \item \textbf{Vérification} : Bêta$(2{,}5;\ 4)$ avec enveloppe uniforme, $c^* = 2{,}058$ ; nombre moyen d'essais mesuré sur $10^5$ tirages : $2{,}061$.
-        \item Démonstration : annexe du chapitre 6 des notes.
-    \end{itemize}
+\begin{frame}{L'algorithme}
+\begin{block}{Algorithme (acceptation-rejet de von Neumann)}
+\begin{enumerate}
+    \item Générer un candidat $Y \sim g$ et, indépendamment, $U \sim \mathcal{U}(0,1)$.
+    \item Si $U \le \dfrac{f(Y)}{c\, g(Y)}$, {\blue accepter} : retourner $X = Y$.
+    \item Sinon, {\blue rejeter} $Y$ et retourner à l'étape 1.
+\end{enumerate}
+\end{block}
+
+\medskip
+
+Lecture géométrique : $U\, c\, g(Y)$ est une hauteur uniforme sur $[0,\ c\,g(Y)]$.
+\begin{itemize}
+    \item Le point $\bigl(Y,\ U\, c\, g(Y)\bigr)$ est uniforme sous la courbe $c\,g$.
+    \item On l'accepte s'il tombe sous la courbe $f$.
+\end{itemize}
+
+\medskip
+
+Chaque essai consomme au moins deux uniformes, et le nombre d'essais est aléatoire.
+\end{frame}
+
+\begin{frame}{Lecture géométrique : $\mathrm{Beta}(2{,}5;\ 4)$ sous une enveloppe uniforme}
+\begin{columns}[c]
+\begin{column}{0.56\textwidth}
+\centering
+\begin{tikzpicture}
+\begin{axis}[ch6, width=8.4cm, height=5.9cm,
+    xmin=0, xmax=1.04, ymin=0, ymax=2.35,
+    xlabel={$y$}, ytick={0,1,2}, xtick={0,0.25,0.5,0.75,1}]
+    \addplot[red, dashed, domain=0:1] {2.058};
+    \addplot[bleuUni, domain=0:1, samples=120] {36.09375 * x^1.5 * (1-x)^3};
+    \addplot[only marks, mark=*, mark size=1.3pt, vertCode] coordinates {(0.485,0.538) (0.470,1.564) (0.373,1.585) (0.273,1.650) (0.193,1.139) (0.094,0.406) (0.635,0.599) (0.201,1.349) (0.360,1.920) (0.602,0.626) (0.589,0.185) (0.312,0.404) (0.484,0.284) (0.698,0.026) (0.778,0.035) (0.333,1.861) (0.620,0.630) (0.377,0.801) (0.447,1.711) (0.471,1.452) (0.409,0.177) (0.488,1.614) (0.172,0.045) (0.361,0.528) (0.255,0.845) (0.268,0.977) (0.479,0.293) (0.377,0.629) (0.603,0.659)};
+    \addplot[only marks, mark=o, mark size=1.3pt, red, line width=0.5pt] coordinates {(0.793,1.692) (0.000,1.364) (0.730,0.852) (0.538,1.404) (0.805,0.546) (0.803,1.411) (0.844,0.691) (0.093,1.647) (0.805,0.916) (0.951,1.211) (0.910,1.059) (0.645,1.436) (0.806,2.010) (0.028,0.744) (0.880,1.081) (0.117,1.364) (0.210,1.781) (0.127,2.058) (0.054,0.870) (0.746,0.819) (0.981,0.505) (0.979,1.836) (0.670,1.831) (0.796,1.063) (0.747,0.547) (0.123,1.213) (0.452,1.909) (0.879,1.260) (0.805,0.666) (0.659,1.998) (0.923,0.774)};
+    \node[red, font=\scriptsize, anchor=south east, inner sep=2pt] at (axis cs:1,2.058) {$c\,g(y) = 2{,}058$};
+    \node[bleuUni, font=\scriptsize] at (axis cs:0.33,1.0) {$f(y)$};
+\end{axis}
+\end{tikzpicture}
+\end{column}
+\begin{column}{0.42\textwidth}
+$60$ essais simulés, avec $g = 1$ sur $[0,1]$ et $c = 2{,}058$.
+
+\medskip
+
+\begin{itemize}
+    \item {\color{vertCode}Points pleins} : sous $f$, acceptés ($29$).
+    \item {\red Cercles} : au-dessus de $f$, rejetés ($31$).
+\end{itemize}
+
+\medskip
+
+L'aire sous $f$ vaut $1$, l'aire sous $c\,g$ vaut $c$ : on s'attend à accepter $60 / c \approx 29$ points.
+
+\medskip
+
+Les abscisses des points acceptés ont la densité $f$.
+\end{column}
+\end{columns}
+\end{frame}
+
+\begin{frame}{Exactitude et coût}
+\begin{block}{Théorème (exactitude et efficacité de l'acceptation-rejet)}
+Soient $f$ et $g$ deux densités sur $\R^d$ telles que $f(x) \le c\, g(x)$ pour tout $x$. Alors :
+\begin{enumerate}
+    \item à chaque essai, la probabilité d'acceptation vaut {\red $p_{\text{acc}} = 1/c$} ;
+    \item le nombre d'essais $N$ suit une loi géométrique sur $\{1, 2, \dots\}$ de paramètre $1/c$, et {\red $\E[N] = c$} ;
+    \item la valeur retournée $X$ admet exactement la densité $f$.
+\end{enumerate}
+\end{block}
+
+\medskip
+
+Idée de la preuve : pour tout ensemble $B$,
+\[
+\Prob(Y \in B \text{ et acceptation}) = \int_B \frac{f(y)}{c\, g(y)}\, g(y) \dd y = \frac{1}{c} \int_B f(y) \dd y.
+\]
+Avec $B = \R^d$, on obtient $1/c$ ; en divisant, la loi de $Y$ sachant l'acceptation a la densité $f$. Démonstration : annexe du chapitre 6.
+\end{frame}
+
+\begin{frame}{Choisir l'enveloppe}
+Le coût moyen est $\E[N] = c$ essais. On prend donc la plus petite constante admissible :
+\[
+{\red c^* = \sup_{x \,:\, g(x) > 0} \frac{f(x)}{g(x)}}.
+\]
+
+\medskip
+
+Une bonne densité instrumentale $g$ :
+\begin{itemize}
+    \item se simule à faible coût, idéalement par inversion ;
+    \item épouse la forme de $f$, pour que $c^*$ soit proche de $1$ ;
+    \item a des queues au moins aussi lourdes que celles de $f$, sans quoi $c^* = \infty$.
+\end{itemize}
+
+\medskip
+
+{\blue Densité connue à une constante près.} Si $f = \tilde{f} / Z_f$ avec $Z_f$ inconnue, et si $\tilde{f}(x) \le \tilde{c}\, g(x)$, le test $U \le \tilde{f}(Y) / \bigl(\tilde{c}\, g(Y)\bigr)$ est identique au test exact : $Z_f$ se simplifie. L'algorithme reste valide sans jamais calculer $Z_f$.
+\end{frame}
+
+\begin{frame}{Exemple 1 : lois bêta sous une enveloppe uniforme}
+On prend $g(x) = 1$ sur $[0,1]$ : $c^*$ est alors le maximum de la densité $f$.
+
+\medskip
+
+{\blue $\mathrm{Beta}(2, 2)$} : $f(x) = 6x(1-x)$, maximale en $x^* = 1/2$.
+\[
+c^* = f(1/2) = 6 \times \tfrac{1}{4} = 1{,}5 \qquad \text{et} \qquad p_{\text{acc}} = 1/1{,}5 \approx 66{,}7\,\%.
+\]
+
+\medskip
+
+{\blue $\mathrm{Beta}(2{,}5;\ 4)$} : $f(x) \propto x^{1{,}5}(1-x)^{3}$, de mode $x^* = \dfrac{\alpha - 1}{\alpha + \beta - 2} = \dfrac{1{,}5}{4{,}5} = \dfrac{1}{3}$.
+\[
+c^* = f(1/3) = 2{,}058 \qquad \text{et} \qquad p_{\text{acc}} = 1/2{,}058 \approx 48{,}6\,\%.
+\]
+
+\medskip
+
+Vérification : sur $10^5$ tirages de $\mathrm{Beta}(2{,}5;\ 4)$, le nombre moyen d'essais mesuré est $2{,}06$. Le code suivant retourne ce nombre, à comparer à $c^*$.
+\end{frame}
+
+\begin{frame}{Exemple 2 : loi demi-normale, enveloppe exponentielle}
+\begin{columns}[c]
+\begin{column}{0.55\textwidth}
+Cible : $f(x) = \sqrt{2/\pi}\; e^{-x^2/2}$ sur $[0, \infty)$.
+
+Instrumentale : $g(x) = e^{-x}$, soit $\mathrm{Exp}(1)$.
+
+\medskip
+
+Le rapport
+$\dfrac{f(x)}{g(x)} = \sqrt{\dfrac{2}{\pi}}\, \exp\!\Bigl(x - \dfrac{x^2}{2}\Bigr)$
+est maximal en $x^* = 1$, d'où
+\[
+{\red c^* = \sqrt{\frac{2e}{\pi}} \approx 1{,}3155}, \qquad p_{\text{acc}} \approx 76{,}0\,\%.
+\]
+Le test d'acceptation se simplifie en
+\[
+U \le \exp\!\bigl(-(Y-1)^2/2\bigr).
+\]
+\end{column}
+\begin{column}{0.43\textwidth}
+\centering
+\begin{tikzpicture}
+\begin{axis}[ch6, width=6.6cm, height=4.9cm,
+    xmin=0, xmax=4.2, ymin=0, ymax=1.42,
+    xlabel={$x$}, ytick={0,0.5,1}, xtick={0,1,2,3,4},
+    legend pos=north east]
+    \addplot[red, dashed, domain=0:4, samples=80] {1.31549*exp(-x)};
+    \addlegendentry{$c^* g(x)$}
+    \addplot[bleuUni, domain=0:4, samples=80] {0.797885*exp(-x^2/2)};
+    \addlegendentry{$f(x)$}
+    \draw[gray, line width=0.4pt, dotted] (axis cs:1,0) -- (axis cs:1,0.4839);
+    \fill[black] (axis cs:1,0.4839) circle (1.4pt);
+\end{axis}
+\end{tikzpicture}
+
+{\footnotesize Les deux courbes se touchent en $x^* = 1$.}
+\end{column}
+\end{columns}
+
+\medskip
+
+Un signe tiré à pile ou face transforme la demi-normale en une normale $\mathcal{N}(0,1)$.
+\end{frame}
+
+\begin{frame}[fragile]{Acceptation-rejet en Julia}
+\begin{lstlisting}
+function rejeter_beta(rng::AbstractRNG, alpha::Float64, beta::Float64, n::Int)
+    loi_cible = Beta(alpha, beta)
+    x_mode = (alpha - 1.0) / (alpha + beta - 2.0)
+    c_opt = pdf(loi_cible, x_mode)          # c* = f(mode) : enveloppe uniforme
+    echantillon = Vector{Float64}(undef, n)
+    nb_essais_total = 0
+    for i in 1:n
+        while true
+            nb_essais_total += 1
+            y = rand(rng)                   # candidat Y ~ U(0, 1)
+            u = rand(rng)
+            if u <= pdf(loi_cible, y) / c_opt
+                echantillon[i] = y
+                break
+            end
+        end
+    end
+    return echantillon, nb_essais_total / n, c_opt
+end
+\end{lstlisting}
 \end{frame}
 
 %==============================================================================
 \section[Composition]{Composition, convolution et transformations spécialisées}
 %==============================================================================
 
-%------------------------------------------------------------------------------
-% Diapositive 8 : Composition, convolution et transformations (Normale, Gamma)
-%------------------------------------------------------------------------------
-\begin{frame}{Composition, convolution et transformations spécialisées}
-    \begin{columns}[T]
-        \begin{column}{0.48\textwidth}
-            \small
-            \begin{block}{1. Composition \& Convolution}
-                \begin{itemize}
-                    \item \textbf{Composition} ($f(x) = \sum_{j=1}^m p_j f_j(x)$) : tirer l'indice $J \sim (p_1, \dots, p_m)$ puis $X \sim f_J$.
-                    \item \textbf{Convolution} ($\mathrm{Erlang}(k, \lambda)$) : somme de $k$ exponentielles i.i.d.\ :
-                    \[
-                    X = -\frac{1}{\lambda} \sum_{j=1}^k \ln U_j = -\frac{1}{\lambda} \ln\!\left(\prod_{j=1}^k U_j\right).
-                    \]
-                \end{itemize}
-            \end{block}
-            \begin{block}{2. Loi Gamma $\mathrm{Gamma}(\alpha, 1)$ ($\alpha \ge 1$)}
-                Algorithme de \textbf{Marsaglia-Tsang (2000)} : rejet ultra-rapide ($>95\,\%$ d'acceptation) basé sur la transformation cubique d'une normale $Y = d(1 + c Z)^3$ avec $d = \alpha - 1/3$.
-            \end{block}
-        \end{column}
-        \begin{column}{0.48\textwidth}
-            \small
-            \begin{block}{3. Loi normale $\mathcal{N}(0,1)$}
-                \begin{itemize}
-                    \item \textbf{Box-Muller (1958)} : en coordonnées polaires, $R^2 \sim \mathrm{Exp}(1/2)$ et $\Theta \sim \mathcal{U}(0, 2\pi)$ :
-                    \begin{align*}
-                        Z_1 &= \sqrt{-2\ln U_1} \cos(2\pi U_2), \\
-                        Z_2 &= \sqrt{-2\ln U_1} \sin(2\pi U_2).
-                    \end{align*}
-                    \item \textbf{Méthode polaire de Marsaglia} : tire $(V_1, V_2) \sim \mathcal{U}([-1,1]^2)$ conditionné à $W = V_1^2 + V_2^2 < 1$ (évite $\cos$ et $\sin$).
-                    \item \textbf{Ziggurat} (\texttt{randn} avec le générateur par défaut de Julia) : rejet par 256 tranches horizontales. Avec \texttt{RandomDataStreams.jl}, \texttt{randn} procède par inversion (un uniforme par normale).
-                \end{itemize}
-            \end{block}
-        \end{column}
-    \end{columns}
+\begin{frame}{Composition : simuler un mélange}
+Supposons que la densité cible soit un {\blue mélange} :
+\[
+{\red f(x) = \sum_{j=1}^m p_j\, f_j(x)}, \qquad p_j > 0, \quad \sum_{j=1}^m p_j = 1,
+\]
+où chaque $f_j$ est facile à simuler.
+
+\medskip
+
+On génère $X \sim f$ en deux étapes, par conditionnement :
+\begin{enumerate}
+    \item générer l'indice $J \in \{1, \dots, m\}$, avec $\Prob(J = j) = p_j$ (loi discrète : section 1) ;
+    \item sachant $J = j$, générer $X \sim f_j$.
+\end{enumerate}
+
+\medskip
+
+Exemple : la loi {\blue hyper-exponentielle}, mélange d'exponentielles de taux différents. Elle modélise des temps de service très variables, de coefficient de variation supérieur à $1$ : beaucoup de requêtes courtes, quelques requêtes longues.
+\end{frame}
+
+\begin{frame}{Convolution : simuler une somme}
+Si $X = Y_1 + Y_2 + \dots + Y_k$, où les $Y_j$ sont indépendantes et faciles à simuler, il suffit de les générer et de les additionner.
+
+\medskip
+
+{\blue Loi d'Erlang} $\mathrm{Erlang}(k, \lambda) = \mathrm{Gamma}(k, 1/\lambda)$, $k$ entier : somme de $k$ exponentielles indépendantes de taux $\lambda$.
+\[
+X = \sum_{j=1}^k \Bigl( -\frac{1}{\lambda} \ln U_j \Bigr) = {\red -\frac{1}{\lambda} \ln\!\Bigl( \prod_{j=1}^k U_j \Bigr)}.
+\]
+Un seul logarithme, après le produit de $k$ uniformes.
+
+\medskip
+
+{\blue Loi binomiale} $\mathrm{Bin}(n, p)$ : somme de $n$ variables de Bernoulli $\ind_{\{U_j \le p\}}$.
+
+\medskip
+
+Le coût croît linéairement avec le nombre de termes : la convolution convient pour $k$ ou $n$ petit. Au-delà, on préfère l'inversion ou le rejet.
+\end{frame}
+
+\begin{frame}{Loi normale : la transformation de Box-Muller (1958)}
+\begin{columns}[c]
+\begin{column}{0.62\textwidth}
+Soient $Z_1, Z_2$ deux $\mathcal{N}(0,1)$ indépendantes, écrites en coordonnées polaires : $(Z_1, Z_2) = (R\cos\Theta,\ R\sin\Theta)$.
+\begin{itemize}
+    \item $R^2$ suit une loi exponentielle de moyenne $2$.
+    \item $\Theta$ est uniforme sur $(0, 2\pi)$.
+    \item $R^2$ et $\Theta$ sont indépendants.
+\end{itemize}
+\end{column}
+\begin{column}{0.36\textwidth}
+\centering
+\begin{tikzpicture}[scale=0.9, font=\scriptsize]
+    \draw[-{Stealth}, gray] (-1.5,0) -- (1.7,0) node[right, black, inner sep=1pt] {$z_1$};
+    \draw[-{Stealth}, gray] (0,-1.0) -- (0,1.45) node[above, black, inner sep=1pt] {$z_2$};
+    \draw[gray!60, dashed] (0,0) circle (1.25);
+    \draw[bleuUni, line width=0.9pt] (0,0) -- (40:1.25) node[midway, above left, inner sep=1pt] {$R$};
+    \fill[red] (40:1.25) circle (1.6pt) node[above right, black, inner sep=1.5pt] {$(Z_1, Z_2)$};
+    \draw[bleuUni] (0.45,0) arc (0:40:0.45);
+    \node[bleuUni] at (20:0.65) {$\Theta$};
+\end{tikzpicture}
+\end{column}
+\end{columns}
+
+\medskip
+
+On simule ces deux lois par inversion : deux uniformes indépendants $U_1, U_2$ donnent deux normales indépendantes.
+\[
+{\red Z_1 = \sqrt{-2 \ln U_1}\, \cos(2\pi U_2), \qquad Z_2 = \sqrt{-2 \ln U_1}\, \sin(2\pi U_2)}.
+\]
+
+Vérification sur $10^5$ couples : valeur-$p$ de Kolmogorov-Smirnov de $0{,}21$ pour $Z_1$ ; corrélation empirique entre $Z_1$ et $Z_2$ de $-0{,}003$.
+
+{\footnotesize Variante sans $\cos$ ni $\sin$ : méthode polaire de Marsaglia (supplément).}
+\end{frame}
+
+
+\begin{frame}
+\frametitle{Que fait \texttt{randn} en Julia ?}
+{\blue Avec le générateur par défaut de Julia}, \texttt{randn(rng)} utilise l'algorithme Ziggurat de Marsaglia et Tsang (2000) :
+\begin{itemize}
+    \item un rejet par découpage horizontal de la densité en $256$ tranches ;
+    \item aucun appel à une fonction transcendante dans plus de $98\,\%$ des cas.
+\end{itemize}
+
+\medskip
+
+{\blue Avec \texttt{RandomDataStreams.jl}} (chapitre 5), le choix est différent :
+\begin{itemize}
+    \item \texttt{randn(rng)} est calculé par inversion, {\red $Z = \Phi^{-1}(U)$} ;
+    \item \texttt{randexp(rng)} est calculé par $-\ln(1 - U)$.
+\end{itemize}
+
+\medskip
+
+Chaque variable consomme alors {\blue exactement un uniforme}. La monotonie et la synchronisation des tirages sont préservées : c'est ce qu'exploitent les variables antithétiques (chapitre 12) et les nombres aléatoires communs (chapitre 13).
+\end{frame}
+
+\begin{frame}
+\frametitle{Lois gamma et bêta}
+{\blue $\mathrm{Gamma}(\alpha, 1)$, $\alpha \ge 1$} : algorithme de Marsaglia et Tsang (2000).
+\begin{itemize}
+    \item On pose $d = \alpha - 1/3$ et $c = 1/\sqrt{9d}$.
+    \item Le candidat est une transformation cubique d'une normale : $Y = d\,(1 + cZ)^3$.
+    \item C'est un acceptation-rejet, de taux d'acceptation supérieur à $95\,\%$.
+\end{itemize}
+
+\medskip
+
+{\blue $\mathrm{Gamma}(\alpha, 1)$, $0 < \alpha < 1$} : réduction d'Ahrens-Dieter. Si $X' \sim \mathrm{Gamma}(\alpha + 1, 1)$ et $U \sim \mathcal{U}(0,1)$ sont indépendantes, alors $X = X'\, U^{1/\alpha} \sim \mathrm{Gamma}(\alpha, 1)$.
+
+\medskip
+
+{\blue $\mathrm{Beta}(\alpha, \beta)$} : si $G_1 \sim \mathrm{Gamma}(\alpha, 1)$ et $G_2 \sim \mathrm{Gamma}(\beta, 1)$ sont indépendantes,
+\[
+{\red B = \frac{G_1}{G_1 + G_2} \sim \mathrm{Beta}(\alpha, \beta)}.
+\]
 \end{frame}
 
 %==============================================================================
-\section[Vecteurs corrélés]{Vecteurs aléatoires corrélés : Cholesky et copules}
+\section[Vecteurs corrélés]{Vecteurs aléatoires corrélés}
 %==============================================================================
 
-%------------------------------------------------------------------------------
-% Diapositive 9 : Loi normale multivariée par Cholesky
-%------------------------------------------------------------------------------
-\begin{frame}{Vecteurs gaussiens corrélés : factorisation de Cholesky}
-    \small
-    Pour simuler un vecteur gaussien $\bm{X} \sim \mathcal{N}_d(\bm{\mu}, \bm{\Sigma})$ de matrice de covariance symétrique définie positive $\bm{\Sigma} \in \R^{d \times d}$ :
+\begin{frame}{Pourquoi des entrées corrélées ?}
+Dans un système réel, les variables d'entrée ne sont pas toujours indépendantes.
 
-    \begin{exampleblock}{Algorithme par factorisation de Cholesky}
-        \begin{enumerate}
-            \item \textbf{Prétraitement unique} : calculer la factorisation de Cholesky $\bm{\Sigma} = \bm{L} \bm{L}^\top$, où $\bm{L}$ est triangulaire inférieure (\texttt{L = cholesky(Sigma).L} en Julia).
-            \item \textbf{À chaque tirage} : générer $\bm{Z} = (Z_1, \dots, Z_d)^\top \sim \mathcal{N}_d(\bm{0}, \bm{I}_d)$ ($d$ normales standard indépendantes) et retourner :
-            \[
-            \bm{X} = \bm{\mu} + \bm{L} \bm{Z}.
-            \]
-        \end{enumerate}
-    \end{exampleblock}
+\medskip
 
-    \textbf{Pourquoi ça marche} (vérifié : écart maximal de $0{,}006$ entre covariance empirique et $\bm{\Sigma}$ sur $2 \times 10^5$ tirages) :
+Exemple : le temps de calcul d'une requête web est positivement corrélé à la taille de la réponse et au nombre d'accès à la base de données. Les grosses requêtes sont longues à toutes les étapes.
+
+\medskip
+
+{\red Ignorer ces corrélations fausse l'estimation des files d'attente et des risques extrêmes.}
+
+\bigskip
+
+Deux outils dans cette section :
+\begin{itemize}
+    \item la {\blue loi normale multivariée}, générée par factorisation de Cholesky ;
+    \item les {\blue copules}, pour coupler des lois marginales quelconques : méthode NORTA.
+\end{itemize}
+\end{frame}
+
+\begin{frame}{Loi normale multivariée : factorisation de Cholesky}
+On veut $\bm{X} \sim \mathcal{N}_d(\bm{\mu}, \bm{\Sigma})$, avec $\bm{\Sigma}$ symétrique définie positive.
+
+\begin{block}{Proposition (génération par factorisation de Cholesky)}
+Soit $\bm{\Sigma} = \bm{L} \bm{L}^\top$ la factorisation de Cholesky de $\bm{\Sigma}$, où $\bm{L}$ est triangulaire inférieure à diagonale strictement positive. Si $\bm{Z} \sim \mathcal{N}_d(\bm{0}, \bm{I}_d)$, alors
+\[
+{\red \bm{X} = \bm{\mu} + \bm{L} \bm{Z} \sim \mathcal{N}_d(\bm{\mu}, \bm{\Sigma})}.
+\]
+\end{block}
+
+Idée : une transformation affine d'un vecteur gaussien est gaussienne, et
+\[
+\E[\bm{X}] = \bm{\mu}, \qquad \Cov(\bm{X}) = \bm{L}\, \Cov(\bm{Z})\, \bm{L}^\top = \bm{L} \bm{L}^\top = \bm{\Sigma}.
+\]
+
+La factorisation (\texttt{cholesky(Sigma).L}, coût en $\mathcal{O}(d^3)$) est calculée une seule fois ; chaque tirage coûte ensuite un produit triangulaire, en $\mathcal{O}(d^2)$.
+\end{frame}
+
+\begin{frame}{Cholesky : un exemple en dimension 3}
+\[
+\bm{\Sigma} = \begin{pmatrix} 4 & 1{,}2 & 0 \\ 1{,}2 & 1 & -0{,}3 \\ 0 & -0{,}3 & 0{,}25 \end{pmatrix}
+\qquad \Longrightarrow \qquad
+\bm{L} = \begin{pmatrix} 2 & 0 & 0 \\ 0{,}6 & 0{,}8 & 0 \\ 0 & -0{,}375 & 0{,}3307 \end{pmatrix}.
+\]
+
+Colonne par colonne : $\ell_{11} = \sqrt{4} = 2$, $\ell_{21} = 1{,}2/2 = 0{,}6$, $\ell_{22} = \sqrt{1 - 0{,}6^2} = 0{,}8$, $\ell_{32} = -0{,}3/0{,}8 = -0{,}375$, $\ell_{33} = \sqrt{0{,}25 - 0{,}375^2} \approx 0{,}3307$.
+
+\medskip
+
+Un tirage, avec $\bm{\mu} = \bm{0}$ et $\bm{z} = (1;\ -0{,}5;\ 2)^\top$ :
+\[
+\bm{x} = \bm{L}\bm{z} = \begin{pmatrix} 2 \times 1 \\ 0{,}6 \times 1 + 0{,}8 \times (-0{,}5) \\ -0{,}375 \times (-0{,}5) + 0{,}3307 \times 2 \end{pmatrix}
+= \begin{pmatrix} 2 \\ 0{,}2 \\ 0{,}849 \end{pmatrix}.
+\]
+
+\medskip
+
+Vérification : sur $2 \times 10^5$ tirages, la covariance empirique s'écarte de $\bm{\Sigma}$ d'au plus $0{,}006$, terme à terme.
+\end{frame}
+
+\begin{frame}{Cholesky en dimension 2 : l'effet de $\rho$}
+Avec $\Corr(X_1, X_2) = \rho$ :
+\[
+\begin{pmatrix} X_1 \\ X_2 \end{pmatrix} = \begin{pmatrix} \mu_1 \\ \mu_2 \end{pmatrix} + \begin{pmatrix} \sigma_1 & 0 \\ \rho\, \sigma_2 & \sigma_2 \sqrt{1 - \rho^2} \end{pmatrix} \begin{pmatrix} Z_1 \\ Z_2 \end{pmatrix}.
+\]
+
+\vspace{-2mm}
+\begin{center}
+\begin{tikzpicture}
+\begin{axis}[ch6, name=gauche, width=5.6cm, height=4.6cm, axis lines=middle,
+    xmin=-3.3, xmax=3.3, ymin=-3.3, ymax=3.3, xtick={-2,2}, ytick={-2,2},
+    xlabel={$z_1$}, ylabel={$z_2$},
+    title={\footnotesize $\bm{Z}$ : indépendantes}, title style={yshift=-5pt}]
+    \addplot[only marks, mark=*, mark size=0.9pt, bleuUni] coordinates {(0.373,2.533) (1.095,1.114) (0.649,0.385) (0.685,-0.004) (-0.697,-0.862) (-1.119,0.339) (0.669,1.761) (0.618,0.390) (0.782,0.099) (-1.803,1.182) (-0.356,0.338) (-0.162,3.088) (1.284,0.537) (-1.054,1.025) (-0.809,1.303) (-1.448,0.022) (1.075,-0.767) (0.229,0.284) (1.092,-0.385) (0.835,2.268) (-1.421,-0.769) (0.601,-0.558) (-1.275,1.608) (1.124,1.275) (1.252,0.881) (-0.725,-2.338) (0.656,-0.985) (0.184,0.540) (-1.175,-0.214) (1.947,0.938) (-1.553,-0.072) (0.140,0.734) (0.914,0.069) (-0.111,1.044) (-1.357,1.324) (0.482,-0.391) (-0.479,0.366) (-1.408,-2.320) (0.509,1.628) (-0.050,0.155) (0.082,-0.911) (0.514,0.938) (0.118,1.021) (-0.981,0.346) (-0.701,-0.436) (0.349,0.238) (0.951,0.753) (-1.159,1.398) (-1.569,-0.049) (0.358,-0.045) (0.547,0.058) (-0.987,0.855) (-0.037,-0.930) (0.075,-0.017) (0.352,-0.590) (0.184,-0.183) (1.648,-0.367) (1.315,-0.079) (1.160,2.379) (-0.389,0.150) (-0.925,-0.721) (-0.571,0.097) (0.950,0.915) (-0.497,0.152) (-1.493,0.597) (-0.243,-1.103) (-0.743,0.586) (0.102,0.656) (-0.451,0.159) (-0.244,-1.551) (-0.164,-0.138) (-0.699,0.802) (2.183,1.451) (0.042,-1.181) (-0.186,-0.643) (0.157,1.211) (-0.055,-1.443) (1.377,0.058) (1.386,-0.894) (2.541,-1.243) (0.138,0.827) (-2.623,-0.804) (-1.623,1.744) (0.711,-0.973) (-1.773,-1.775) (0.174,-0.819) (0.373,-0.544) (-1.727,1.840) (0.495,-0.709) (-0.347,1.334) (0.835,-1.269) (1.485,-0.631) (0.587,-1.230) (-0.684,0.804) (-1.225,0.077) (0.416,-0.673) (1.477,0.679) (-0.137,1.034) (1.394,1.262) (-0.124,0.821) (0.396,-1.117) (-0.358,2.063) (-0.805,0.498) (1.726,-0.381) (-0.012,-0.758) (0.522,-1.242) (0.460,-0.840) (0.341,-1.743) (-1.112,0.944) (0.596,-3.097) (1.542,-0.842) (0.896,1.040) (-0.169,-0.392) (-1.960,0.468) (1.887,-1.275) (1.142,0.752) (0.962,-1.091) (-0.120,0.254) (1.734,-0.956) (-0.544,-0.785) (0.869,-1.618) (-0.214,-1.336) (-0.354,0.761) (-0.556,0.694) (-0.488,-0.062) (-0.165,-0.910) (0.412,0.647) (-0.816,0.681) (0.092,-0.449) (0.143,0.821) (0.740,1.490) (0.250,0.204) (-1.533,-0.561) (0.582,-1.141) (-0.959,1.831) (-0.099,-1.137) (-2.165,-0.902) (2.314,-0.038) (0.598,0.659) (-0.509,0.333) (0.027,-0.353) (1.009,-0.862) (-0.782,-0.679) (1.211,-0.510) (1.801,-1.369) (-1.018,-2.675) (-0.954,0.062) (0.682,-1.018) (-0.545,1.408) (-0.517,0.079)};
+\end{axis}
+\begin{axis}[ch6, at={(gauche.outer east)}, anchor=outer west, xshift=10mm, width=5.6cm, height=4.6cm, axis lines=middle,
+    xmin=-3.3, xmax=3.3, ymin=-3.3, ymax=3.3, xtick={-2,2}, ytick={-2,2},
+    xlabel={$x_1$}, ylabel={$x_2$},
+    title={\footnotesize $\bm{X} = \bm{L}\bm{Z}$, $\rho = 0{,}8$}, title style={yshift=-5pt}]
+    \addplot[only marks, mark=*, mark size=0.9pt, red] coordinates {(0.373,1.819) (1.095,1.545) (0.649,0.750) (0.685,0.546) (-0.697,-1.075) (-1.119,-0.691) (0.669,1.592) (0.618,0.728) (0.782,0.684) (-1.803,-0.733) (-0.356,-0.082) (-0.162,1.723) (1.284,1.349) (-1.054,-0.228) (-0.809,0.134) (-1.448,-1.145) (1.075,0.400) (0.229,0.353) (1.092,0.643) (0.835,2.028) (-1.421,-1.598) (0.601,0.146) (-1.275,-0.055) (1.124,1.665) (1.252,1.530) (-0.725,-1.983) (0.656,-0.066) (0.184,0.471) (-1.175,-1.068) (1.947,2.120) (-1.553,-1.286) (0.140,0.553) (0.914,0.773) (-0.111,0.537) (-1.357,-0.291) (0.482,0.151) (-0.479,-0.164) (-1.408,-2.519) (0.509,1.384) (-0.050,0.053) (0.082,-0.481) (0.514,0.974) (0.118,0.707) (-0.981,-0.577) (-0.701,-0.822) (0.349,0.422) (0.951,1.213) (-1.159,-0.088) (-1.569,-1.284) (0.358,0.259) (0.547,0.473) (-0.987,-0.276) (-0.037,-0.587) (0.075,0.050) (0.352,-0.072) (0.184,0.037) (1.648,1.098) (1.315,1.005) (1.160,2.355) (-0.389,-0.222) (-0.925,-1.172) (-0.571,-0.399) (0.950,1.309) (-0.497,-0.306) (-1.493,-0.836) (-0.243,-0.856) (-0.743,-0.243) (0.102,0.475) (-0.451,-0.266) (-0.244,-1.126) (-0.164,-0.214) (-0.699,-0.078) (2.183,2.617) (0.042,-0.675) (-0.186,-0.535) (0.157,0.853) (-0.055,-0.909) (1.377,1.136) (1.386,0.573) (2.541,1.287) (0.138,0.607) (-2.623,-2.581) (-1.623,-0.252) (0.711,-0.015) (-1.773,-2.484) (0.174,-0.353) (0.373,-0.028) (-1.727,-0.278) (0.495,-0.029) (-0.347,0.523) (0.835,-0.093) (1.485,0.809) (0.587,-0.268) (-0.684,-0.065) (-1.225,-0.933) (0.416,-0.071) (1.477,1.589) (-0.137,0.511) (1.394,1.873) (-0.124,0.393) (0.396,-0.353) (-0.358,0.952) (-0.805,-0.345) (1.726,1.152) (-0.012,-0.465) (0.522,-0.328) (0.460,-0.136) (0.341,-0.773) (-1.112,-0.323) (0.596,-1.382) (1.542,0.728) (0.896,1.341) (-0.169,-0.371) (-1.960,-1.287) (1.887,0.745) (1.142,1.364) (0.962,0.115) (-0.120,0.057) (1.734,0.813) (-0.544,-0.906) (0.869,-0.276) (-0.214,-0.973) (-0.354,0.173) (-0.556,-0.028) (-0.488,-0.428) (-0.165,-0.678) (0.412,0.718) (-0.816,-0.244) (0.092,-0.196) (0.143,0.607) (0.740,1.486) (0.250,0.323) (-1.533,-1.563) (0.582,-0.219) (-0.959,0.332) (-0.099,-0.762) (-2.165,-2.273) (2.314,1.828) (0.598,0.874) (-0.509,-0.208) (0.027,-0.191) (1.009,0.290) (-0.782,-1.033) (1.211,0.663) (1.801,0.620) (-1.018,-2.420) (-0.954,-0.726) (0.682,-0.065) (-0.545,0.408) (-0.517,-0.366)};
+\end{axis}
+\end{tikzpicture}
+\end{center}
+
+\vspace{-2mm}
+{\footnotesize Les mêmes $150$ points avant et après transformation ($\sigma_1 = \sigma_2 = 1$) : $X_1 = Z_1$, $X_2 = 0{,}8\, Z_1 + 0{,}6\, Z_2$.}
+\end{frame}
+
+\begin{frame}{Marginales non gaussiennes : les copules}
+Comment générer $\bm{X} = (X_1, \dots, X_d)^\top$ lorsque les lois marginales $F_1, \dots, F_d$ ne sont pas normales (exponentielles, gamma, log-normales), avec une dépendance donnée ?
+
+\medskip
+
+Une {\blue copule} est une fonction de répartition $C : [0,1]^d \to [0,1]$ dont toutes les lois marginales sont uniformes $\mathcal{U}(0,1)$.
+
+\medskip
+
+\begin{block}{Théorème de Sklar (1959)}
+Toute fonction de répartition conjointe $F$ de lois marginales $F_1, \dots, F_d$ s'écrit
+\[
+{\red F(x_1, \dots, x_d) = C\bigl(F_1(x_1), \dots, F_d(x_d)\bigr)}
+\]
+pour une copule $C$, unique dès que les marginales $F_j$ sont continues.
+\end{block}
+
+\medskip
+
+La copule porte la {\blue structure de dépendance}, séparée des lois marginales.
+\end{frame}
+
+\begin{frame}{Simuler avec une copule : la méthode NORTA}
+Avec une copule $C$, la simulation se fait en deux temps :
+\begin{enumerate}
+    \item générer un vecteur $\bm{U} = (U_1, \dots, U_d)^\top \sim C$, à marginales uniformes mais dépendantes ;
+    \item inverser chaque marginale : $X_j = F_j^{-1}(U_j)$.
+\end{enumerate}
+
+\medskip
+
+NORTA (\emph{NORmal To Anything}, Cario et Nelson, 1997) choisit la {\blue copule gaussienne} de matrice de corrélation $\bm{R}$.
+
+\begin{block}{Algorithme (NORTA)}
+\begin{enumerate}
+    \item Générer $\bm{Y} = \bm{L}\bm{Z} \sim \mathcal{N}_d(\bm{0}, \bm{R})$, où $\bm{R} = \bm{L}\bm{L}^\top$ a des $1$ sur la diagonale.
+    \item Poser $U_j = \Phi(Y_j)$, où $\Phi$ est la fonction de répartition de $\mathcal{N}(0,1)$ : $U_j \sim \mathcal{U}(0,1)$.
+    \item Retourner ${\red X_j = F_j^{-1}\bigl(\Phi(Y_j)\bigr)}$, pour $j = 1, \dots, d$.
+\end{enumerate}
+\end{block}
+\end{frame}
+
+\begin{frame}{NORTA : que contrôle la matrice $\bm{R}$ ?}
+Les transformations $\Phi$ et $F_j^{-1}$ sont croissantes : elles conservent les {\blue rangs}. La corrélation des rangs de $\bm{X}$ est donc celle de $\bm{Y}$, quelles que soient les marginales (continues).
+
+\medskip
+
+Le coefficient $\rho_{jk}$ de $\bm{R}$ est relié au tau de Kendall $\tau_{jk}$ et au rho de Spearman $\rho^S_{jk}$ par
+\[
+{\red \rho_{jk} = \sin\!\Bigl(\frac{\pi}{2}\, \tau_{jk}\Bigr) = 2 \sin\!\Bigl(\frac{\pi}{6}\, \rho^S_{jk}\Bigr)}.
+\]
+
+\medskip
+
+Exemple : $\rho = 0{,}8$ donne $\tau = \frac{2}{\pi} \arcsin(0{,}8) \approx 0{,}590$ et $\rho^S = \frac{6}{\pi} \arcsin(0{,}4) \approx 0{,}786$.
+
+\medskip
+
+En revanche, la corrélation linéaire (de Pearson) de $X_j$ et $X_k$ {\red n'est pas $\rho_{jk}$} en général : elle dépend aussi des marginales.
+
+\medskip
+
+En pratique : on estime $\tau$ ou $\rho^S$ sur les données, puis on en déduit $\rho_{jk}$ par la formule.
+\end{frame}
+
+\begin{frame}[fragile]{NORTA en Julia}
+\begin{lstlisting}
+function simuler_norta(rng::AbstractRNG, n::Int, rho_z::Float64,
+                       d1::ContinuousUnivariateDistribution,
+                       d2::ContinuousUnivariateDistribution)
+    R = [1.0 rho_z; rho_z 1.0]
+    L = cholesky(R).L                     # factorisation calculée une seule fois
+    norm01 = Normal(0.0, 1.0)
+    x1 = Vector{Float64}(undef, n)
+    x2 = Vector{Float64}(undef, n)
+    for i in 1:n
+        z1, z2 = randn(rng), randn(rng)
+        y1 = L[1, 1] * z1
+        y2 = L[2, 1] * z1 + L[2, 2] * z2
+        x1[i] = quantile(d1, cdf(norm01, y1))
+        x2[i] = quantile(d2, cdf(norm01, y2))
+    end
+    return x1, x2
+end
+\end{lstlisting}
+{\small Dans la boucle : Cholesky, puis $\Phi$ (\texttt{cdf}), puis $F_j^{-1}$ (\texttt{quantile}).}
+\end{frame}
+
+\begin{frame}{NORTA : temps de calcul et temps d'accès au stockage}
+\begin{center}
+\begin{tikzpicture}
+\begin{axis}[ch6, name=gauche, width=6.4cm, height=4.5cm,
+    xmin=0, xmax=23, ymin=0, ymax=13.5, xtick={0,5,10,15,20}, ytick={0,4,8,12},
+    xlabel={$x_1$ (calcul)}, ylabel={$x_2$ (stockage)},
+    title={\footnotesize $\rho = 0$}, title style={yshift=-5pt}]
+    \addplot[only marks, mark=*, mark size=0.9pt, bleuUni] coordinates {(6.602,9.646) (10.477,4.744) (7.943,3.295) (8.136,2.713) (2.827,1.766) (1.888,3.221) (8.049,6.558) (7.785,3.303) (8.651,2.856) (0.883,4.908) (3.796,3.220) (4.441,12.728) (11.682,3.556) (2.014,4.539) (2.550,5.214) (1.332,2.748) (10.349,1.853) (5.961,3.133) (10.459,2.242) (8.945,8.447) (1.373,1.850) (7.701,2.057) (1.607,6.072) (10.659,5.143) (11.473,4.223) (2.755,0.845) (7.981,1.661) (5.773,3.561) (1.783,2.442) (16.609,4.344) (1.185,2.622) (5.591,3.924) (9.397,2.813) (4.624,4.580) (1.472,5.271) (7.111,2.235) (3.422,3.264) (1.392,0.852) (7.240,6.135) (4.845,2.938) (5.355,1.724) (7.268,4.344) (5.499,4.528) (2.164,3.232) (2.815,2.186) (6.491,3.061) (9.612,3.960) (1.812,5.468) (1.164,2.653) (6.531,2.658) (7.429,2.799) (2.152,4.169) (4.897,1.708) (5.327,2.696) (6.505,2.024) (5.770,2.480) (14.252,2.263) (11.891,2.613) (10.881,8.930) (3.693,2.930) (2.285,1.895) (3.161,2.854) (9.601,4.295) (3.370,2.933) (1.268,3.663) (4.164,1.566) (2.710,3.643) (5.433,3.773) (3.504,2.943) (4.160,1.252) (4.436,2.537) (2.820,4.060) (18.625,5.614) (5.196,1.506) (4.358,1.971) (5.661,4.981) (4.828,1.321) (12.312,2.798) (12.373,1.739) (21.953,1.460) (5.581,4.110) (0.289,1.818) (1.094,6.502) (8.272,1.671) (0.916,1.119) (5.729,1.805) (6.602,2.071) (0.968,6.821) (7.176,1.907) (3.826,5.295) (8.945,1.442) (13.066,1.983) (7.631,1.470) (2.858,4.064) (1.694,2.826) (6.801,1.942) (13.006,3.818) (4.532,4.559) (12.432,5.108) (4.575,4.098) (6.705,1.555) (3.791,7.627) (2.559,3.487) (14.845,2.247) (4.988,1.861) (7.304,1.461) (7.006,1.786) (6.455,1.137) (1.902,4.358) (7.673,0.578) (13.472,1.784) (9.292,4.572) (4.416,2.235) (0.727,3.435) (16.122,1.437) (10.765,3.959) (9.673,1.575) (4.592,3.087) (14.906,1.685) (3.238,1.836) (9.137,1.211) (4.262,1.394) (3.804,3.976) (3.202,3.846) (3.397,2.636) (4.430,1.725) (6.781,3.757) (2.534,3.821) (5.395,2.172) (5.600,4.097) (8.423,5.727) (6.054,3.011) (1.212,2.053) (7.603,1.537) (2.212,6.791) (4.666,1.539) (0.556,1.731) (19.798,2.667) (7.685,3.778) (3.336,3.211) (5.138,2.278) (9.952,1.766) (2.615,1.936) (11.208,2.106) (15.434,1.371) (2.087,0.714) (2.223,2.804) (8.119,1.634) (3.233,5.496) (3.313,2.828)};
+\end{axis}
+\begin{axis}[ch6, at={(gauche.outer east)}, anchor=outer west, xshift=6mm, width=6.4cm, height=4.5cm,
+    xmin=0, xmax=23, ymin=0, ymax=13.5, xtick={0,5,10,15,20}, ytick={0,4,8,12},
+    xlabel={$x_1$ (calcul)}, ylabel={$x_2$ (stockage)},
+    title={\footnotesize $\rho = 0{,}8$}, title style={yshift=-5pt}]
+    \addplot[only marks, mark=*, mark size=0.9pt, red] coordinates {(6.602,6.748) (10.477,5.884) (7.943,3.954) (8.136,3.572) (2.827,1.588) (1.888,1.924) (8.049,6.026) (7.785,3.912) (8.651,3.828) (0.883,1.884) (3.796,2.609) (4.441,6.433) (11.682,5.337) (2.014,2.425) (2.550,2.907) (1.332,1.533) (10.349,3.320) (5.961,3.244) (10.459,3.749) (8.945,7.495) (1.373,1.222) (7.701,2.925) (1.607,2.644) (10.659,6.248) (11.473,5.842) (2.755,1.009) (7.981,2.630) (5.773,3.441) (1.783,1.593) (16.609,7.847) (1.185,1.429) (5.591,3.584) (9.397,4.000) (4.624,3.556) (1.472,2.350) (7.111,2.931) (3.422,2.504) (1.392,0.772) (7.240,5.429) (4.845,2.791) (5.355,2.137) (7.268,4.424) (5.499,3.870) (2.164,2.037) (2.815,1.802) (6.491,3.356) (9.612,4.985) (1.812,2.601) (1.164,1.430) (6.531,3.095) (7.429,3.443) (2.152,2.368) (4.897,2.027) (5.327,2.787) (6.505,2.622) (5.770,2.769) (14.252,4.707) (11.891,4.492) (10.881,8.825) (3.693,2.433) (2.285,1.513) (3.161,2.227) (9.601,5.229) (3.370,2.332) (1.268,1.789) (4.164,1.772) (2.710,2.407) (5.433,3.446) (3.504,2.380) (4.160,1.548) (4.436,2.443) (2.820,2.614) (18.625,10.059) (5.196,1.939) (4.358,2.081) (5.661,4.163) (4.828,1.725) (12.312,4.798) (12.373,3.619) (21.953,5.173) (5.581,3.682) (0.289,0.748) (1.094,2.397) (8.272,2.698) (0.916,0.785) (5.729,2.279) (6.602,2.681) (0.968,2.366) (7.176,2.679) (3.826,3.530) (8.945,2.594) (13.066,4.074) (7.631,2.377) (2.858,2.632) (1.694,1.705) (6.801,2.624) (13.006,6.016) (4.532,3.510) (12.432,6.933) (4.575,3.309) (6.705,2.278) (3.791,4.375) (2.559,2.287) (14.845,4.836) (4.988,2.154) (7.304,2.307) (7.006,2.539) (6.455,1.847) (1.902,2.313) (7.673,1.362) (13.472,3.912) (9.292,5.315) (4.416,2.259) (0.727,1.428) (16.122,3.945) (10.765,5.377) (9.673,2.879) (4.592,2.797) (14.906,4.082) (3.238,1.728) (9.137,2.368) (4.262,1.671) (3.804,2.964) (3.202,2.680) (3.397,2.195) (4.430,1.936) (6.781,3.892) (2.534,2.406) (5.395,2.465) (5.600,3.681) (8.423,5.714) (6.054,3.195) (1.212,1.244) (7.603,2.437) (2.212,3.209) (4.666,1.857) (0.556,0.872) (19.798,6.780) (7.685,4.207) (3.336,2.450) (5.138,2.471) (9.952,3.142) (2.615,1.622) (11.208,3.786) (15.434,3.705) (2.087,0.811) (2.223,1.891) (8.119,2.632) (3.233,3.334) (3.313,2.263)};
+\end{axis}
+\end{tikzpicture}
+\end{center}
+
+\vspace{-2mm}
+$X_1 \sim \mathrm{Gamma}(2, 3)$, $X_2 \sim \mathrm{LogNormal}(1;\ 0{,}5)$ : $150$ couples générés par NORTA, avec les mêmes normales.
+
+\smallskip
+
+Les marginales sont les mêmes ; seule la dépendance change. Avec $\rho = 0{,}8$, une requête longue au calcul l'est aussi au stockage : la queue de $X_1 + X_2$ s'alourdit.
+\end{frame}
+
+%==============================================================================
+\section[Processus de Poisson]{Processus de Poisson homogènes et non homogènes}
+%==============================================================================
+
+\begin{frame}{Processus d'arrivées : le cas homogène}
+Les arrivées externes (clients, requêtes, appels) sont modélisées par un {\blue processus de comptage} $(N(t))_{t \ge 0}$ :
+\begin{itemize}
+    \item $N(t)$ est le nombre d'événements survenus dans $(0, t]$ ;
+    \item les événements surviennent aux instants $0 = T_0 < T_1 < T_2 < \dots$
+\end{itemize}
+
+\medskip
+
+Pour un {\blue processus de Poisson homogène} (HPP) de taux constant $\lambda > 0$, les temps inter-arrivées $A_i = T_i - T_{i-1}$ sont i.i.d.\ de loi $\mathrm{Exp}(\lambda)$. Par inversion :
+\[
+{\red T_i = T_{i-1} - \frac{1}{\lambda} \ln U_i}, \qquad U_i \text{ i.i.d. } \mathcal{U}(0,1).
+\]
+
+\medskip
+
+Exemple, $\lambda = 2$ : $U = (0{,}30;\ 0{,}70;\ 0{,}55)$ donne $A = (0{,}602;\ 0{,}178;\ 0{,}299)$, donc
+\[
+T_1 = 0{,}602, \qquad T_2 = 0{,}780, \qquad T_3 = 1{,}079.
+\]
+
+C'est la source d'arrivées utilisée depuis le chapitre 2.
+\end{frame}
+
+\begin{frame}{Processus de Poisson non homogène (NHPP)}
+Dans presque tous les systèmes de service, le taux d'arrivée varie avec l'heure : $\lambda$ devient $\lambda(t)$.
+
+\begin{block}{Définition (NHPP d'intensité $\lambda(t)$)}
+Soit $\lambda : [0, \infty) \to [0, \infty)$ localement intégrable. Un processus de comptage $(N(t))_{t \ge 0}$ est un NHPP d'intensité $\lambda$ si :
+\begin{enumerate}
+    \item $N(0) = 0$ ;
+    \item il est à accroissements indépendants ;
+    \item pour tous $0 \le s < t$, $N(t) - N(s)$ suit une loi de Poisson de moyenne $\Lambda(t) - \Lambda(s)$, où
     \[
-    \E[\bm{X}] = \bm{\mu} + \bm{L}\E[\bm{Z}] = \bm{\mu}, \qquad \Cov(\bm{X}) = \bm{L} \Cov(\bm{Z}) \bm{L}^\top = \bm{L} \bm{I}_d \bm{L}^\top = \bm{\Sigma}.
+    {\red \Lambda(t) = \int_0^t \lambda(u) \dd u = \E[N(t)]}.
     \]
-    En dimension $d = 2$ avec $\Corr(X_1, X_2) = \rho$ :
-    \[
-    \begin{pmatrix} X_1 \\ X_2 \end{pmatrix} = \begin{pmatrix} \mu_1 \\ \mu_2 \end{pmatrix} + \begin{pmatrix} \sigma_1 & 0 \\ \rho \sigma_2 & \sigma_2 \sqrt{1 - \rho^2} \end{pmatrix} \begin{pmatrix} Z_1 \\ Z_2 \end{pmatrix}.
-    \]
+\end{enumerate}
+\end{block}
+
+$\Lambda$ est la {\blue fonction de valeur moyenne}, ou intensité cumulée.
 \end{frame}
 
-%------------------------------------------------------------------------------
-% Diapositive 10 : Copules, théorème de Sklar et NORTA
-%------------------------------------------------------------------------------
-\begin{frame}{Dépendance non gaussienne : copules et méthode NORTA}
-    Comment coupler des lois marginales quelconques $F_1, \dots, F_d$ (ex.\ temps de calcul d'une requête, Gamma, corrélé à son temps d'accès au stockage, log-normal) ?
+\begin{frame}{Fil rouge : la charge diurne d'un service web}
+\begin{columns}[c]
+\begin{column}{0.48\textwidth}
+Taux d'arrivée, en requêtes par minute ($t$ en minutes) :
+\[
+\lambda(t) = 20 + 15 \sin\!\Bigl(\frac{2\pi\,(t/60 - 8)}{24}\Bigr).
+\]
+\begin{itemize}
+    \item Creux : $5$ par minute, vers 2~h.
+    \item Pointe : $35$ par minute, vers 14~h.
+    \item $\Lambda(1440) = 28\,800$ requêtes par jour.
+\end{itemize}
+\end{column}
+\begin{column}{0.5\textwidth}
+\centering
+\begin{tikzpicture}
+\begin{axis}[ch6, width=7.0cm, height=4.9cm,
+    xmin=0, xmax=24.8, ymin=0, ymax=41,
+    xlabel={heure}, ylabel={$\lambda(t)$},
+    xtick={0,2,8,14,20,24}, ytick={0,5,20,35}]
+    \addplot[gray, dashed, line width=0.5pt, domain=0:24] {20};
+    \addplot[red, dashed, domain=0:24] {35};
+    \addplot[bleuUni, domain=0:24, samples=120] {20 + 15*sin(2*pi*(x-8)/24)};
+    \node[red, font=\scriptsize, anchor=south west, inner sep=2pt] at (axis cs:0.3,35) {$\lambda^* = 35$};
+    \node[gray!50!black, font=\scriptsize, anchor=south west, inner sep=2pt] at (axis cs:0.3,20) {moyenne $20$};
+\end{axis}
+\end{tikzpicture}
+\end{column}
+\end{columns}
 
-    \begin{block}{Théorème de Sklar (1959)}
-        Toute fonction de répartition conjointe $F(x_1, \dots, x_d)$ de marginales continues $F_1, \dots, F_d$ s'écrit de manière unique sous la forme :
-        \[
-        F(x_1, \dots, x_d) = C\bigl(F_1(x_1), \dots, F_d(x_d)\bigr),
-        \]
-        où $C : [0,1]^d \to [0,1]$ est une \textbf{copule} (loi sur $[0,1]^d$ à marginales $\mathcal{U}(0,1)$).
-    \end{block}
+\medskip
 
-    \begin{block}{Algorithme NORTA (\emph{NORmal To Anything} --- Copule gaussienne)}
-        \begin{enumerate}
-            \item Générer $\bm{Y} = \bm{L}\bm{Z} \sim \mathcal{N}_d(\bm{0}, \bm{R})$ où $\bm{R}$ est une matrice de corrélation ($R_{jj} = 1$) ;
-            \item Appliquer la fonction de répartition normale standard $\Phi$ : $U_j = \Phi(Y_j) \sim \mathcal{U}(0,1)$ ;
-            \item Inverser chaque marginale : $X_j = F_j^{-1}(U_j) = F_j^{-1}\bigl(\Phi(Y_j)\bigr)$ pour $j = 1, \dots, d$.
-        \end{enumerate}
-    \end{block}
+Quatre serveurs traitent chacun $10$ requêtes par minute en moyenne : durée de service $\mathrm{Gamma}(2;\ 0{,}05)$ minute, soit $6$ secondes.
 \end{frame}
 
-%==============================================================================
-\section[Processus de Poisson]{Processus de Poisson homogènes (HPP) et non homogènes (NHPP)}
-%==============================================================================
+\begin{frame}{Le piège classique}
+Tentation : à l'instant $T_{i-1}$, tirer le délai suivant selon $\mathrm{Exp}\bigl(\lambda(T_{i-1})\bigr)$, comme dans le cas homogène, en figeant le taux à sa valeur courante.
 
-%------------------------------------------------------------------------------
-% Diapositive 11 : Processus de Poisson non homogène (NHPP)
-%------------------------------------------------------------------------------
-\begin{frame}{Processus de Poisson non homogène (NHPP) à taux variable $\lambda(t)$}
-    Dans un service web (comme aux urgences ou dans un centre d'appels), le taux d'arrivée $\lambda(t)$ varie fortement selon l'heure $t$.
+\medskip
 
-    \begin{block}{Définition d'un NHPP d'intensité $\lambda(t) \ge 0$}
-        Processus de comptage $(N(t))_{t \ge 0}$ avec $N(0) = 0$, à accroissements indépendants, tel que pour tous $0 \le s < t$ :
-        \[
-        N(t) - N(s) \sim \mathcal{P}\bigl(\Lambda(t) - \Lambda(s)\bigr), \qquad \text{où } \Lambda(t) = \int_0^t \lambda(u) \dd u = \E[N(t)].
-        \]
-    \end{block}
+{\red C'est faux.} Le taux continue de varier pendant l'attente.
 
-    \begin{alertblock}{Erreur classique à ne jamais commettre !}
-        Tirer le délai suivant selon $\mathrm{Exp}\bigl(\lambda(T_{i-1})\bigr)$ en figeant le taux à l'instant actuel $T_{i-1}$ est \textbf{mathématiquement faux} (si $\lambda(T_{i-1}) \approx 0$ la nuit, plus personne n'arriverait le matin !).
-    \end{alertblock}
+\medskip
 
-    \textbf{Première méthode exacte (Inversion de $\Lambda$)} : générer les instants $\tilde{T}_i = \tilde{T}_{i-1} - \ln U_i$ d'un Poisson homogène de taux $1$, puis poser $T_i = \Lambda^{-1}(\tilde{T}_i)$.
+Cas extrême : si $\lambda(t) = 0$ pendant la nuit et remonte à 8~h, figer le taux au milieu de la nuit produit un délai infini. Plus personne n'arriverait le matin.
+
+\medskip
+
+La vraie loi du délai $A_i = T_i - T_{i-1}$, sachant $T_{i-1} = t$, vient de la définition :
+\[
+{\red \Prob(A_i > a \mid T_{i-1} = t) = \Prob\bigl(N(t+a) - N(t) = 0\bigr) = \exp\!\bigl(-(\Lambda(t+a) - \Lambda(t))\bigr)}.
+\]
+
+\medskip
+
+Ce n'est une loi exponentielle que si $\lambda$ est constant sur $[t, t+a]$. Deux méthodes exactes évitent ce piège : l'inversion de $\Lambda$ et l'amincissement.
 \end{frame}
 
-%------------------------------------------------------------------------------
-% Diapositive 12 : Algorithme d'amincissement (thinning) de Lewis-Shedler
-%------------------------------------------------------------------------------
-\begin{frame}{Méthode d'amincissement (\emph{thinning}) de Lewis et Shedler (1979)}
-    Soit $\lambda^* = \sup_{t \in [0, T]} \lambda(t) < \infty$ un majorant du taux d'arrivée sur l'horizon $[0, T]$.
+\begin{frame}{Méthode 1 : inversion de $\Lambda$ (changement d'horloge)}
+\begin{columns}[c]
+\begin{column}{0.47\textwidth}
+Si $\Lambda$ est continue, les instants transformés $\tilde{T}_i = \Lambda(T_i)$ forment un {\blue HPP de taux $1$}.
 
-    \begin{columns}[c]
-        \begin{column}{0.52\textwidth}
-            \begin{exampleblock}{Algorithme de Lewis-Shedler}
-                Initialiser $t = 0$. Boucler tant que $t \le T$ :
-                \begin{enumerate}
-                    \item Générer un candidat du HPP majorant de taux $\lambda^*$ :
-                    \[
-                    t \leftarrow t - \frac{1}{\lambda^*} \ln(U_1), \quad U_1 \sim \mathcal{U}(0,1).
-                    \]
-                    \item Si $t > T$, s'arrêter.
-                    \item Tirer $U_2 \sim \mathcal{U}(0,1)$. Si :
-                    \[
-                    U_2 \le \frac{\lambda(t)}{\lambda^*},
-                    \]
-                    \textbf{accepter} $t$ comme véritable instant d'arrivée !
-                \end{enumerate}
-            \end{exampleblock}
-        \end{column}
-        \begin{column}{0.45\textwidth}
-            \centering
-            \begin{tikzpicture}[>=Stealth, scale=0.62]
-                \draw[->, thick] (0,0) -- (7.2,0) node[right, font=\scriptsize] {$t$};
-                \draw[->, thick] (0,0) -- (0,3.2) node[above, font=\scriptsize] {$\lambda(t)$};
-                \draw[dashed, thick, briqueChaine] (0,2.6) node[left, font=\scriptsize] {$\lambda^*$} -- (6.8,2.6);
-                \draw[very thick, bleuUni, domain=0:6.8, samples=80]
-                    plot (\x, {1.4 + 1.0 * sin(deg(1.0 * \x - 0.4))});
-                \foreach \t/\u/\acc in {0.7/1.0/1, 1.5/2.0/1, 2.2/2.3/1, 3.2/2.1/0, 4.1/1.5/0, 5.0/0.4/1, 6.1/1.6/1} {
-                    \draw[dotted, gray] (\t, 0) -- (\t, 2.6);
-                    \ifnum\acc=1
-                        \fill[vertCode] (\t, \u) circle (2.8pt);
-                        \fill[vertCode] (\t, 0) circle (2.8pt);
-                    \else
-                        \draw[thick, briqueChaine] (\t, \u) circle (2.8pt);
-                    \fi
-                }
-            \end{tikzpicture}
-            \footnotesize Candidats verts acceptés ($\le \lambda(t)/\lambda^*$), cercles rouges rejetés.
-        \end{column}
-    \end{columns}
+\medskip
+
+On procède donc à l'envers :
+\begin{enumerate}
+    \item générer le HPP de taux $1$ : $\tilde{T}_i = \tilde{T}_{i-1} - \ln U_i$ ;
+    \item poser ${\red T_i = \Lambda^{-1}(\tilde{T}_i)}$.
+\end{enumerate}
+
+\medskip
+
+Aucun rejet : un uniforme par arrivée, et $T_i$ est monotone en chaque $U_j$.
+\end{column}
+\begin{column}{0.51\textwidth}
+\centering
+\begin{tikzpicture}
+\begin{axis}[ch6, width=7.4cm, height=5.9cm,
+    xmin=0, xmax=24.8, ymin=0, ymax=26,
+    xlabel={$t$ (heures)}, ylabel={$\Lambda(t)$},
+    xtick={0,6,12,18,24}, ytick={0,6,12,18,24}]
+    \draw[gray!60,very thin] (axis cs:0,1.436) -- (axis cs:4.766,1.436) -- (axis cs:4.766,0);
+\draw[gray!60,very thin] (axis cs:0,2.044) -- (axis cs:5.931,2.044) -- (axis cs:5.931,0);
+\draw[gray!60,very thin] (axis cs:0,3.038) -- (axis cs:7.286,3.038) -- (axis cs:7.286,0);
+\draw[gray!60,very thin] (axis cs:0,3.543) -- (axis cs:7.837,3.543) -- (axis cs:7.837,0);
+\draw[gray!60,very thin] (axis cs:0,4.012) -- (axis cs:8.300,4.012) -- (axis cs:8.300,0);
+\draw[gray!60,very thin] (axis cs:0,6.737) -- (axis cs:10.460,6.737) -- (axis cs:10.460,0);
+\draw[gray!60,very thin] (axis cs:0,11.067) -- (axis cs:13.139,11.067) -- (axis cs:13.139,0);
+\draw[gray!60,very thin] (axis cs:0,11.244) -- (axis cs:13.242,11.244) -- (axis cs:13.242,0);
+\draw[gray!60,very thin] (axis cs:0,12.594) -- (axis cs:14.015,12.594) -- (axis cs:14.015,0);
+\draw[gray!60,very thin] (axis cs:0,14.045) -- (axis cs:14.847,14.045) -- (axis cs:14.847,0);
+\draw[gray!60,very thin] (axis cs:0,14.049) -- (axis cs:14.850,14.049) -- (axis cs:14.850,0);
+\draw[gray!60,very thin] (axis cs:0,14.804) -- (axis cs:15.288,14.804) -- (axis cs:15.288,0);
+\draw[gray!60,very thin] (axis cs:0,14.982) -- (axis cs:15.393,14.982) -- (axis cs:15.393,0);
+\draw[gray!60,very thin] (axis cs:0,15.724) -- (axis cs:15.833,15.724) -- (axis cs:15.833,0);
+\draw[gray!60,very thin] (axis cs:0,16.171) -- (axis cs:16.104,16.171) -- (axis cs:16.104,0);
+\draw[gray!60,very thin] (axis cs:0,18.065) -- (axis cs:17.312,18.065) -- (axis cs:17.312,0);
+\draw[gray!60,very thin] (axis cs:0,18.519) -- (axis cs:17.623,18.519) -- (axis cs:17.623,0);
+\draw[gray!60,very thin] (axis cs:0,18.660) -- (axis cs:17.722,18.660) -- (axis cs:17.722,0);
+\draw[gray!60,very thin] (axis cs:0,19.308) -- (axis cs:18.191,19.308) -- (axis cs:18.191,0);
+\draw[gray!60,very thin] (axis cs:0,19.608) -- (axis cs:18.418,19.608) -- (axis cs:18.418,0);
+\draw[gray!60,very thin] (axis cs:0,20.006) -- (axis cs:18.730,20.006) -- (axis cs:18.730,0);
+\draw[gray!60,very thin] (axis cs:0,22.754) -- (axis cs:21.557,22.754) -- (axis cs:21.557,0);
+\draw[gray!60,very thin] (axis cs:0,23.031) -- (axis cs:21.972,23.031) -- (axis cs:21.972,0);
+\draw[gray!60,very thin] (axis cs:0,23.557) -- (axis cs:22.923,23.557) -- (axis cs:22.923,0);
+    \addplot[bleuUni, domain=0:24, samples=120] {x - (9/pi)*(cos(2*pi*(x-8)/24) + 0.5)};
+    \addplot[only marks, mark=*, mark size=1.1pt, red] coordinates {(0,1.436) (0,2.044) (0,3.038) (0,3.543) (0,4.012) (0,6.737) (0,11.067) (0,11.244) (0,12.594) (0,14.045) (0,14.049) (0,14.804) (0,14.982) (0,15.724) (0,16.171) (0,18.065) (0,18.519) (0,18.660) (0,19.308) (0,19.608) (0,20.006) (0,22.754) (0,23.031) (0,23.557)};
+    \addplot[only marks, mark=*, mark size=1.1pt, vertCode] coordinates {(4.766,0) (5.931,0) (7.286,0) (7.837,0) (8.300,0) (10.460,0) (13.139,0) (13.242,0) (14.015,0) (14.847,0) (14.850,0) (15.288,0) (15.393,0) (15.833,0) (16.104,0) (17.312,0) (17.623,0) (17.722,0) (18.191,0) (18.418,0) (18.730,0) (21.557,0) (21.972,0) (22.923,0)};
+\end{axis}
+\end{tikzpicture}
+\end{column}
+\end{columns}
+
+\smallskip
+
+{\footnotesize Figure : $\lambda(t) = 1 + 0{,}75 \sin\bigl(2\pi(t-8)/24\bigr)$ par heure. Les points {\red réguliers en moyenne} sur l'axe vertical deviennent, sur l'axe du temps, {\color{vertCode}rares la nuit et denses l'après-midi}.}
 \end{frame}
 
-%------------------------------------------------------------------------------
-% Diapositive 13 : Vérification de l'amincissement
-%------------------------------------------------------------------------------
-\begin{frame}{Pourquoi l'amincissement est-il exact ? Vérifions-le}
-    \begin{itemize}
-        \item \textbf{Intuition :} supprimer au hasard des arrivées d'un processus de Poisson, avec une probabilité qui ne dépend que de l'instant, laisse un processus de Poisson de taux $\lambda^* \times \lambda(t)/\lambda^* = \lambda(t)$. Démonstration : annexe du chapitre 6.
-        \item \textbf{Charge diurne d'un service web} : $\lambda(t) = 20 + 15\sin\bigl(2\pi(t/60 - 8)/24\bigr)$ requêtes/min, $\lambda^* = 35$, 4 serveurs à 10 requêtes/min ; 20 journées simulées.
-    \end{itemize}
-    \begin{center}
-    \footnotesize
-    \begin{tabular}{lccc}
-        \toprule
-        \textbf{Tranche} & \textbf{Arrivées simulées} & \textbf{$\Lambda(t) - \Lambda(s)$} & \textbf{Attente moyenne} \\
-        \midrule
-        2~h -- 3~h & 313,1 & 310,2 & 0,00 s \\
-        8~h -- 9~h & 1\,316,5 & 1\,317,1 & 0,60 s \\
-        14~h -- 15~h & 2\,098,2 & 2\,089,8 & 7,26 s \\
-        20~h -- 21~h & 1\,078,2 & 1\,082,9 & 0,28 s \\
-        Journée & 28\,782,7 & 28\,800 & \\
-        \bottomrule
-    \end{tabular}
-    \end{center}
-    \begin{alertblock}{Dimensionner pour la pointe}
-        Utilisation moyenne sur la journée : $50\,\%$ ; à 14~h : $87{,}5\,\%$. Un modèle à taux constant calibré sur la moyenne journalière sous-dimensionne le service.
-    \end{alertblock}
+\begin{frame}{Inversion de $\Lambda$ : un exemple calculé}
+Intensité affine $\lambda(t) = 2 + 3t$ sur $[0, 10]$.
+\[
+\Lambda(t) = 2t + \tfrac{3}{2} t^2 = v
+\iff
+{\red t = \Lambda^{-1}(v) = \frac{-2 + \sqrt{4 + 6v}}{3}}.
+\]
+
+\medskip
+
+Avec les uniformes $U = (0{,}30;\ 0{,}70;\ 0{,}55)$ :
+\begin{center}
+\small
+\begin{tabular}{ccccc}
+    \toprule
+    $i$ & $U_i$ & $-\ln U_i$ & $\tilde{T}_i$ & $T_i = \Lambda^{-1}(\tilde{T}_i)$ \\
+    \midrule
+    1 & $0{,}30$ & $1{,}204$ & $1{,}204$ & $0{,}450$ \\
+    2 & $0{,}70$ & $0{,}357$ & $1{,}561$ & $0{,}552$ \\
+    3 & $0{,}55$ & $0{,}598$ & $2{,}158$ & $0{,}706$ \\
+    \bottomrule
+\end{tabular}
+\end{center}
+
+\medskip
+
+Nombre moyen d'arrivées sur $[0, 10]$ : $\Lambda(10) = 20 + 150 = 170$.
+
+\medskip
+
+La méthode est idéale lorsque $\lambda$ est constante par morceaux (un taux par tranche horaire) : $\Lambda$ est alors affine par morceaux, et son inversion est immédiate.
 \end{frame}
 
-%------------------------------------------------------------------------------
-% Diapositive 14 : Implémentation du NHPP dans ConcurrentSim.jl (fragile)
-%------------------------------------------------------------------------------
-\begin{frame}[fragile]{Implémentation d'une source NHPP dans \texttt{ConcurrentSim.jl}}
+\begin{frame}{Méthode 2 : l'amincissement de Lewis et Shedler (1979)}
+Lorsque $\Lambda^{-1}$ n'est pas disponible, il suffit d'un {\blue majorant} $\lambda^* \ge \sup_{t \in [0,T]} \lambda(t)$, fini.
+
+\medskip
+
+Idée : générer trop d'arrivées, à taux constant $\lambda^*$, puis en supprimer une partie.
+
+\begin{block}{Algorithme (amincissement sur $[0, T]$)}
+Initialiser $t = 0$ et $i = 0$.
+\begin{enumerate}
+    \item Générer $U_1 \sim \mathcal{U}(0,1)$ et avancer le candidat : $t \leftarrow t - \dfrac{1}{\lambda^*} \ln U_1$.
+    \item Si $t > T$, terminer.
+    \item Générer $U_2 \sim \mathcal{U}(0,1)$, indépendant. Si ${\red U_2 \le \lambda(t)/\lambda^*}$, accepter : $i \leftarrow i + 1$, $T_i = t$.
+    \item Retourner à l'étape 1.
+\end{enumerate}
+\end{block}
+
+Que le candidat soit accepté ou non, on repart de $t$ : l'horloge des candidats ne recule jamais.
+\end{frame}
+
+\begin{frame}{L'amincissement en image}
+\begin{center}
+\begin{tikzpicture}
+\begin{axis}[ch6, width=13.2cm, height=4.9cm,
+    xmin=0, xmax=24.6, ymin=0, ymax=2.05,
+    xlabel={$t$ (heures)}, ylabel={taux},
+    xtick={0,4,8,12,16,20,24}, ytick={0,0.25,1,1.75}, clip=false]
+    \addplot[red, dashed, domain=0:24] {1.75};
+    \addplot[bleuUni, domain=0:24, samples=120] {1 + 0.75*sin(2*pi*(x-8)/24)};
+    \addplot[only marks, mark=o, mark size=1.6pt, red, line width=0.6pt] coordinates {(0.453,0.980) (0.498,0.815) (0.886,1.028) (1.851,0.896) (2.115,1.388) (3.465,0.531) (4.837,1.417) (5.056,1.688) (5.299,1.077) (10.139,1.474) (11.358,1.742) (20.511,1.327) (23.504,0.783)};
+    \addplot[only marks, mark=*, mark size=1.6pt, vertCode] coordinates {(5.046,0.073) (6.355,0.026) (6.720,0.104) (7.668,0.423) (9.670,0.812) (10.514,1.121) (10.910,1.159) (11.357,0.487) (11.458,1.239) (12.117,0.402) (12.827,0.123) (12.979,0.701) (13.074,0.676) (13.098,1.483) (17.393,0.367) (17.446,0.822) (17.458,0.695) (18.953,1.102) (19.096,0.472) (20.490,0.582) (21.733,0.431) (23.042,0.105) (23.172,0.311)};
+    \addplot[only marks, mark=|, mark size=3.5pt, vertCode, line width=1pt] coordinates {(5.046,0) (6.355,0) (6.720,0) (7.668,0) (9.670,0) (10.514,0) (10.910,0) (11.357,0) (11.458,0) (12.117,0) (12.827,0) (12.979,0) (13.074,0) (13.098,0) (17.393,0) (17.446,0) (17.458,0) (18.953,0) (19.096,0) (20.490,0) (21.733,0) (23.042,0) (23.172,0)};
+    \node[red, font=\scriptsize, anchor=south east, inner sep=2pt] at (axis cs:24,1.75) {$\lambda^* = 1{,}75$};
+    \node[bleuUni, font=\scriptsize, anchor=north west, inner sep=2pt] at (axis cs:17.6,1.02) {$\lambda(t)$};
+\end{axis}
+\end{tikzpicture}
+\end{center}
+
+\vspace{-2mm}
+Une journée simulée, $\lambda(t) = 1 + 0{,}75 \sin\bigl(2\pi(t-8)/24\bigr)$ par heure. Chaque candidat est placé à la hauteur $U_2\, \lambda^*$ : sous la courbe, il est {\color{vertCode}accepté} ($23$) ; au-dessus, {\red rejeté} ($13$).
+Les arrivées retenues (traits sur l'axe) sont rares dans le creux, denses à la pointe.
+\end{frame}
+
+\begin{frame}{Validité et coût de l'amincissement}
+\begin{block}{Théorème (Lewis-Shedler)}
+Les instants acceptés $(T_1, T_2, \dots)$ par l'algorithme d'amincissement sur $[0, T]$ forment un processus de Poisson non homogène d'intensité $\lambda(t)$.
+\end{block}
+
+Intuition : on supprime au hasard des arrivées d'un processus de Poisson, avec une probabilité qui ne dépend que de l'instant. Le reste est encore poissonnien, de taux
+$\lambda^* \times \lambda(t)/\lambda^* = \lambda(t)$. Démonstration : annexe du chapitre 6.
+
+\medskip
+
+{\blue Coût.} En moyenne, $\lambda^* T$ candidats pour $\Lambda(T)$ arrivées : la proportion acceptée est {\red $\Lambda(T) / (\lambda^*\, T)$}.
+\begin{itemize}
+    \item Service web : $28\,800 / (35 \times 1440) \approx 57\,\%$.
+    \item $\lambda(t) = 2 + 3t$ sur $[0, 10]$, $\lambda^* = 32$ : $170/320 \approx 53\,\%$.
+    \item Même exemple, un majorant par tranche de longueur $2$ ($8$, $14$, $20$, $26$, $32$) : $170/200 = 85\,\%$.
+\end{itemize}
+\end{frame}
+
+\begin{frame}[fragile]{L'amincissement dans \texttt{ConcurrentSim.jl} : la source}
 \begin{lstlisting}
 taux_web(t) = 20.0 + 15.0 * sin(2pi * (t / 60 - 8) / 24)   # requêtes par minute
 const LAMBDA_MAX_WEB = 35.0                                   # majorant exact
 
-@resumable function source_diurne(sim::Simulation, serveurs::Resource, rng_arr, rng_srv,
-                                  attentes, arrivees::Vector{Int})
+@resumable function source_diurne(sim::Simulation, serveurs::Resource,
+                                  rng_arr, rng_srv, attentes, arrivees::Vector{Int})
     loi_cand = Exponential(1 / LAMBDA_MAX_WEB)
     while true
-        @yield timeout(sim, rand(rng_arr, loi_cand))     # candidat du processus majorant
+        @yield timeout(sim, rand(rng_arr, loi_cand))      # candidat du HPP majorant
         t = now(sim)
         t >= 1440 && continue
         if rand(rng_arr) <= taux_web(t) / LAMBDA_MAX_WEB  # amincissement
@@ -379,97 +1271,324 @@ const LAMBDA_MAX_WEB = 35.0                                   # majorant exact
         end
     end
 end
-# Un flux par source : gen = MRG32k3aGen(2026) ; fa, fs = next_stream!(gen), next_stream!(gen)
-# Une journée par sous-flux : next_substream!(fa) ; next_substream!(fs)
 \end{lstlisting}
-    \begin{itemize}
-        \item Le délai entre candidats est un \texttt{@yield timeout} ; une requête n'est créée (\texttt{@process}) que si le test d'amincissement réussit.
-    \end{itemize}
+
+{\small Délai entre candidats : \texttt{@yield timeout}. Requête créée (\texttt{@process}) seulement si le test réussit.}
 \end{frame}
 
-%------------------------------------------------------------------------------
-% Diapositive 15 : Génération de vecteurs corrélés en Julia (fragile)
-%------------------------------------------------------------------------------
-\begin{frame}[fragile]{Génération de vecteurs corrélés (Cholesky et NORTA) en Julia}
-\begin{lstlisting}[aboveskip=0pt,belowskip=0pt]
-using LinearAlgebra, Random, RandomDataStreams, Distributions, Statistics
-
-# NORTA : temps de calcul Gamma(2, 3) corrélé au temps d'accès au stockage LogNormal(1, 0.5)
-function generer_couple_norta(rng::AbstractRNG, n::Int, rho_gauss::Float64,
-                              loi1::ContinuousUnivariateDistribution,
-                              loi2::ContinuousUnivariateDistribution)
-    R = [1.0 rho_gauss; rho_gauss 1.0]
-    L = cholesky(R).L          # Factorisation de Cholesky calculée une seule fois
-    norm_std = Normal(0.0, 1.0)
-    x1 = Vector{Float64}(undef, n)
-    x2 = Vector{Float64}(undef, n)
-
-    for i in 1:n
-        z1, z2 = randn(rng), randn(rng)
-        y1 = L[1,1] * z1
-        y2 = L[2,1] * z1 + L[2,2] * z2
-        x1[i] = quantile(loi1, cdf(norm_std, y1))
-        x2[i] = quantile(loi2, cdf(norm_std, y2))
-    end
-    return x1, x2
+\begin{frame}[fragile]{La requête et la journée simulée}
+\begin{lstlisting}
+@resumable function requete_web(sim::Simulation, serveurs::Resource, rng_srv,
+                                attentes::Vector{Vector{Float64}})
+    t_arr = now(sim)
+    @yield request(serveurs)
+    push!(attentes[floor(Int, t_arr / 60) + 1], now(sim) - t_arr)   # par heure
+    @yield timeout(sim, rand(rng_srv, Gamma(2.0, 0.05)))            # 6 s en moyenne
+    @yield release(serveurs)
 end
 
-x1, x2 = generer_couple_norta(next_stream!(MRG32k3aGen(42)), 50_000, 0.75, Gamma(2.0, 3.0), LogNormal(1.0, 0.5))
-println("Corrélation de Pearson induite : ", round(cor(x1, x2), digits=3))
+function journee_web(c, fa, fs)        # c serveurs ; flux des arrivées, des services
+    sim = Simulation()
+    serveurs = Resource(sim, c)
+    attentes = [Float64[] for _ in 1:24]
+    arrivees = zeros(Int, 24)
+    @process source_diurne(sim, serveurs, fa, fs, attentes, arrivees)
+    run(sim, 1440.0)
+    return arrivees, [isempty(a) ? 0.0 : mean(a) for a in attentes]
+end
 \end{lstlisting}
 \end{frame}
 
-%------------------------------------------------------------------------------
-% Diapositive 16 : Synthèse du chapitre 6
-%------------------------------------------------------------------------------
-\begin{frame}{Synthèse du chapitre 6 : ce qu'il faut retenir}
-    \begin{enumerate}
-        \item \textbf{Méthode de l'inversion ($X = F^{-1}(U)$)} : universelle grâce à l'inverse généralisée $\inf\{x : F(x) \ge u\}$. Consomme un seul $U \sim \mathcal{U}(0,1)$ et préserve la monotonie. Dans le cas discret, la recherche binaire ($\mathcal{O}(\log K)$) et les tables d'alias de Walker ($\mathcal{O}(1)$) accélèrent les tirages.
-        \vspace{0.15cm}
-        \item \textbf{Acceptation-rejet (von Neumann)} : lorsque $f(x) \le c\,g(x)$, accepter $Y \sim g$ avec probabilité $f(Y)/(c\,g(Y))$ produit exactement la densité $f$ en un nombre géométrique d'essais de moyenne $\E[N] = c$.
-        \vspace{0.15cm}
-        \item \textbf{Vecteurs corrélés} : factorisation de Cholesky $\bm{X} = \bm{\mu} + \bm{L}\bm{Z}$ pour la loi normale multivariée, et copules / méthode NORTA $X_j = F_j^{-1}(\Phi(Y_j))$ pour des marginales arbitraires.
-        \vspace{0.15cm}
-        \item \textbf{Processus de Poisson non homogène (NHPP)} : l'amincissement de Lewis-Shedler s'implémente naturellement dans une boucle \texttt{@resumable} ; on le vérifie heure par heure contre $\Lambda$. Dimensionner sur la moyenne journalière masque la pointe.
-    \end{enumerate}
+\begin{frame}[fragile]{Vingt journées : un flux par source, un sous-flux par journée}
+\begin{lstlisting}
+gen_web = MRG32k3aGen(2026)
+fa, fs = next_stream!(gen_web), next_stream!(gen_web)
+J = 20
+arr = zeros(24); att = zeros(24)
+for j in 1:J
+    a, w = journee_web(4, fa, fs)
+    arr .+= a ./ J; att .+= w ./ J
+    next_substream!(fa); next_substream!(fs)        # journée suivante
+end
+\end{lstlisting}
+
+\begin{itemize}
+    \item Le flux \texttt{fa} sert à la fois aux candidats et au test d'amincissement ; le flux \texttt{fs}, aux durées de service. Les deux sources d'aléa ne se mélangent pas.
+    \item Le nombre d'uniformes consommés par journée est aléatoire : en passant au {\blue sous-flux suivant} à chaque journée, toutes les réplications repartent d'un point connu (chapitre 5).
+\end{itemize}
 \end{frame}
 
+\begin{frame}{Vérifier l'amincissement, heure par heure}
+Si l'algorithme est correct, le nombre moyen d'arrivées dans chaque tranche $(s, t]$ doit coïncider avec $\Lambda(t) - \Lambda(s)$.
+
+\medskip
+
+Moyennes sur $20$ journées simulées, $4$ serveurs :
+\begin{center}
+\small
+\begin{tabular}{lccc}
+    \toprule
+    Tranche & Arrivées simulées & $\Lambda(t) - \Lambda(s)$ & Attente moyenne \\
+    \midrule
+    2~h -- 3~h & $313{,}1$ & $310{,}2$ & $0{,}00$ s \\
+    8~h -- 9~h & $1\,316{,}5$ & $1\,317{,}1$ & $0{,}60$ s \\
+    14~h -- 15~h & $2\,098{,}2$ & $2\,089{,}8$ & $7{,}26$ s \\
+    20~h -- 21~h & $1\,078{,}2$ & $1\,082{,}9$ & $0{,}28$ s \\
+    \midrule
+    Journée & $28\,782{,}7$ & $28\,800$ & \\
+    \bottomrule
+\end{tabular}
+\end{center}
+
+\medskip
+
+Les comptes horaires coïncident avec la théorie : l'amincissement est vérifié. La dernière colonne réserve une surprise.
+\end{frame}
+
+\begin{frame}{Dimensionner pour la pointe}
+\begin{columns}[c]
+\begin{column}{0.48\textwidth}
+Avec $4$ serveurs à $10$ requêtes par minute :
+\begin{itemize}
+    \item sur la journée, utilisation moyenne de $20/40 = 50\,\%$ ;
+    \item à la pointe, $35/40 = {\red 87{,}5\,\%}$, et plus de $7$ secondes d'attente.
+\end{itemize}
+
+\medskip
+
+Un modèle à taux constant ($20$ par minute) conclurait que $3$ serveurs suffisent : $67\,\%$.
+
+\medskip
+
+Or, avec $3$ serveurs, $\lambda(t)$ dépasse la capacité de $30$ d'environ 10~h~45 à 17~h~15.
+\end{column}
+\begin{column}{0.5\textwidth}
+\centering
+\begin{tikzpicture}
+\begin{axis}[ch6, width=6.9cm, height=5.3cm,
+    xmin=0, xmax=24.8, ymin=0, ymax=135,
+    xlabel={heure}, ylabel={utilisation (\%)},
+    xtick={0,2,8,14,20,24}, ytick={0,50,100},
+    legend style={at={(0.02,0.98)}, anchor=north west}]
+    \addplot[bleuUni, domain=0:24, samples=120] {(20 + 15*sin(2*pi*(x-8)/24))/40*100};
+    \addlegendentry{$c = 4$}
+    \addplot[red, domain=0:24, samples=120] {(20 + 15*sin(2*pi*(x-8)/24))/30*100};
+    \addlegendentry{$c = 3$}
+    \addplot[gray, dashed, line width=0.5pt, domain=0:24] {100};
+\end{axis}
+\end{tikzpicture}
+\end{column}
+\end{columns}
+
+\medskip
+
+{\blue Un taux moyen masque la pointe} : c'est elle qui dimensionne le système.
+\end{frame}
+
+\begin{frame}{À retenir}
+\begin{itemize}
+    \item {\blue Inversion}, $X = F^{-1}(U)$ avec $F^{-1}(u) = \inf\{x : F(x) \ge u\}$ : toujours valide, un uniforme par tirage, monotone. C'est la méthode à privilégier lorsqu'elle est abordable.
+    \item {\blue Cas discret} : recherche binaire en $\mathcal{O}(\log K)$, monotone ; table d'alias en $\mathcal{O}(1)$, non monotone.
+    \item {\blue Acceptation-rejet} : si $f \le c\,g$, accepter $Y \sim g$ avec probabilité $f(Y)/(c\,g(Y))$ donne exactement $f$, en $c$ essais en moyenne.
+    \item {\blue Composition et convolution} pour les mélanges et les sommes ; avec \texttt{RandomDataStreams.jl}, \texttt{randn} procède par inversion.
+    \item {\blue Vecteurs corrélés} : $\bm{X} = \bm{\mu} + \bm{L}\bm{Z}$ pour la loi normale ; NORTA, $X_j = F_j^{-1}(\Phi(Y_j))$, pour des marginales quelconques.
+    \item {\blue NHPP} : ne jamais figer le taux. Inversion de $\Lambda$ si elle est disponible, amincissement sinon ; on vérifie les comptes contre $\Lambda(t) - \Lambda(s)$.
+    \item Un modèle calibré sur un taux moyen sous-dimensionne le système.
+\end{itemize}
+\end{frame}
+
+\begin{frame}{Pour aller plus loin}
+Notes de cours, chapitre 6 (exercices ; démonstrations en annexe) et notebook \texttt{06\_variables\_processus\_poisson.ipynb}.
+
+\medskip
+
+Ouvrages généraux :
+\begin{itemize}
+    \item A. M. Law, \textsl{Simulation Modeling and Analysis}, 5\textsuperscript{e} éd., McGraw-Hill, 2015.
+    \item S. M. Ross, \textsl{Simulation}, 6\textsuperscript{e} éd., Academic Press, 2022.
+    \item L. Devroye, \textsl{Non-Uniform Random Variate Generation}, Springer, 1986.
+\end{itemize}
+
+\medskip
+
+Articles d'origine :
+\begin{itemize}
+    \item P. A. W. Lewis et G. S. Shedler, « Simulation of nonhomogeneous Poisson processes by thinning », \textsl{Naval Research Logistics Quarterly}, 1979.
+    \item G. Marsaglia et W. W. Tsang, « A simple method for generating gamma variables », \textsl{ACM Transactions on Mathematical Software}, 2000.
+\end{itemize}
+
+\medskip
+
+Suite : chapitre 7, choisir et ajuster les lois d'entrée à partir de données.
+\end{frame}
+
+%==============================================================================
 \appendix
 \section[Supplément]{Matériel supplémentaire}
+%==============================================================================
 
-\begin{frame}[fragile,shrink=12]
-    \suppframetitle{Arrivées NHPP aux urgences hospitalières}
+\begin{frame}
+\suppframetitle{Inversion d'une loi tronquée}
+Soit $F$ une fonction de répartition continue, et $[a, b]$ un intervalle avec $F(a) < F(b)$. La loi de $X$ {\blue tronquée à $[a, b]$} a pour fonction de répartition
+\[
+F_{[a,b]}(x) = \frac{F(x) - F(a)}{F(b) - F(a)}, \qquad x \in [a, b].
+\]
+
+\medskip
+
+Une seule inversion suffit :
+\[
+{\red Y = F^{-1}\!\Bigl( F(a) + \bigl(F(b) - F(a)\bigr)\, U \Bigr)}, \qquad U \sim \mathcal{U}(0,1).
+\]
+
+\medskip
+
+Exemple : $\mathrm{Exp}(\lambda)$ tronquée à $[0, \tau]$.
+\[
+Y = -\frac{1}{\lambda} \ln\!\Bigl(1 - \bigl(1 - e^{-\lambda \tau}\bigr)\, U\Bigr).
+\]
+
+\medskip
+
+Un rejet naïf (tirer $X \sim \mathrm{Exp}(\lambda)$ jusqu'à ce que $X \le \tau$) accepte avec la probabilité $1 - e^{-\lambda\tau}$ : pour $\lambda\tau = 0{,}01$, environ $1\,\%$, soit $100$ essais par valeur. L'inversion n'en demande qu'un (exercice 1 des notes).
+\end{frame}
+
+\begin{frame}
+\suppframetitle{Loi normale : la méthode polaire de Marsaglia}
+\begin{columns}[c]
+\begin{column}{0.64\textwidth}
+But : éviter le calcul de $\cos$ et de $\sin$ dans Box-Muller.
+
+On tire $(V_1, V_2)$ uniformément dans le carré $[-1,1]^2$ jusqu'à ce que
+\[
+W = V_1^2 + V_2^2 \in (0,1).
+\]
+C'est un rejet, de probabilité d'acceptation $\pi/4 \approx 78{,}5\,\%$.
+
+\medskip
+
+Alors $W \sim \mathcal{U}(0,1)$ est indépendant de l'angle polaire, dont le cosinus et le sinus valent $V_1/\sqrt{W}$ et $V_2/\sqrt{W}$.
+\end{column}
+\begin{column}{0.34\textwidth}
+\centering
+\begin{tikzpicture}[scale=1.35, font=\scriptsize]
+    \draw[fill=red!8] (-1,-1) rectangle (1,1);
+    \draw[bleuUni, fill=vertCode!18] (0,0) circle (1);
+    \draw[gray, -{Stealth}] (-1.2,0) -- (1.3,0) node[right, black, inner sep=1pt] {$v_1$};
+    \draw[gray, -{Stealth}] (0,-1.2) -- (0,1.3) node[above, black, inner sep=1pt] {$v_2$};
+    \node at (0.32,0.38) {accepté};
+    \node at (0.72,-0.88) {rejeté};
+    \node[below left, inner sep=1.5pt] at (1,0) {$1$};
+    \node[below left, inner sep=1.5pt] at (0,1) {$1$};
+\end{tikzpicture}
+
+{\footnotesize Aire du disque / aire du carré $= \pi/4$.}
+\end{column}
+\end{columns}
+
+En remplaçant dans Box-Muller :
+\[
+{\red Z_1 = V_1 \sqrt{\frac{-2 \ln W}{W}}, \qquad Z_2 = V_2 \sqrt{\frac{-2 \ln W}{W}}}.
+\]
+\end{frame}
+
+\begin{frame}[fragile]
+\suppframetitle{Construction d'une table d'alias (Vose)}
+\begin{lstlisting}[aboveskip=0pt,belowskip=0pt]
+function TableAlias(p::Vector{Float64})
+    K = length(p)
+    q = K .* copy(p)
+    alias = zeros(Int, K)
+    petits = Int[]
+    grands = Int[]
+    for j in 1:K
+        q[j] < 1.0 ? push!(petits, j) : push!(grands, j)
+    end
+    while !isempty(petits) && !isempty(grands)
+        s = pop!(petits)
+        l = pop!(grands)
+        alias[s] = l
+        q[l] = (q[l] + q[s]) - 1.0
+        q[l] < 1.0 ? push!(petits, l) : push!(grands, l)
+    end
+    for j in grands; q[j] = 1.0; end
+    for j in petits; q[j] = 1.0; end
+    return TableAlias(q, alias)
+end
+\end{lstlisting}
+\end{frame}
+
+\begin{frame}[fragile]
+\suppframetitle{Tirage dans une table d'alias}
 \begin{lstlisting}
-using ConcurrentSim, ResumableFunctions, Random, RandomDataStreams, Distributions
-
-taux_horaire(t::Float64) = 10.0 + 8.0 * sin(2 * pi * (t - 8.0) / 24.0)
-const LAMBDA_MAX = 18.0
-
-@resumable function patient(sim::Simulation, id::Int, medecins::Resource,
-                            rng_srv::AbstractRNG, attentes::Vector{Float64})
-    t_arr = now(sim)
-    @yield request(medecins)
-    push!(attentes, now(sim) - t_arr)
-    @yield timeout(sim, rand(rng_srv, Gamma(3.0, 0.1)))
-    @yield release(medecins)
+struct TableAlias
+    q::Vector{Float64}
+    alias::Vector{Int}
 end
 
-@resumable function source_nhpp(sim::Simulation, medecins::Resource,
-                                rng_nhpp::AbstractRNG, rng_srv::AbstractRNG,
-                                attentes::Vector{Float64})
-    loi_cand = Exponential(1.0 / LAMBDA_MAX)
+@inline function tirer_alias(rng::AbstractRNG, t::TableAlias)
+    K = length(t.q)
+    u = K * rand(rng)
+    j = floor(Int, u) + 1
+    v = u - (j - 1)
+    return v <= t.q[j] ? j : t.alias[j]
+end
+\end{lstlisting}
+
+{\blue Tirage} : un seul appel à \texttt{rand}. La partie entière de $KU$ choisit la colonne ; sa partie fractionnaire choisit entre la valeur et son alias.
+
+\medskip
+
+{\blue Construction} (diapositive précédente) : chaque tour de boucle complète une colonne trop basse \texttt{s} avec la masse d'une colonne trop haute \texttt{l}, en $\mathcal{O}(K)$. Pour $p = (0{,}10;\ 0{,}25;\ 0{,}05;\ 0{,}40;\ 0{,}20)$, on retrouve la table de la section 1.
+\end{frame}
+
+\begin{frame}
+\suppframetitle{Arrivées non homogènes aux urgences}
+Le même générateur s'applique à un service d'urgences, d'intensité horaire ($t$ en heures)
+\[
+\lambda(t) = 10 + 8 \sin\!\Bigl(\frac{2\pi\,(t - 8)}{24}\Bigr) \text{ patients par heure}, \qquad \lambda^* = 18.
+\]
+
+\medskip
+
+Sur $200$ journées simulées avec $4$ médecins (durée des soins $\mathrm{Gamma}(3;\ 0{,}1)$ heure, soit $18$ minutes en moyenne) :
+\begin{itemize}
+    \item nombre moyen d'arrivées : $239{,}2$, pour $\Lambda(24) = 240$ ;
+    \item nombre moyen de patients pris en charge avant 24~h : $233{,}3$ seulement.
+\end{itemize}
+
+\medskip
+
+{\red Attention à la censure.} Les patients encore en file à 24~h n'apparaissent pas dans les attentes mesurées :
+\begin{itemize}
+    \item compter les patients servis au lieu des arrivées sous-estime $\Lambda(24)$ ;
+    \item moyenner les attentes des seuls patients servis biaise l'attente vers le bas (chapitre 11).
+\end{itemize}
+\end{frame}
+
+\begin{frame}[fragile]
+\suppframetitle{Arrivées aux urgences : la source}
+\begin{lstlisting}
+taux_urgences(t::Float64) = 10.0 + 8.0 * sin(2 * pi * (t - 8.0) / 24.0)
+const LAMBDA_MAX = 18.0                    # borne supérieure exacte du taux
+
+@resumable function generateur_nhpp(sim::Simulation, medecins::Resource,
+                                    rng_nhpp::AbstractRNG, rng_srv::AbstractRNG,
+                                    temps_attente::Vector{Float64})
+    loi_majorante = Exponential(1.0 / LAMBDA_MAX)
     id = 0
     while true
-        @yield timeout(sim, rand(rng_nhpp, loi_cand)) # Avance au prochain candidat
-        if rand(rng_nhpp) <= taux_horaire(now(sim)) / LAMBDA_MAX
+        dt = rand(rng_nhpp, loi_majorante)   # prochain candidat du HPP majorant
+        @yield timeout(sim, dt)
+        t_courant = now(sim)                 # amincissement à l'instant courant
+        if rand(rng_nhpp) <= taux_urgences(t_courant) / LAMBDA_MAX
             id += 1
-            @process patient(sim, id, medecins, rng_srv, attentes)
+            @process patient(sim, id, medecins, rng_srv, temps_attente)
         end
     end
 end
-# Un flux par source : gen = MRG32k3aGen(2026)
-# @process source_nhpp(sim, medecins, next_stream!(gen), next_stream!(gen), attentes)
 \end{lstlisting}
+{\footnotesize Même structure que \texttt{source\_diurne} ; processus \texttt{patient} et lancement : voir les notes.}
 \end{frame}
 
 \end{document}

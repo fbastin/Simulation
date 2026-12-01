@@ -11,7 +11,11 @@
 *.synctex.gz
 *.bbl
 *.blg
-*.pdf
+
+# Les PDF compilés sont versionnés dans pdf/ seulement, jamais à côté des sources
+slides/*.pdf
+notes/*.pdf
+plan_de_cours/*.pdf
 
 # Julia / Jupyter
 Manifest.toml

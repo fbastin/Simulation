@@ -1,82 +1,328 @@
-\documentclass[usepdftitle=false,aspectratio=169,10pt]{beamer}
+\documentclass[usepdftitle=false,aspectratio=169,compress]{beamer}
 \input{preamble_beamer.tex}
 
 \subtitle{Chapitre 3 : Programmation orientée processus avec \texttt{ConcurrentSim.jl} --- Fondements}
 
+% Styles TikZ propres à cette présentation
+\tikzset{
+    boite/.style={rectangle, draw=bleuUni, fill=grisFond, thick, rounded corners=2pt,
+                  minimum width=2.4cm, minimum height=0.8cm, align=center, font=\footnotesize},
+    etat/.style={rectangle, draw=bleuUni, fill=grisFond, very thick, rounded corners=4pt,
+                 minimum width=3.0cm, minimum height=1.0cm, align=center, font=\footnotesize},
+    porte/.style={circle, draw=violetMotCle, fill=grisFond, very thick, minimum size=8mm,
+                  font=\bfseries\small},
+    fleche/.style={-{Stealth[length=2mm]}, thick},
+    axe/.style={-{Stealth[length=2mm]}, thick},
+    service/.style={fill=bleuUni!70, draw=bleuUni},
+    attente/.style={fill=orange!35, draw=orange!80!black},
+}
+
 \begin{document}
 
-% Slide 1
 \begin{frame}
     \titlepage
 \end{frame}
 
-% Slide 2
-\begin{frame}{Objectifs et plan de la séance}
-    \begin{block}{Objectifs d'apprentissage du chapitre 3}
-        \begin{itemize}
-            \item Comprendre l'architecture interne de \texttt{ConcurrentSim.jl} : \texttt{Simulation}, clés d'ordonnancement et cycle d'états d'un \texttt{AbstractEvent}.
-            \item Créer et orchestrer des processus concurrents avec \texttt{@resumable}, \texttt{@process}, \texttt{timeout}, \texttt{now} et \texttt{run}.
-            \item Synchroniser des processus par événements partagés (\texttt{Event}, \texttt{succeed}) et opérateurs logiques (\texttt{\&} / \texttt{AllOf}, \texttt{|} / \texttt{AnyOf}).
-            \item Modéliser un service web en grappe : contrôle d'admission (\emph{balking}) et expiration des clients (\emph{reneging}, \texttt{cancel}).
-            \item Mesurer à la main des moyennes pondérées par le temps (utilisation, longueur de file) et valider contre $M/M/c$.
-        \end{itemize}
-    \end{block}
-    \vspace{0.05cm}
-    \tableofcontents
-\end{frame}
-
-\section{Architecture interne de \texttt{ConcurrentSim.jl}}
-
-% Slide 3
-\begin{frame}{L'environnement \texttt{Simulation} et l'échéancier interne}
+\begin{frame}{Objectifs du chapitre 3}
+    À la fin de cette séance, vous saurez :
     \begin{itemize}
-        \item Dans \texttt{ConcurrentSim.jl}, une simulation est représentée par un objet \texttt{sim = Simulation()} (sous-type de \texttt{Environment}).
-        \item \textbf{Horloge de simulation :} consultable via \texttt{now(sim)} (réel \texttt{Float64}, initialisé à $0.0$).
-        \item \textbf{Échéancier interne (FEL) :} file de priorité indexée par une clé composite \texttt{EventKey(time, priority, id)} :
-        \begin{enumerate}
-            \item \texttt{time::Float64} : date d'occurrence prévue de l'événement ;
-            \item \texttt{priority::Int} (défaut $0$) : à date égale, \textbf{la plus grande valeur passe en premier} (les interruptions utilisent \texttt{typemax(Int)}) ;
-            \item \texttt{id::UInt} : identifiant monotone garantissant l'ordre FIFO exact en cas d'égalité de date et de priorité.
-        \end{enumerate}
+        \item décrire l'architecture interne de \texttt{ConcurrentSim.jl} : l'objet \texttt{Simulation}, la clé d'ordonnancement et le cycle d'états d'un \texttt{AbstractEvent} ;
+        \item créer et exécuter des processus avec \texttt{@resumable}, \texttt{@process}, \texttt{timeout}, \texttt{now} et \texttt{run} ;
+        \item synchroniser des processus par des événements partagés (\texttt{Event}, \texttt{succeed}) et par les opérateurs \texttt{\&} (\texttt{AllOf}) et \texttt{|} (\texttt{AnyOf}) ;
+        \item modéliser un service web en grappe avec contrôle d'admission (\emph{balking}) et expiration des clients (\emph{reneging}, \texttt{cancel}) ;
+        \item mesurer à la main des moyennes pondérées par le temps, et tester le modèle sur un cas connu ($M/M/c$).
     \end{itemize}
 \end{frame}
 
-% Slide 4
-\begin{frame}{Le type \texttt{AbstractEvent} et son cycle d'états}
-    \begin{block}{Principe unificateur de \texttt{ConcurrentSim.jl}}
-        \textbf{Tout est événement (\texttt{AbstractEvent}) :} un délai (\texttt{Timeout}), un signal (\texttt{Event}), un processus (\texttt{Process}), une requête (\texttt{Put}/\texttt{Get}) ou un opérateur logique (\texttt{AllOf}, \texttt{AnyOf}).
-    \end{block}
-    \vspace{0.2cm}
-    \centering
-    \begin{tikzpicture}[
-        node distance=2.2cm,
-        state/.style={rectangle, draw=bleuUni, fill=grisFond, very thick, rounded corners=4pt, minimum width=2.7cm, minimum height=0.9cm, align=center, font=\bfseries\footnotesize},
-        arrow/.style={-{Stealth[length=2.5mm]}, thick, draw=bleuUni}
-    ]
-        \node[state] (idle) {\texttt{idle}\\(créé, en attente)};
-        \node[state, right=2.4cm of idle] (sched) {\texttt{scheduled}\\(planifié dans la FEL)};
-        \node[state, right=2.4cm of sched] (proc) {\texttt{processed}\\(callbacks exécutés)};
+\begin{frame}{Plan de la séance}
+    \tableofcontents
+\end{frame}
 
-        \draw[arrow] (idle) -- node[above, font=\scriptsize] {\texttt{schedule(ev, dt)}} node[below, font=\scriptsize] {\texttt{succeed(ev)}} (sched);
-        \draw[arrow] (sched) -- node[above, font=\scriptsize] {Extraction FEL} node[below, font=\scriptsize] {à $t = t_e$} (proc);
+% =====================================================================
+\section{Architecture interne}
+% =====================================================================
+
+\begin{frame}{Du chapitre 2 à \texttt{ConcurrentSim.jl}}
+    Au chapitre 2, nous avons écrit un moteur orienté événements en Julia pur, puis vu qu'une coroutine \texttt{@resumable} permet de décrire la vie d'une entité comme un programme séquentiel.
+
+    \medskip
+
+    {\blue \texttt{ConcurrentSim.jl}} (anciennement \texttt{SimJulia.jl}) fournit ce moteur tout fait :
+    \begin{itemize}
+        \item il est inspiré de la bibliothèque Python \texttt{SimPy} ;
+        \item il est construit au-dessus de \texttt{ResumableFunctions.jl} ;
+        \item il gère pour nous l'horloge, l'échéancier et le réveil des processus.
+    \end{itemize}
+
+    \medskip
+
+    Il nous reste à écrire le {\red modèle} : ce que fait chaque entité, et quand elle attend.
+
+    \medskip
+
+    Avant de l'utiliser, regardons ce que le moteur contient : cela explique tous les pièges que nous rencontrerons plus loin.
+\end{frame}
+
+\begin{frame}{Le fil rouge : un service web en grappe}
+    Des requêtes arrivent au taux $\lambda$ et attendent l'un des $c$ serveurs, de taux de traitement $\mu$ chacun.
+
+    \medskip
+
+    \begin{center}
+    \begin{tikzpicture}
+        \node[boite] (arr) {Requêtes (taux $\lambda$)};
+        \node[boite, right=1.8cm of arr] (q) {File d'attente};
+        \node[boite, right=1.8cm of q] (srv) {$c$ serveurs (taux $\mu$)};
+        \node[right=1.2cm of srv, font=\footnotesize] (out) {réponse};
+        \draw[fleche, bleuUni] (arr) -- (q);
+        \draw[fleche, bleuUni] (q) -- (srv);
+        \draw[fleche, bleuUni] (srv) -- (out);
+        \draw[fleche, briqueChaine] (arr.south) -- ++(0,-0.7) node[below, font=\footnotesize] {rejet (HTTP 503)};
+        \draw[fleche, briqueChaine] (q.south) -- ++(0,-0.7) node[below, font=\footnotesize] {expiration du client};
     \end{tikzpicture}
+    \end{center}
+
+    \medskip
+
+    Deux comportements que le modèle $M/M/c$ ignore :
+    \begin{itemize}
+        \item la requête est {\blue rejetée} à l'arrivée si la file est pleine ;
+        \item la requête est {\blue abandonnée} si le client expire avant d'être servi.
+    \end{itemize}
+
+    \medskip
+
+    Nous voulons estimer l'utilisation des serveurs, la longueur de la file et la proportion de requêtes servies.
 \end{frame}
 
-% Slide 5
-\begin{frame}{Comment fonctionne \texttt{val = @yield ev} ?}
-    Lorsqu'un processus actif $P$ exécute \texttt{val = @yield ev} :
+\begin{frame}{L'environnement \texttt{Simulation}}
+    Toute simulation est orchestrée par un objet \texttt{sim = Simulation()}, sous-type du type abstrait \texttt{Environment}.
+
+    \medskip
+
+    Cet objet contient trois choses.
     \begin{enumerate}
-        \item La machine à états de $P$ sauvegarde son point de reprise \texttt{\_state} et retourne \texttt{ev} au moteur \texttt{sim}.
-        \item Le moteur attache une fonction de rappel (\emph{callback}) \texttt{resume(P)} à la liste \texttt{ev.callbacks}.
-        \item Le processus $P$ reste suspendu tant que \texttt{ev} n'est pas extrait de la FEL (coût CPU nul !).
-        \item À l'instant $t_e$ où \texttt{ev} passe à l'état \texttt{processed}, tous ses \texttt{callbacks} sont appelés : $P$ reprend son exécution et reçoit \texttt{ev.value} dans la variable \texttt{val}.
+        \item {\blue L'horloge de simulation} : un \texttt{Float64}, initialisé à $0$, que l'on consulte par \texttt{now(sim)}.
+        \item {\blue L'échéancier} (FEL, liste des événements futurs) : une file de priorité qui associe à chaque événement planifié une clé d'ordonnancement.
+        \item {\blue Le processus actif} : la coroutine en cours d'exécution, s'il y en a une (\texttt{active\_process(sim)}).
     \end{enumerate}
+
+    \medskip
+
+    La boucle principale est celle du chapitre 2 : extraire l'événement de plus petite clé, avancer l'horloge à sa date, exécuter ce qu'il déclenche.
 \end{frame}
 
-\section{Processus, délais et flux d'arrivées}
+\begin{frame}{La clé d'ordonnancement}
+    Chaque événement planifié reçoit une clé \texttt{EventKey(time, priority, id)}.
 
-% Slide 6
-\begin{frame}[fragile]{Primitives de base : \texttt{timeout}, \texttt{@process}, \texttt{now}, \texttt{run}}
+    \medskip
+
+    \begin{description}
+        \item[\texttt{time::Float64}] la date d'occurrence prévue ;
+        \item[\texttt{priority::Int}] départage les événements de même date ; vaut $0$ par défaut ;
+        \item[\texttt{id::UInt}] un compteur strictement croissant, attribué à la planification.
+    \end{description}
+
+    \medskip
+
+    L'échéancier extrait d'abord la plus petite date ; à date égale, {\red la plus grande priorité} ; à date et priorité égales, le plus petit \texttt{id}.
+
+    \medskip
+
+    Conséquences :
+    \begin{itemize}
+        \item deux événements simultanés de même priorité sont traités dans l'ordre où ils ont été planifiés (FIFO) : la simulation est déterministe ;
+        \item les interruptions (chapitre 4) sont planifiées avec la priorité \texttt{typemax(Int)} : elles passent avant tout autre événement de la même date.
+    \end{itemize}
+\end{frame}
+
+\begin{frame}{La clé d'ordonnancement : exemple}
+    Cinq événements sont dans l'échéancier. Dans quel ordre sont-ils extraits ?
+
+    \medskip
+
+    \begin{center}
+    \begin{tabular}{cccc}
+        \toprule
+        \texttt{time} & \texttt{priority} & \texttt{id} & rang d'extraction \\
+        \midrule
+        $5{,}0$ & $0$ & $7$ & 5 \\
+        $3{,}0$ & $0$ & $9$ & 1 \\
+        $5{,}0$ & \texttt{typemax(Int)} & $12$ & 2 \\
+        $5{,}0$ & $0$ & $4$ & 4 \\
+        $5{,}0$ & $1$ & $15$ & 3 \\
+        \bottomrule
+    \end{tabular}
+    \end{center}
+
+    \medskip
+
+    \begin{itemize}
+        \item L'événement de date $3{,}0$ sort le premier, bien qu'il ait été planifié après deux autres.
+        \item À la date $5{,}0$, l'ordre est celui des priorités décroissantes : \texttt{typemax(Int)}, puis $1$, puis $0$.
+        \item Les deux événements de priorité $0$ sortent dans l'ordre de leur \texttt{id} : $4$ avant $7$.
+    \end{itemize}
+\end{frame}
+
+\begin{frame}{Tout est événement}
+    Dans \texttt{ConcurrentSim.jl}, tout ce sur quoi un processus peut attendre dérive du type abstrait {\blue \texttt{AbstractEvent}} :
+
+    \medskip
+
+    \begin{center}
+    \begin{tabular}{ll}
+        \toprule
+        type & ce qu'il représente \\
+        \midrule
+        \texttt{Timeout} & un délai \\
+        \texttt{Event} & un signal déclenché par un autre processus \\
+        \texttt{Process} & un processus : il se réalise quand le processus se termine \\
+        \texttt{Put}, \texttt{Get} & une requête sur une ressource \\
+        \texttt{AllOf}, \texttt{AnyOf} & une combinaison logique d'événements \\
+        \bottomrule
+    \end{tabular}
+    \end{center}
+
+    \medskip
+
+    Chaque événement porte trois informations :
+    \begin{itemize}
+        \item une liste de fonctions de rappel (\emph{callbacks}) ;
+        \item une valeur (\texttt{value}), transmise à ceux qui l'attendaient ;
+        \item un état (\texttt{state}).
+    \end{itemize}
+
+    \medskip
+
+    Un seul mécanisme d'attente, \texttt{@yield}, sert donc pour tous ces objets.
+\end{frame}
+
+\begin{frame}{Le cycle d'états d'un événement}
+    L'état d'un événement évolue dans un seul sens, à travers trois valeurs.
+
+    \medskip
+
+    \begin{center}
+    \begin{tikzpicture}
+        \node[etat] (idle) {\texttt{idle}\\créé, non planifié};
+        \node[etat, right=2.6cm of idle] (sched) {\texttt{scheduled}\\dans la FEL à la date $t_e$};
+        \node[etat, right=2.2cm of sched] (proc) {\texttt{processed}\\callbacks exécutés};
+        \draw[fleche, bleuUni] (idle) -- node[above, font=\scriptsize] {\texttt{schedule(ev, delay)}} node[below, font=\scriptsize] {\texttt{succeed(ev)}, \texttt{fail(ev)}} (sched);
+        \draw[fleche, bleuUni] (sched) -- node[above, font=\scriptsize] {extraction} node[below, font=\scriptsize] {à $t = t_e$} (proc);
+    \end{tikzpicture}
+    \end{center}
+
+    \medskip
+
+    \begin{itemize}
+        \item {\blue \texttt{idle}} : un \texttt{Event(sim)} qui attend un signal, ou une requête de ressource bloquée en file d'attente.
+        \item {\blue \texttt{scheduled}} : l'événement est dans l'échéancier, à une date $t_e \geq \texttt{now(sim)}$. Un \texttt{timeout} naît directement dans cet état.
+        \item {\blue \texttt{processed}} : l'événement a été extrait à l'instant $t_e$ et ses callbacks ont été exécutés ; les processus qui l'attendaient sont réveillés.
+    \end{itemize}
+
+    \medskip
+
+    On lit l'état par \texttt{state(ev)} ; les valeurs s'écrivent \texttt{ConcurrentSim.idle}, etc.
+\end{frame}
+
+\begin{frame}{Ce que fait \texttt{val = @yield ev}}
+    \begin{block}{Suspension et reprise par callback}
+        Lorsqu'un processus $P$ exécute \texttt{val = @yield ev} :
+        \begin{enumerate}
+            \item la machine à états de $P$ sauvegarde son point de reprise et rend l'objet \texttt{ev} au moteur ;
+            \item si \texttt{ev} n'est pas encore \texttt{processed}, le moteur ajoute une fonction de rappel \texttt{resume(P)} à la liste \texttt{ev.callbacks}, et $P$ reste suspendu ;
+            \item quand \texttt{ev} est extrait de l'échéancier, il passe à l'état \texttt{processed} et exécute ses callbacks dans l'ordre : $P$ reprend et reçoit \texttt{ev.value} dans \texttt{val}.
+        \end{enumerate}
+    \end{block}
+
+    \medskip
+
+    Un processus suspendu ne coûte rien : il n'est qu'une entrée dans une liste de callbacks.
+
+    \medskip
+
+    Si \texttt{ev.value} est une exception (après \texttt{fail(ev, exc)} ou une interruption), elle est {\red levée dans $P$}, à l'endroit exact du \texttt{@yield}. Nous nous en servirons au chapitre 4.
+\end{frame}
+
+\begin{frame}{\texttt{@yield} sur l'axe du temps simulé}
+    \begin{center}
+    \begin{tikzpicture}
+        \draw[axe] (0,0) -- (12.4,0) node[right, font=\footnotesize] {temps simulé};
+        \fill[bleuUni] (2.5,0) circle (2.5pt);
+        \fill[bleuUni] (9.5,0) circle (2.5pt);
+        \node[below, font=\footnotesize] at (2.5,-0.1) {$t_0$};
+        \node[below, font=\footnotesize] at (9.5,-0.1) {$t_e$};
+        \draw[very thick, dashed, orange!80!black] (2.5,0.9) -- (9.5,0.9);
+        \node[above, font=\footnotesize] at (6,0.9) {$P$ suspendu ; \texttt{resume(P)} est dans \texttt{ev.callbacks}};
+        \draw[fleche, bleuUni] (2.5,2.2) -- (2.5,0.15);
+        \draw[fleche, bleuUni] (9.5,2.2) -- (9.5,0.15);
+        \node[above, align=center, font=\footnotesize] at (2.5,2.2) {$P$ exécute\\\texttt{val = @yield ev}};
+        \node[above, align=center, font=\footnotesize] at (9.5,2.2) {\texttt{ev} est extrait : \texttt{processed}\\$P$ reprend, \texttt{val = ev.value}};
+        \node[below, font=\footnotesize, orange!80!black] at (6,-0.1) {le moteur traite d'autres événements};
+    \end{tikzpicture}
+    \end{center}
+
+    \medskip
+
+    \begin{itemize}
+        \item En temps simulé, le code d'un processus s'exécute {\red instantanément} : seuls les \texttt{@yield} laissent passer du temps.
+        \item Entre $t_0$ et $t_e$, d'autres processus s'exécutent ; $P$ retrouve ses variables locales intactes à la reprise.
+        \item Si \texttt{ev} est déjà \texttt{processed} au moment du \texttt{@yield}, $P$ reprend au même instant, avec la valeur de \texttt{ev}.
+    \end{itemize}
+\end{frame}
+
+% =====================================================================
+\section{Processus et délais}
+% =====================================================================
+
+\begin{frame}{Définir un processus}
+    Un processus est une fonction annotée par {\blue \texttt{@resumable}}, dont le premier argument est l'environnement \texttt{sim::Environment}.
+
+    \medskip
+
+    Dans son corps, on fait passer le temps avec
+    \begin{center}
+        \texttt{@yield timeout(sim, delay)}
+    \end{center}
+    \begin{itemize}
+        \item \texttt{timeout(sim, delay; priority=0, value=nothing)} crée un événement \texttt{Timeout} et le planifie tout de suite à la date \texttt{now(sim) + delay} ;
+        \item \texttt{@yield} suspend le processus jusqu'à cette date.
+    \end{itemize}
+
+    \medskip
+
+    Le reste est du Julia ordinaire : boucles, tests, variables locales, appels de fonctions.
+
+    \medskip
+
+    Une boucle \texttt{while true} décrit une entité permanente (un serveur, une source d'arrivées) ; une fonction qui se termine décrit une entité de passage (une requête).
+\end{frame}
+
+\begin{frame}{Lancer un processus, exécuter la simulation}
+    {\blue \texttt{p = @process ma\_fonction(sim, args...)}}
+    \begin{itemize}
+        \item instancie la coroutine et l'enveloppe dans un objet \texttt{Process} ;
+        \item planifie son démarrage à l'instant courant \texttt{now(sim)} ;
+        \item rend la main tout de suite : le processus ne commence à s'exécuter que lorsque le moteur traite son événement de démarrage.
+    \end{itemize}
+
+    \medskip
+
+    {\blue \texttt{run(sim, until)}}
+    \begin{itemize}
+        \item exécute la boucle d'événements jusqu'à ce que l'échéancier soit vide ou que l'horloge atteigne \texttt{until} ;
+        \item \texttt{until} est une date, ou un événement : la simulation s'arrête alors quand il se réalise ;
+        \item \texttt{run(sim)} sans second argument s'arrête quand il n'y a plus rien à traiter.
+    \end{itemize}
+
+    \medskip
+
+    Un \texttt{Process} est lui-même un \texttt{AbstractEvent} : nous y revenons dans la section suivante.
+\end{frame}
+
+\begin{frame}[fragile]{Premier modèle : deux tâches périodiques}
+    Un serveur lance une sauvegarde 4 heures après la fin de la précédente (durée 0,5 h) et une rotation des journaux 3 heures après la fin de la précédente (durée 0,25 h).
+
 \begin{lstlisting}
 using ConcurrentSim, ResumableFunctions, Printf
 
@@ -91,187 +337,584 @@ using ConcurrentSim, ResumableFunctions, Printf
 end
 
 sim = Simulation()
-@process tache_periodique(sim, "sauvegarde", 4.0, 0.5)            # planifie a t = 0
+@process tache_periodique(sim, "sauvegarde", 4.0, 0.5)
 @process tache_periodique(sim, "rotation des journaux", 3.0, 0.25)
-run(sim, 10.0)                                                     # jusqu'a T = 10 h
+run(sim, 10.0)   # execute la simulation sur l'horizon [0, 10]
 \end{lstlisting}
 \end{frame}
 
-% Slide 7
-\begin{frame}[fragile]{La file $M/M/1$ en approche orientée processus}
-    Comparons avec la centaine de lignes du moteur événementiel du chapitre 2 :
+\begin{frame}{Deux tâches périodiques : la trajectoire}
+    \begin{center}
+    \begin{tikzpicture}[x=1.2cm]
+        \draw[axe] (0,0) -- (10.6,0) node[right, font=\footnotesize] {$t$ (h)};
+        \foreach \x in {0,1,...,10} {
+            \draw (\x,0.08) -- (\x,-0.08) node[below, font=\scriptsize] {\x};
+        }
+        \node[left, font=\footnotesize] at (-0.1,1.7) {sauvegarde};
+        \node[left, font=\footnotesize] at (-0.1,0.8) {rotation};
+        \draw[gray!60] (0,1.7) -- (10,1.7);
+        \draw[gray!60] (0,0.8) -- (10,0.8);
+        \foreach \a/\b in {4/4.5, 8.5/9} {
+            \draw[service] (\a,1.5) rectangle (\b,1.9);
+        }
+        \foreach \a/\b in {3/3.25, 6.25/6.5, 9.5/9.75} {
+            \draw[service] (\a,0.6) rectangle (\b,1.0);
+        }
+        \foreach \x/\l in {4/{4{,}00}, 4.5/{4{,}50}, 8.5/{8{,}50}, 9/{9{,}00}} {
+            \node[above, font=\tiny, rotate=60, anchor=south west, inner sep=1pt] at (\x,1.92) {\l};
+        }
+        \foreach \x/\l in {3/{3{,}00}, 3.25/{3{,}25}, 6.25/{6{,}25}, 6.5/{6{,}50}, 9.5/{9{,}50}, 9.75/{9{,}75}} {
+            \node[above, font=\tiny, rotate=60, anchor=south west, inner sep=1pt] at (\x,1.02) {\l};
+        }
+        \draw[dashed, briqueChaine] (10,-0.1) -- (10,2.6) node[above, font=\scriptsize] {\texttt{run(sim, 10.0)}};
+    \end{tikzpicture}
+    \end{center}
+
+    \medskip
+
+    \begin{itemize}
+        \item Chaque rectangle est l'intervalle entre les deux \texttt{@printf} d'un même tour de boucle : il dure \texttt{duree}.
+        \item La période effective est \texttt{periode + duree} : la sauvegarde débute à $4$ puis à $4{,}5 + 4 = 8{,}5$ ; la rotation à $3$, puis $6{,}25$, puis $9{,}5$.
+        \item Les deux processus sont entrelacés par le moteur, sans aucune coordination explicite de notre part.
+        \item À $t = 10$, \texttt{run} s'arrête : les événements planifiés au-delà restent dans l'échéancier.
+    \end{itemize}
+\end{frame}
+
+\begin{frame}{Deux tâches périodiques : l'échéancier pas à pas}
+    Dates présentes dans l'échéancier après le traitement de chaque événement (S : sauvegarde, R : rotation, fin : arrêt demandé par \texttt{run}).
+
+    \medskip
+
+    \begin{center}
+    \begin{tabular}{cll}
+        \toprule
+        horloge & événement traité & échéancier après traitement \\
+        \midrule
+        $0$ & démarrage de S et de R & R : $3{,}00$ \quad S : $4{,}00$ \quad fin : $10$ \\
+        $3{,}00$ & R : début & R : $3{,}25$ \quad S : $4{,}00$ \quad fin : $10$ \\
+        $3{,}25$ & R : fin & S : $4{,}00$ \quad R : $6{,}25$ \quad fin : $10$ \\
+        $4{,}00$ & S : début & S : $4{,}50$ \quad R : $6{,}25$ \quad fin : $10$ \\
+        $4{,}50$ & S : fin & R : $6{,}25$ \quad S : $8{,}50$ \quad fin : $10$ \\
+        $6{,}25$ & R : début & R : $6{,}50$ \quad S : $8{,}50$ \quad fin : $10$ \\
+        \bottomrule
+    \end{tabular}
+    \end{center}
+
+    \medskip
+
+    Chaque processus suspendu sur un délai n'a qu'{\red un seul événement} dans l'échéancier : son prochain réveil. L'échéancier contient ici trois événements à tout instant.
+\end{frame}
+
+\begin{frame}{Générateur d'arrivées}
+    Comment modéliser un flux ouvert de clients, par exemple un processus de Poisson de taux $\lambda$ ?
+
+    \medskip
+
+    Mauvaise idée : créer tous les clients à $t = 0$, chacun avec son délai d'arrivée. L'échéancier contiendrait dès le départ autant d'événements que de clients.
+
+    \medskip
+
+    On écrit plutôt un processus {\blue source}, qui tourne en boucle :
+    \begin{enumerate}
+        \item attendre le temps inter-arrivée suivant, \texttt{@yield timeout(sim, dt)} ;
+        \item lancer un nouveau processus client par \texttt{@process} ;
+        \item recommencer.
+    \end{enumerate}
+
+    \medskip
+
+    À tout instant, seule la {\red prochaine} arrivée est dans l'échéancier : le flux d'entrée occupe une mémoire $\mathcal{O}(1)$.
+
+    \medskip
+
+    C'est l'équivalent de l'événement d'arrivée du chapitre 2, qui planifiait l'arrivée suivante.
+\end{frame}
+
+\begin{frame}[fragile]{La file $M/M/1$ : le client}
+    Reprenons le serveur web à un seul fil d'exécution du chapitre 2. Le serveur est une ressource de capacité 1, \texttt{Resource(sim, 1)} ; les ressources sont étudiées en détail au chapitre 4.
+
 \begin{lstlisting}
-using ConcurrentSim, ResumableFunctions, RandomDataStreams, Distributions
-
-@resumable function client_mm1(sim::Environment, srv::Resource, d_srv::Float64, wq::Vector{Float64})
-    t_arr = now(sim)
-    @yield request(srv)            # Attend son tour en file FIFO
-    push!(wq, now(sim) - t_arr)
-    @yield timeout(sim, d_srv)     # Duree du service
-    @yield release(srv)            # Libere le serveur
+@resumable function client_mm1(sim::Environment, serveur::Resource,
+                               duree_service::Float64, attentes::Vector{Float64})
+    t_arrivee = now(sim)
+    @yield request(serveur)              # Attente en file FIFO si le serveur est occupe
+    push!(attentes, now(sim) - t_arrivee)
+    @yield timeout(sim, duree_service)   # Execution du service
+    @yield release(serveur)              # Liberation du serveur pour le client suivant
 end
+\end{lstlisting}
 
-@resumable function source_mm1(sim::Environment, srv::Resource, lam::Float64, mu::Float64,
-                               wq::Vector{Float64}, flux_arr, flux_srv)
-    while true   # un flux pour les arrivees, un autre pour les services
-        @yield timeout(sim, rand(flux_arr, Exponential(1.0 / lam)))
-        @process client_mm1(sim, srv, rand(flux_srv, Exponential(1.0 / mu)), wq)
+    La vie du client se lit de haut en bas : arriver, attendre le serveur, être servi, partir.
+
+    \medskip
+
+    \begin{itemize}
+        \item \texttt{request(serveur)} est un événement : il reste \texttt{idle} tant que le serveur est occupé.
+        \item L'attente en file est la différence de deux lectures de l'horloge, de part et d'autre du \texttt{@yield}.
+        \item La file d'attente n'apparaît nulle part : c'est la ressource qui la gère.
+    \end{itemize}
+\end{frame}
+
+\begin{frame}[fragile]{La file $M/M/1$ : la source et le lancement}
+\begin{lstlisting}
+@resumable function source_mm1(sim::Environment, serveur::Resource,
+                               lambda::Float64, mu::Float64,
+                               attentes::Vector{Float64}, flux_arr, flux_srv)
+    loi_arr  = Exponential(1.0 / lambda)
+    loi_serv = Exponential(1.0 / mu)
+    while true
+        @yield timeout(sim, rand(flux_arr, loi_arr))
+        @process client_mm1(sim, serveur, rand(flux_srv, loi_serv), attentes)
     end
 end
+
+gen = MRG32k3aGen(seed)
+flux_arr, flux_srv = next_stream!(gen), next_stream!(gen)  # un flux par source d'alea
+sim = Simulation()
+serveur  = Resource(sim, 1)
+attentes = Float64[]
+@process source_mm1(sim, serveur, lambda, mu, attentes, flux_arr, flux_srv)
+run(sim, T_max)
 \end{lstlisting}
+
+    Les arrivées et les services tirent dans deux flux aléatoires distincts de \texttt{RandomDataStreams.jl} (chapitre 5).
 \end{frame}
 
-\section{Synchronisation et algèbre d'événements}
+\begin{frame}{La file $M/M/1$ : bilan}
+    Avec $\lambda = 0{,}8$, $\mu = 1$, un horizon $T_{\max} = 50\,000$ et le germe $42$ :
+    \begin{itemize}
+        \item $39\,798$ clients ont commencé leur service ;
+        \item l'attente moyenne simulée est $\bar{W}_q = 4{,}008$ ;
+        \item la théorie donne $W_q = \dfrac{\rho}{\mu - \lambda} = \dfrac{0{,}8}{0{,}2} = 4$.
+    \end{itemize}
 
-% Slide 8
-\begin{frame}[fragile]{Synchronisation Maître--Ouvrier : attendre un autre \texttt{Process}}
-    Puisque \texttt{Process <: AbstractEvent}, un processus peut faire \texttt{@yield sous\_proc} :
+    \medskip
+
+    Comparaison avec le moteur orienté événements du chapitre 2 :
+
+    \medskip
+
+    \begin{center}
+    \begin{tabular}{lll}
+        \toprule
+         & par événements (chap.\ 2) & par processus \\
+        \midrule
+        unité de description & un type d'événement & la vie d'une entité \\
+        file d'attente & tableau géré à la main & gérée par \texttt{Resource} \\
+        échéancier, horloge & écrits à la main & fournis par \texttt{Simulation} \\
+        longueur du code & une centaine de lignes & une trentaine de lignes \\
+        \bottomrule
+    \end{tabular}
+    \end{center}
+
+    \medskip
+
+    Le modèle est le même ; seule sa description change.
+\end{frame}
+
+% =====================================================================
+\section{Synchronisation}
+% =====================================================================
+
+\begin{frame}{Attendre la fin d'un autre processus}
+    Puisque \texttt{Process} est un sous-type d'\texttt{AbstractEvent}, un processus $P_1$ peut attendre la fin d'un processus $P_2$ :
+    \begin{center}
+        \texttt{p2 = @process sous\_tache(sim, ...)} \qquad puis \qquad \texttt{resultat = @yield p2}
+    \end{center}
+
+    \medskip
+
+    \begin{itemize}
+        \item Lorsque \texttt{sous\_tache} se termine par \texttt{return val}, l'événement \texttt{p2} se réalise avec la valeur \texttt{val}.
+        \item Le processus parent $P_1$ est alors réveillé et reçoit \texttt{val}.
+    \end{itemize}
+
+    \medskip
+
+    C'est le schéma {\blue maître--ouvrier} : le maître délègue une tâche et reprend quand elle est finie.
+
+    \medskip
+
+    Entre \texttt{@process} et \texttt{@yield p2}, le maître peut faire autre chose : lancer d'autres ouvriers, attendre un délai. Les sous-tâches progressent en parallèle dans le temps simulé.
+\end{frame}
+
+\begin{frame}[fragile]{Maître--ouvrier : un déploiement}
 \begin{lstlisting}
 @resumable function tests_integration(sim::Environment, duree::Float64)
     @yield timeout(sim, duree)
-    return :reussis # Valeur finale transmise a la terminaison du Process
+    return :reussis         # valeur transmise a la terminaison du Process
 end
 
 @resumable function deploiement(sim::Environment)
     println("[t = ", now(sim), "] Lancement des tests d'integration...")
     p_tests = @process tests_integration(sim, 12.5)
-    statut = @yield p_tests # Attend la fin complete de p_tests !
+    statut = @yield p_tests # attend la fin complete de p_tests
     println("[t = ", now(sim), "] Tests ", statut, " : mise en production")
 end
 \end{lstlisting}
+
+    Après \texttt{sim = Simulation(); @process deploiement(sim); run(sim)}, on lit :
+
+\begin{lstlisting}
+[t = 0.0] Lancement des tests d'integration...
+[t = 12.5] Tests reussis : mise en production
+\end{lstlisting}
+
+    Le déploiement n'a pas à connaître la durée des tests : il attend l'événement, pas une date.
 \end{frame}
 
-% Slide 9
-\begin{frame}[fragile]{Signaux partagés et barrières : \texttt{Event(sim)} et \texttt{succeed}}
-    Un \texttt{Event(sim)} naît à l'état \texttt{idle}. Plusieurs processus peuvent l'attendre simultanément (\emph{broadcast}) :
+\begin{frame}{Signaux partagés : \texttt{Event}, \texttt{succeed} et \texttt{fail}}
+    Un objet {\blue \texttt{ev = Event(sim)}} est un signal pur : il ne représente ni un délai ni une ressource.
+
+    \medskip
+
+    \begin{itemize}
+        \item Il est créé à l'état \texttt{idle}, et y reste tant que personne ne le déclenche.
+        \item Plusieurs processus peuvent se suspendre dessus par \texttt{@yield ev} : c'est une diffusion (\emph{broadcast}).
+        \item Un autre processus appelle {\blue \texttt{succeed(ev; priority=0, value=v)}} : l'événement est planifié à l'instant courant et réveille tous les processus en attente, qui reçoivent \texttt{v}.
+        \item \texttt{fail(ev, exc)} fait de même, mais lève l'exception \texttt{exc} chez ceux qui attendaient.
+    \end{itemize}
+
+    \medskip
+
+    Usages typiques : une barrière, un signal de démarrage groupé, un accusé de réception.
+
+    \medskip
+
+    Un \texttt{Event} ne se déclenche qu'{\red une seule fois} : appeler \texttt{succeed} sur un événement qui n'est plus \texttt{idle} est une erreur. Pour un signal répété, on crée un nouvel \texttt{Event} à chaque tour.
+\end{frame}
+
+\begin{frame}[fragile]{Une barrière : attendre la base de données}
+    Trois serveurs démarrent, mais ne peuvent accepter de trafic avant la fin d'une migration du schéma de la base de données.
+
 \begin{lstlisting}
 @resumable function serveur_au_demarrage(sim::Environment, id::Int, pret::Event)
-    println("[t = ", now(sim), "] serveur ", id, " attend la base de donnees")
-    version = @yield pret
-    println("[t = ", now(sim), "] serveur ", id, " accepte le trafic (", version, ")")
+    @printf("[t = %4.1f s] serveur %d attend la base de donnees\n", now(sim), id)
+    version = @yield pret                  # valeur transmise par succeed
+    @printf("[t = %4.1f s] serveur %d accepte le trafic (schema %s)\n", now(sim), id, version)
 end
 
 @resumable function migration(sim::Environment, pret::Event)
-    @yield timeout(sim, 12.0)
-    succeed(pret, value = "v42")   # reveille tous les serveurs a t = 12
+    @yield timeout(sim, 12.0)              # duree de la migration du schema
+    succeed(pret, value = "v42")           # reveille tous les serveurs en attente
 end
+
+sim = Simulation()
+pret = Event(sim)
+for i in 1:3
+    @process serveur_au_demarrage(sim, i, pret)
+end
+@process migration(sim, pret)
+run(sim)
 \end{lstlisting}
 \end{frame}
 
-% Slide 10
-\begin{frame}{Algèbre d'événements : opérateurs \texttt{\&} (\texttt{AllOf}) et \texttt{|} (\texttt{AnyOf})}
-    \begin{columns}[T]
-        \begin{column}{0.48\textwidth}
-            \begin{block}{Conjonction : \texttt{e1 \& e2} (\texttt{AllOf})}
-                \begin{itemize}
-                    \item Se réalise à $\max(t_{e_1}, t_{e_2})$, quand \textbf{tous} les événements sont terminés.
-                    \item Cas d'usage : un frontal interroge deux microservices en parallèle et attend les deux réponses (\emph{fan-out}).
-                \end{itemize}
-            \end{block}
-        \end{column}
-        \begin{column}{0.48\textwidth}
-            \begin{alertblock}{Disjonction : \texttt{e1 | e2} (\texttt{AnyOf})}
-                \begin{itemize}
-                    \item Se réalise à $\min(t_{e_1}, t_{e_2})$, dès que \textbf{le premier} événement se produit.
-                    \item Cas d'usage : course entre l'obtention d'un serveur et l'expiration du client ; requête envoyée à deux répliques (\emph{hedged request}).
-                \end{itemize}
-            \end{alertblock}
-        \end{column}
-    \end{columns}
-    \vspace{0.3cm}
+\begin{frame}{Une barrière : la trajectoire}
+    \begin{center}
+    \begin{tikzpicture}[x=0.75cm]
+        \draw[axe] (0,0) -- (14.6,0) node[right, font=\footnotesize] {$t$ (s)};
+        \foreach \x in {0,2,...,14} {
+            \draw (\x,0.08) -- (\x,-0.08) node[below, font=\scriptsize] {\x};
+        }
+        \node[left, font=\footnotesize] at (-0.1,2.6) {migration};
+        \draw[service] (0,2.4) rectangle (12,2.8);
+        \foreach \i/\y in {1/1.8, 2/1.2, 3/0.6} {
+            \node[left, font=\footnotesize] at (-0.1,\y) {serveur \i};
+            \draw[attente] (0,\y-0.2) rectangle (12,\y+0.2);
+            \fill[vertCode] (12,\y) circle (2.5pt);
+        }
+        \draw[dashed, briqueChaine] (12,-0.1) -- (12,3.1) node[above, font=\scriptsize] {\texttt{succeed(pret, value = "v42")}};
+        \node[font=\scriptsize] at (6,1.2) {suspendus sur \texttt{@yield pret}};
+        \node[font=\scriptsize, white] at (6,2.6) {\texttt{@yield timeout(sim, 12.0)}};
+    \end{tikzpicture}
+    \end{center}
+
+    \medskip
+
     \begin{itemize}
-        \item \textbf{Piège :} \texttt{res = @yield (e1 | e2)} renvoie un dictionnaire contenant \emph{tous} les composants, réalisés ou non : \texttt{haskey(res, e1)} est toujours vrai ! On teste l'état : \texttt{state(e1) == ConcurrentSim.idle} $\Rightarrow$ \texttt{e1} pas encore déclenché.
+        \item À $t = 0$, les trois serveurs se suspendent sur le même événement, qui est \texttt{idle}.
+        \item À $t = 12$, la migration appelle \texttt{succeed} : l'événement est planifié à l'instant courant, puis traité.
+        \item Les trois serveurs reprennent à $t = 12$, dans l'ordre où ils s'étaient suspendus (1, 2, 3), et chacun reçoit la valeur \texttt{"v42"}.
     \end{itemize}
 \end{frame}
 
-% Slide 11
-\begin{frame}[fragile]{Fan-out (\texttt{\&}) et requête couverte (\texttt{|})}
-    \begin{columns}[T]
-        \begin{column}{0.56\textwidth}
+\begin{frame}{Algèbre d'événements : \texttt{\&} et \texttt{|}}
+    Deux événements quelconques $e_1$ et $e_2$, réalisés aux dates $t_1$ et $t_2$, se combinent en un nouvel événement.
+
+    \medskip
+
+    \begin{center}
+    \begin{tikzpicture}
+        \node[boite] (a1) at (0, 0.55) {$e_1$ (date $t_1$)};
+        \node[boite] (a2) at (0, -0.55) {$e_2$ (date $t_2$)};
+        \node[porte] (and) at (2.5, 0) {\texttt{\&}};
+        \node[boite, draw=vertCode] (oand) at (5.0, 0) {$\max(t_1, t_2)$};
+        \draw[fleche] (a1) -- (and);
+        \draw[fleche] (a2) -- (and);
+        \draw[fleche] (and) -- (oand);
+        \node[boite] (b1) at (8.0, 0.55) {$e_1$ (date $t_1$)};
+        \node[boite] (b2) at (8.0, -0.55) {$e_2$ (date $t_2$)};
+        \node[porte] (or) at (10.5, 0) {\texttt{|}};
+        \node[boite, draw=vertCode] (oor) at (13.0, 0) {$\min(t_1, t_2)$};
+        \draw[fleche] (b1) -- (or);
+        \draw[fleche] (b2) -- (or);
+        \draw[fleche] (or) -- (oor);
+    \end{tikzpicture}
+    \end{center}
+
+    \medskip
+
+    \begin{itemize}
+        \item {\blue Conjonction} \texttt{e1 \& e2} (type \texttt{AllOf}) : se réalise quand {\red tous} les événements sont réalisés. Un frontal interroge deux microservices en parallèle et attend les deux réponses (\emph{fan-out}).
+        \item {\blue Disjonction} \texttt{e1 | e2} (type \texttt{AnyOf}) : se réalise dès que {\red le premier} se réalise. Attendre une réponse ou l'expiration d'un délai ; envoyer la même requête à deux répliques et garder la première réponse (\emph{requête couverte}).
+    \end{itemize}
+
+    \medskip
+
+    Le résultat est lui-même un \texttt{AbstractEvent} : on l'attend par \texttt{@yield}, on peut le combiner à nouveau.
+\end{frame}
+
+\begin{frame}{Le piège de la valeur renvoyée}
+    Que vaut \texttt{res} après \texttt{res = @yield (e1 | e2)} ?
+
+    \medskip
+
+    C'est un dictionnaire qui contient {\red tous} les événements composants, réalisés ou non, chacun associé à son état et à sa valeur.
+
+    \medskip
+
+    Exemple : \texttt{e1 = timeout(sim, 1.0)} et \texttt{e2 = timeout(sim, 5.0)}. Le processus reprend à $t = 1$, et
+    \begin{center}
+    \begin{tabular}{ll}
+        \toprule
+        expression & valeur \\
+        \midrule
+        \texttt{haskey(res, e1)} & \texttt{true} \\
+        \texttt{haskey(res, e2)} & \texttt{true} \\
+        \texttt{state(e1)} & \texttt{processed} \\
+        \texttt{state(e2)} & \texttt{scheduled} \\
+        \bottomrule
+    \end{tabular}
+    \end{center}
+
+    \medskip
+
+    \texttt{haskey(res, e1)} est donc toujours vrai, et ne dit rien du gagnant de la course.
+
+    \medskip
+
+    Pour savoir ce qui s'est produit, on interroge {\red l'état de l'événement lui-même}, par \texttt{state(e1)}.
+\end{frame}
+
+\begin{frame}[fragile]{Fan-out et requête couverte : le code}
 \begin{lstlisting}
-@resumable function appel_service(sim, latence)
+@resumable function appel_service(sim::Environment, latence::Float64)
     @yield timeout(sim, latence)
     return latence
 end
 
-@resumable function frontal_fan_out(sim, rng, lat, res)
+@resumable function frontal_fan_out(sim::Environment, rng, lat, res::Vector{Float64})
     t0 = now(sim)
     pA = @process appel_service(sim, rand(rng, lat))
     pB = @process appel_service(sim, rand(rng, lat))
-    @yield pA & pB        # les DEUX reponses
-    push!(res, now(sim) - t0)
-end
-
-@resumable function requete_couverte(sim, rng, lat, res)
-    t0 = now(sim)
-    p1 = @process appel_service(sim, rand(rng, lat))
-    p2 = @process appel_service(sim, rand(rng, lat))
-    @yield p1 | p2        # la PREMIERE reponse
+    @yield pA & pB                      # attendre les DEUX reponses
     push!(res, now(sim) - t0)
 end
 \end{lstlisting}
-        \end{column}
-        \begin{column}{0.41\textwidth}
-            \begin{exampleblock}{Latence log-normale (médiane 20 ms)}
-                \footnotesize
-                \begin{tabular}{lcc}
-                     & médiane & p99 \\
-                    \midrule
-                    simple & 20,1 & 81,2 \\
-                    fan-out & 27,9 & 95,1 \\
-                    couverte & 14,4 & 42,9 \\
-                \end{tabular}
-            \end{exampleblock}
-            \begin{itemize}
-                \item Fan-out : le \textbf{maximum} des latences.
-                \item Couverte : le \textbf{minimum}, latence de queue divisée par 2, mais travail doublé.
-                \item Mesurer les centiles, pas seulement la moyenne.
-            \end{itemize}
-        \end{column}
-    \end{columns}
+
+    \texttt{requete\_couverte} est identique, à une ligne près :
+
+\begin{lstlisting}
+    @yield p1 | p2                      # la premiere replique qui repond gagne
+\end{lstlisting}
+
+    Les opérandes sont des \texttt{Process} : on combine ici la fin de deux sous-processus, pas deux délais.
 \end{frame}
 
-\section{Comportements d'impatience : \emph{Balking} et \emph{Reneging}}
+\begin{frame}{Fan-out et requête couverte : ce que dit la théorie}
+    Soient $X_1$ et $X_2$ les latences des deux appels, indépendantes, de même fonction de répartition $F$.
 
-% Slide 12
-\begin{frame}{Comportements réalistes des clients : \emph{Balking} vs \emph{Reneging}}
-    \begin{columns}[T]
-        \begin{column}{0.48\textwidth}
-            \begin{block}{\emph{Balking} (Refus à l'entrée)}
-                \begin{itemize}
-                    \item À l'arrivée, on inspecte la longueur de la file \texttt{length(res.put\_queue)}.
-                    \item Si elle atteint $B_{\max}$, la requête est rejetée immédiatement (contrôle d'admission, HTTP 503).
-                \end{itemize}
-            \end{block}
-        \end{column}
-        \begin{column}{0.48\textwidth}
-            \begin{alertblock}{\emph{Reneging} (Abandon en file)}
-                \begin{itemize}
-                    \item La requête entre en file ; le client a un délai d'expiration $T_{\text{pat}}$.
-                    \item Si le traitement n'a pas commencé à $t_{\text{arr}} + T_{\text{pat}}$, le client abandonne.
-                \end{itemize}
-            \end{alertblock}
-        \end{column}
-    \end{columns}
-    \vspace{0.3cm}
-    \centering
-    \begin{tikzpicture}[
-        node distance=1.4cm,
-        box/.style={rectangle, draw=bleuUni, fill=grisFond, thick, rounded corners=2pt, minimum width=2.4cm, minimum height=0.7cm, align=center, font=\footnotesize},
-        arr/.style={-{Stealth[length=2mm]}, thick}
-    ]
-        \node[box] (arr) {Requêtes $\lambda$};
-        \node[box, right=1.5cm of arr] (q) {File d'attente};
-        \node[box, right=1.5cm of q] (srv) {Serveurs ($c$)};
-        \draw[arr, bleuUni] (arr) -- (q);
-        \draw[arr, bleuUni] (q) -- (srv);
-        \draw[arr, briqueChaine] (arr.south) -- ++(0,-0.55) node[below, font=\scriptsize\bfseries] {Rejet 503 ($L_q \ge B_{\max}$)};
-        \draw[arr, briqueChaine] (q.south) -- ++(0,-0.55) node[below, font=\scriptsize\bfseries] {Expiration ($W_q > T_{\text{pat}}$)};
+    \medskip
+
+    Le fan-out attend la plus lente, la requête couverte la plus rapide :
+    {\red
+    \[
+        \Prob[\max(X_1, X_2) \leq x] = F(x)^2,
+        \qquad
+        \Prob[\min(X_1, X_2) \leq x] = 1 - \bigl(1 - F(x)\bigr)^2 .
+    \]
+    }
+
+    Le quantile d'ordre $p$ est donc celui de $F$ pris à un autre ordre :
+    \[
+        q_p^{\max} = F^{-1}\bigl(\sqrt{p}\bigr),
+        \qquad
+        q_p^{\min} = F^{-1}\bigl(1 - \sqrt{1 - p}\bigr).
+    \]
+
+    \medskip
+
+    Exemple du notebook : latence log-normale de médiane $20$~ms et de paramètre de forme $0{,}6$, c'est-à-dire $X = 20\, e^{0{,}6 Z}$ avec $Z \sim N(0,1)$, d'où $F^{-1}(u) = 20\, e^{0{,}6\, z_u}$, où $z_u$ est le quantile d'ordre $u$ de la loi normale centrée réduite.
+\end{frame}
+
+\begin{frame}{Fan-out et requête couverte : les trois lois}
+    \begin{center}
+    \begin{tikzpicture}
+        \begin{axis}[
+            width=12.5cm, height=6.0cm,
+            xmin=0, xmax=100, ymin=0, ymax=1.02,
+            xlabel={latence $x$ (ms)}, ylabel={$\Prob[\text{latence} \leq x]$},
+            xtick={0,20,...,100}, ytick={0,0.25,0.5,0.75,0.99},
+            yticklabels={0, {0{,}25}, {0{,}5}, {0{,}75}, {0{,}99}},
+            grid=major, grid style={gray!25},
+            legend pos=south east, legend style={font=\footnotesize, draw=none, fill=white, fill opacity=0.9, text opacity=1},
+            legend cell align=left,
+            tick label style={font=\footnotesize}, label style={font=\footnotesize},
+        ]
+            \addplot[very thick, vertCode] coordinates {(0,0) (1,0) (2,0.00012) (3,0.00157) (4,0.0073) (5,0.02075) (6,0.04429) (7,0.07856) (8,0.12271) (9,0.17485) (10,0.23262) (11,0.29361) (12,0.35564) (13,0.4169) (14,0.47597) (15,0.53187) (16,0.58395) (17,0.63185) (18,0.67545) (19,0.71478) (20,0.75) (21,0.78135) (22,0.80912) (23,0.83361) (24,0.85513) (25,0.87399) (26,0.89047) (27,0.90484) (28,0.91736) (29,0.92825) (30,0.9377) (31,0.94591) (32,0.95304) (33,0.95921) (34,0.96456) (35,0.9692) (36,0.97322) (37,0.97671) (38,0.97973) (39,0.98235) (40,0.98463) (41,0.9866) (42,0.98831) (43,0.9898) (44,0.99109) (45,0.99221) (46,0.99319) (47,0.99404) (48,0.99478) (49,0.99542) (50,0.99599) (51,0.99648) (52,0.9969) (53,0.99728) (54,0.99761) (55,0.99789) (56,0.99814) (57,0.99836) (58,0.99856) (59,0.99873) (60,0.99887) (61,0.999) (62,0.99912) (63,0.99922) (64,0.99931) (65,0.99939) (66,0.99946) (67,0.99952) (68,0.99957) (69,0.99962) (70,0.99966) (71,0.9997) (72,0.99973) (73,0.99976) (74,0.99979) (75,0.99981) (76,0.99983) (77,0.99985) (78,0.99986) (79,0.99988) (80,0.99989) (81,0.9999) (82,0.99991) (83,0.99992) (84,0.99993) (85,0.99994) (86,0.99994) (87,0.99995) (88,0.99995) (89,0.99996) (90,0.99996) (91,0.99997) (92,0.99997) (93,0.99997) (94,0.99998) (95,0.99998) (96,0.99998) (97,0.99998) (98,0.99998) (99,0.99999) (100,0.99999)};
+            \addlegendentry{requête couverte : $1 - (1 - F)^2$}
+            \addplot[very thick, black] coordinates {(0,0) (1,0) (2,6e-05) (3,0.00078) (4,0.00365) (5,0.01043) (6,0.02239) (7,0.04008) (8,0.06336) (9,0.09162) (10,0.12399) (11,0.15953) (12,0.19728) (13,0.23639) (14,0.2761) (15,0.3158) (16,0.35498) (17,0.39325) (18,0.4303) (19,0.46594) (20,0.5) (21,0.53241) (22,0.56311) (23,0.59209) (24,0.61939) (25,0.64502) (26,0.66904) (27,0.69152) (28,0.71253) (29,0.73213) (30,0.75041) (31,0.76743) (32,0.78329) (33,0.79804) (34,0.81175) (35,0.82451) (36,0.83637) (37,0.84739) (38,0.85764) (39,0.86716) (40,0.87601) (41,0.88423) (42,0.89188) (43,0.89898) (44,0.90559) (45,0.91174) (46,0.91746) (47,0.92278) (48,0.92773) (49,0.93234) (50,0.93664) (51,0.94064) (52,0.94437) (53,0.94784) (54,0.95108) (55,0.9541) (56,0.95692) (57,0.95955) (58,0.96201) (59,0.96431) (60,0.96645) (61,0.96846) (62,0.97033) (63,0.97208) (64,0.97372) (65,0.97526) (66,0.9767) (67,0.97804) (68,0.97931) (69,0.98049) (70,0.9816) (71,0.98264) (72,0.98361) (73,0.98453) (74,0.98539) (75,0.9862) (76,0.98696) (77,0.98767) (78,0.98834) (79,0.98898) (80,0.98957) (81,0.99013) (82,0.99065) (83,0.99115) (84,0.99162) (85,0.99206) (86,0.99247) (87,0.99286) (88,0.99323) (89,0.99358) (90,0.99391) (91,0.99422) (92,0.99451) (93,0.99479) (94,0.99505) (95,0.9953) (96,0.99553) (97,0.99575) (98,0.99596) (99,0.99616) (100,0.99635)};
+            \addlegendentry{appel simple : $F$}
+            \addplot[very thick, briqueChaine] coordinates {(0,0) (1,0) (2,0) (3,0) (4,1e-05) (5,0.00011) (6,0.0005) (7,0.00161) (8,0.00401) (9,0.00839) (10,0.01537) (11,0.02545) (12,0.03892) (13,0.05588) (14,0.07623) (15,0.09973) (16,0.12601) (17,0.15464) (18,0.18516) (19,0.2171) (20,0.25) (21,0.28346) (22,0.31709) (23,0.35058) (24,0.38364) (25,0.41605) (26,0.44762) (27,0.47821) (28,0.5077) (29,0.53602) (30,0.56311) (31,0.58896) (32,0.61354) (33,0.63686) (34,0.65895) (35,0.67982) (36,0.69951) (37,0.71807) (38,0.73554) (39,0.75196) (40,0.76738) (41,0.78186) (42,0.79544) (43,0.80817) (44,0.8201) (45,0.83127) (46,0.84173) (47,0.85152) (48,0.86069) (49,0.86927) (50,0.87729) (51,0.8848) (52,0.89183) (53,0.8984) (54,0.90455) (55,0.91031) (56,0.9157) (57,0.92074) (58,0.92547) (59,0.92989) (60,0.93403) (61,0.93791) (62,0.94154) (63,0.94495) (64,0.94814) (65,0.95113) (66,0.95394) (67,0.95657) (68,0.95904) (69,0.96136) (70,0.96354) (71,0.96558) (72,0.9675) (73,0.9693) (74,0.971) (75,0.97259) (76,0.97409) (77,0.9755) (78,0.97682) (79,0.97807) (80,0.97925) (81,0.98035) (82,0.9814) (83,0.98238) (84,0.9833) (85,0.98418) (86,0.985) (87,0.98578) (88,0.98651) (89,0.9872) (90,0.98785) (91,0.98847) (92,0.98905) (93,0.9896) (94,0.99012) (95,0.99062) (96,0.99108) (97,0.99152) (98,0.99194) (99,0.99233) (100,0.9927)};
+            \addlegendentry{fan-out : $F^2$}
+        \end{axis}
     \end{tikzpicture}
+    \end{center}
+
+    Les médianes se lisent à la hauteur $0{,}5$, les 99\textsuperscript{es} centiles à la hauteur $0{,}99$ : la requête couverte resserre toute la queue de la loi vers la gauche.
 \end{frame}
 
-% Slide 13
-\begin{frame}[fragile]{Pattern du \emph{Reneging} : \texttt{req | timeout} et l'importance de \texttt{cancel}}
+\begin{frame}{Fan-out et requête couverte : exemple numérique}
+    Calcul des quantiles : $z_{0{,}5} = 0$, $z_{0{,}99} = 2{,}326$ ; pour le maximum, $z_{\sqrt{0{,}5}} = 0{,}545$ et $z_{\sqrt{0{,}99}} = 2{,}575$ ; pour le minimum, $z_{1 - \sqrt{0{,}5}} = -0{,}545$ et $z_{0{,}9} = 1{,}282$.
+
+    \medskip
+
+    Par exemple, pour le fan-out, la médiane vaut $20\, e^{0{,}6 \times 0{,}545} = 27{,}7$~ms.
+
+    \medskip
+
+    \begin{center}
+    \begin{tabular}{lcccc}
+        \toprule
+         & \multicolumn{2}{c}{médiane (ms)} & \multicolumn{2}{c}{99\textsuperscript{e} centile (ms)} \\
+         & théorie & simulation & théorie & simulation \\
+        \midrule
+        appel simple & $20{,}0$ & $20{,}1$ & $80{,}8$ & $81{,}2$ \\
+        fan-out (\texttt{\&}) & $27{,}7$ & $27{,}9$ & $93{,}8$ & $95{,}1$ \\
+        requête couverte (\texttt{|}) & $14{,}4$ & $14{,}4$ & $43{,}2$ & $42{,}9$ \\
+        \bottomrule
+    \end{tabular}
+    \end{center}
+
+    \medskip
+
+    Simulation : $20\,000$ requêtes de chaque type (notebook).
+
+    \medskip
+
+    \begin{itemize}
+        \item La requête couverte divise presque par deux la latence de queue, au prix d'un travail doublé pour les serveurs.
+        \item Pour un service interactif, on mesure les centiles élevés, et pas seulement la moyenne.
+    \end{itemize}
+\end{frame}
+
+% =====================================================================
+\section{Impatience des clients}
+% =====================================================================
+
+\begin{frame}{Des clients qui n'attendent pas indéfiniment}
+    Dans la file $M/M/1$ de tout à l'heure, chaque client attend aussi longtemps qu'il le faut. Un service réel ne se comporte pas ainsi.
+
+    \medskip
+
+    \begin{itemize}
+        \item Un navigateur ou un client HTTP abandonne sa requête après un délai d'expiration (\emph{timeout}).
+        \item Un serveur surchargé préfère rejeter tout de suite une partie des requêtes (contrôle d'admission, réponse HTTP 503) plutôt que de les laisser s'accumuler.
+    \end{itemize}
+
+    \medskip
+
+    Ces deux comportements changent la nature du modèle :
+    \begin{itemize}
+        \item la file ne peut plus croître sans limite, même si $\lambda \geq c\mu$ ;
+        \item une partie du trafic est perdue : la mesure de performance n'est plus seulement l'attente, mais aussi la {\red proportion de requêtes servies}.
+    \end{itemize}
+
+    \medskip
+
+    Les deux se programment en quelques lignes avec les outils de la section précédente.
+\end{frame}
+
+\begin{frame}{\emph{Balking} et \emph{reneging}}
+    \begin{block}{Définition}
+        \begin{itemize}
+            \item {\blue Refus d'entrer} (\emph{balking}) : à son arrivée à l'instant $t$, le client observe la longueur de la file $L_q(t)$. Si $L_q(t) \geq B_{\max}$, il renonce tout de suite, sans formuler de requête.
+            \item {\blue Abandon par impatience} (\emph{reneging}) : le client entre dans la file avec un délai de patience $T_{\text{pat}} \geq 0$, fixe ou aléatoire. Si son service n'a pas débuté à l'instant $t + T_{\text{pat}}$, il quitte définitivement la file.
+        \end{itemize}
+    \end{block}
+
+    \medskip
+
+    Dans un service web :
+    \begin{itemize}
+        \item le \emph{balking} est décidé par le serveur : c'est le contrôle d'admission ;
+        \item $T_{\text{pat}}$ est le délai d'expiration du client.
+    \end{itemize}
+
+    \medskip
+
+    Le \emph{balking} est une décision instantanée, prise à l'arrivée. Le \emph{reneging} est une {\red course} entre deux événements : l'obtention d'un serveur et la fin de la patience.
+\end{frame}
+
+\begin{frame}[fragile]{Le \emph{balking} : un simple test à l'arrivée}
+    Une ressource \texttt{serveurs = Resource(sim, c)} expose deux champs utiles :
+    \begin{itemize}
+        \item \texttt{serveurs.level} : le nombre de serveurs occupés ;
+        \item \texttt{serveurs.put\_queue} : la file des requêtes en attente.
+    \end{itemize}
+
+    \medskip
+
+    Le contrôle d'admission tient en quatre lignes, au début du processus de la requête :
+
+\begin{lstlisting}
+    if length(serveurs.put_queue) >= B_max          # file pleine : rejet immediat
+        st.rejets += 1
+        return
+    end
+\end{lstlisting}
+
+    \begin{itemize}
+        \item Le processus se termine par \texttt{return} sans avoir rien demandé à la ressource.
+        \item Aucun \texttt{@yield} : le rejet ne consomme aucun temps simulé.
+        \item Avec \texttt{B\_max = typemax(Int)}, le test est toujours faux : le contrôle d'admission est désactivé.
+    \end{itemize}
+\end{frame}
+
+\begin{frame}{Le \emph{reneging} : une course entre deux événements}
+    Le client impatient procède en trois temps.
+
+    \medskip
+
+    \begin{enumerate}
+        \item Il émet sa requête et {\red garde l'événement} : \texttt{req = request(serveurs)}.
+        \item Il attend le premier de deux événements :
+        \begin{center}
+            \texttt{@yield req | timeout(sim, patience)}
+        \end{center}
+        \item À son réveil, il regarde l'état de \texttt{req}.
+        \begin{itemize}
+            \item \texttt{state(req) == ConcurrentSim.idle} : la requête attend toujours, c'est la patience qui a expiré. Le client {\red annule} sa requête par \texttt{cancel(serveurs, req)} et s'en va.
+            \item Sinon : un serveur lui a été accordé. Il effectue son service, puis libère le serveur par \texttt{@yield release(serveurs)}.
+        \end{itemize}
+    \end{enumerate}
+
+    \medskip
+
+    On ne peut plus écrire \texttt{@yield request(serveurs)} comme pour la file $M/M/1$ : il faut une variable pour interroger, puis annuler, la requête.
+\end{frame}
+
+\begin{frame}[fragile]{Le \emph{reneging} : le code}
 \begin{lstlisting}
 @resumable function client_impatient(sim::Environment, serveurs::Resource,
                                      patience::Float64, d_service::Float64)
@@ -279,8 +922,7 @@ end
     @yield req | timeout(sim, patience)
 
     if state(req) == ConcurrentSim.idle
-        # Expiration : la requete req est toujours dans serveurs.put_queue !
-        # Il est OBLIGATOIRE de l'annuler avec cancel :
+        # Expiration : la requete req est toujours dans serveurs.put_queue
         cancel(serveurs, req)
     else
         # Serveur obtenu (eventuellement au meme instant que l'expiration)
@@ -289,86 +931,585 @@ end
     end
 end
 \end{lstlisting}
-    \begin{alertblock}{Deux pièges classiques}
-        \footnotesize
-        \begin{itemize}
-            \item Oublier \texttt{cancel(serveurs, req)} : la requête reste en file et un serveur sera plus tard attribué à ce client déjà parti, puis bloqué pour toujours.
-            \item Tester \texttt{processed} au lieu de \texttt{idle} : si le serveur est accordé \emph{au même instant} que l'expiration, la requête peut n'être que \texttt{triggered} ; le client détient le serveur mais serait compté comme abandon.
-        \end{itemize}
-    \end{alertblock}
-\end{frame}
 
-% Slide 14
-\begin{frame}{Le modèle $M/M/c + M$ (Erlang-A) et la stabilité par abandon}
+    Ce motif contient deux pièges classiques, que les deux diapositives suivantes détaillent :
     \begin{itemize}
-        \item Dans une file $M/M/c$ standard sans abandon, le système explose ($L(t) \to \infty$) dès que $\lambda \ge c\mu$.
-        \item Dans une file $M/M/c + M$ (patience exponentielle de taux $\theta > 0$), lorsque la file compte $n_q$ clients en attente, le taux global de départ par abandon vaut $n_q \theta$, qui croît linéairement avec la congestion !
-        \item \textbf{Conséquence :} le système est \textbf{toujours ergodique} quels que soient $\lambda > 0$ et $c\mu > 0$, et vérifie la loi de conservation des flux en régime stationnaire :
-        \[
-            \lambda \bigl(1 - P_{\text{abandon}}\bigr) = c \mu \, \bar{U},
-        \]
-        où $\bar{U} \in [0,1]$ est le taux d'occupation moyen des $c$ serveurs.
+        \item oublier \texttt{cancel} ;
+        \item tester \texttt{processed} au lieu de \texttt{idle}.
     \end{itemize}
 \end{frame}
 
-% Slide 15
-\begin{frame}[fragile]{Mesurer l'utilisation et la file : un intégrateur fait main}
-    \begin{columns}[T]
-        \begin{column}{0.55\textwidth}
+\begin{frame}{Premier piège : oublier \texttt{cancel}}
+    Quand la patience expire, le processus du client reprend, mais la ressource n'en sait rien : la requête \texttt{req} est {\red toujours inscrite} dans \texttt{serveurs.put\_queue}.
+
+    \medskip
+
+    Sans \texttt{cancel(serveurs, req)} :
+    \begin{enumerate}
+        \item le processus du client se termine ;
+        \item plus tard, un serveur se libère et la ressource l'accorde à la requête en tête de file, celle du client parti ;
+        \item personne n'exécutera jamais le \texttt{release} correspondant.
+    \end{enumerate}
+
+    \medskip
+
+    Le serveur est attribué à un {\blue client fantôme}, et reste bloqué jusqu'à la fin de la simulation.
+
+    \medskip
+
+    Aucune erreur n'est signalée. La capacité de la grappe diminue d'une unité à chaque fantôme, et les résultats sont faux.
+\end{frame}
+
+\begin{frame}{Second piège : tester \texttt{processed} au lieu de \texttt{idle}}
+    Que se passe-t-il si le serveur est accordé {\red au même instant} que l'expiration ?
+
+    \medskip
+
+    Exemple, avec un seul serveur : $A$ est servi sur $[0, 4]$ ; $B$ arrive à $t = 1$ avec une patience de $3$. Tout se joue à $t = 4$.
+
+    \medskip
+
+    \begin{enumerate}
+        \item Le délai de service de $A$ est traité : $A$ appelle \texttt{release}.
+        \item Le délai de patience de $B$ est traité : la disjonction est planifiée.
+        \item La libération est traitée : le serveur est accordé à $B$, dont la requête passe à l'état \texttt{scheduled}.
+        \item La disjonction est traitée : $B$ se réveille, et \texttt{state(req)} vaut \texttt{scheduled}.
+    \end{enumerate}
+
+    \medskip
+
+    À son réveil, $B$ détient un serveur, mais sa requête n'est pas encore \texttt{processed}.
+
+    \medskip
+
+    Un test \texttt{state(req) == ConcurrentSim.processed} classerait $B$ parmi les abandons, et le serveur ne serait jamais libéré. Le seul test sûr : la requête est-elle {\red encore en attente} (\texttt{idle}) ?
+\end{frame}
+
+\begin{frame}{Exemple : quatre requêtes, deux serveurs}
+    Deux serveurs, initialement libres ; pas de contrôle d'admission ; horizon $T = 8$. Les durées sont déterministes, pour pouvoir tout calculer à la main.
+
+    \medskip
+
+    \begin{center}
+    \begin{tabular}{cccc}
+        \toprule
+        requête & arrivée & patience & durée de traitement \\
+        \midrule
+        $R_1$ & $0$ & $\infty$ & $4$ \\
+        $R_2$ & $1$ & $\infty$ & $5$ \\
+        $R_3$ & $2$ & $3$ & $2$ \\
+        $R_4$ & $3$ & $2$ & $2$ \\
+        \bottomrule
+    \end{tabular}
+    \end{center}
+
+    \medskip
+
+    Questions :
+    \begin{itemize}
+        \item Quelles requêtes sont servies ? Laquelle expire, et quand ?
+        \item Que se passe-t-il si l'on oublie \texttt{cancel} ?
+        \item Que valent l'utilisation des serveurs et la longueur moyenne de la file sur $[0, 8]$ ? (Section suivante.)
+    \end{itemize}
+\end{frame}
+
+\begin{frame}{Exemple : le déroulement}
+    \begin{center}
+    \begin{tikzpicture}[x=1.3cm]
+        \draw[axe] (0,0) -- (8.6,0) node[right, font=\footnotesize] {$t$};
+        \foreach \x in {0,1,...,8} {
+            \draw (\x,0.08) -- (\x,-0.08) node[below, font=\scriptsize] {\x};
+            \draw[gray!30] (\x,0.1) -- (\x,2.75);
+        }
+        \foreach \i/\y in {1/2.4, 2/1.8, 3/1.2, 4/0.6} {
+            \node[left, font=\footnotesize] at (-0.1,\y) {$R_\i$};
+        }
+        \draw[service] (0,2.2) rectangle (4,2.6);
+        \draw[service] (1,1.6) rectangle (6,2.0);
+        \draw[attente] (2,1.0) rectangle (4,1.4);
+        \draw[service] (4,1.0) rectangle (6,1.4);
+        \draw[attente] (3,0.4) rectangle (5,0.8);
+        \node[font=\bfseries, briqueChaine] at (5,0.6) {$\times$};
+        \node[right, font=\scriptsize, briqueChaine] at (5.1,0.6) {expiration, \texttt{cancel}};
+        \draw[service] (9.4,2.2) rectangle (9.9,2.6);
+        \node[right, font=\scriptsize] at (9.95,2.4) {en traitement};
+        \draw[attente] (9.4,1.6) rectangle (9.9,2.0);
+        \node[right, font=\scriptsize] at (9.95,1.8) {en file};
+    \end{tikzpicture}
+    \end{center}
+
+    \begin{itemize}
+        \item $t = 0$ et $t = 1$ : $R_1$ et $R_2$ trouvent un serveur libre.
+        \item $t = 2$ et $t = 3$ : $R_3$ et $R_4$ entrent en file ; leurs patiences expirent toutes deux à $t = 5$.
+        \item $t = 4$ : $R_1$ libère son serveur, accordé à $R_3$, en tête de file. $R_3$ a attendu $2 < 3$.
+        \item $t = 5$ : la patience de $R_4$ expire ; sa requête est \texttt{idle}, elle est annulée.
+        \item $t = 6$ : $R_2$ et $R_3$ terminent. Trois requêtes servies, une expirée.
+    \end{itemize}
+\end{frame}
+
+\begin{frame}{Exemple : sans \texttt{cancel}}
+    Retirons la ligne \texttt{cancel(serveurs, req)} et relançons le même scénario.
+
+    \medskip
+
+    \begin{center}
+    \begin{tikzpicture}[x=1.3cm]
+        \draw[axe] (0,0) -- (8.6,0) node[right, font=\footnotesize] {$t$};
+        \foreach \x in {0,1,...,8} {
+            \draw (\x,0.08) -- (\x,-0.08) node[below, font=\scriptsize] {\x};
+            \draw[gray!30] (\x,0.1) -- (\x,2.75);
+        }
+        \foreach \i/\y in {1/2.4, 2/1.8, 3/1.2, 4/0.6} {
+            \node[left, font=\footnotesize] at (-0.1,\y) {$R_\i$};
+        }
+        \draw[service] (0,2.2) rectangle (4,2.6);
+        \draw[service] (1,1.6) rectangle (6,2.0);
+        \draw[attente] (2,1.0) rectangle (4,1.4);
+        \draw[service] (4,1.0) rectangle (6,1.4);
+        \draw[attente] (3,0.4) rectangle (5,0.8);
+        \draw[attente] (5,0.4) rectangle (6,0.8);
+        \draw[fill=briqueChaine!60, draw=briqueChaine] (6,0.4) rectangle (8.4,0.8);
+        \node[font=\bfseries, briqueChaine] at (5,0.6) {$\times$};
+        \node[right, font=\scriptsize, briqueChaine] at (8.7,0.6) {serveur détenu par le fantôme};
+    \end{tikzpicture}
+    \end{center}
+
+    \begin{itemize}
+        \item À $t = 5$, le client $R_4$ part, mais sa requête reste en file.
+        \item À $t = 6$, deux serveurs se libèrent : l'un est accordé à la requête fantôme.
+        \item À $t = 8$, \texttt{serveurs.level} vaut $1$ alors que plus aucun client n'est présent. Prolongée jusqu'à $t = 20$, la simulation donne encore \texttt{serveurs.level == 1}.
+    \end{itemize}
+
+    \medskip
+
+    La grappe a perdu la moitié de sa capacité, sans le moindre message d'erreur.
+\end{frame}
+
+% =====================================================================
+\section{Mesurer et valider}
+% =====================================================================
+
+\begin{frame}{Moyennes pondérées par le temps}
+    Le nombre de serveurs occupés et la longueur de la file sont des fonctions {\blue en escalier} du temps : elles ne changent qu'aux instants d'événements $t_0 < t_1 < t_2 < \dots$
+
+    \medskip
+
+    La moyenne d'une telle fonction $X(t)$ sur $[0, T]$ est une intégrale divisée par la durée (chapitre 2) :
+    {\red
+    \[
+        \bar{X}(T) = \frac{1}{T} \int_0^T X(t) \dd t .
+    \]
+    }
+    Comme $X$ est constante sur chaque intervalle $[t_k, t_{k+1})$, l'intégrale est une somme d'aires de rectangles :
+    \[
+        \int_0^T X(t) \dd t = \sum_{k} X(t_k)\, (t_{k+1} - t_k) \; + \; X(t_{\text{dernier}})\, (T - t_{\text{dernier}}) .
+    \]
+
+    \medskip
+
+    Ce n'est {\red pas} la moyenne arithmétique des valeurs observées : un niveau compte en proportion du temps pendant lequel il a duré.
+
+    \medskip
+
+    \texttt{ConcurrentSim.jl} ne calcule pas ces moyennes : nous les accumulons nous-mêmes.
+\end{frame}
+
+\begin{frame}[fragile]{Un intégrateur fait main}
 \begin{lstlisting}
 mutable struct Integrateur
-    t_debut::Float64; t_dernier::Float64
-    niveau::Float64;  aire::Float64
+    t_debut::Float64
+    t_dernier::Float64
+    niveau::Float64
+    aire::Float64
 end
-function maj!(acc::Integrateur, t, nouveau)
-    acc.aire += acc.niveau * (t - acc.t_dernier)
+Integrateur(t0::Float64 = 0.0, x0::Real = 0.0) = Integrateur(t0, t0, Float64(x0), 0.0)
+
+function maj!(acc::Integrateur, t::Float64, nouveau::Real)
+    acc.aire += acc.niveau * (t - acc.t_dernier)   # rectangle sur [t_dernier, t)
     acc.t_dernier = t
-    acc.niveau = nouveau
+    acc.niveau = Float64(nouveau)
     return acc
 end
-moyenne_temporelle(acc, t_fin) =
-    (acc.aire + acc.niveau * (t_fin - acc.t_dernier)) /
-    (t_fin - acc.t_debut)
 
-# a CHAQUE changement d'etat de la ressource :
-maj!(occupation, now(sim), serveurs.level)
-maj!(file, now(sim), length(serveurs.put_queue))
+moyenne_temporelle(acc::Integrateur, t_fin::Float64) =
+    (acc.aire + acc.niveau * (t_fin - acc.t_dernier)) / (t_fin - acc.t_debut)
 \end{lstlisting}
+
+    \texttt{maj!} ferme le rectangle en cours, puis enregistre le nouveau niveau ; \texttt{moyenne\_temporelle} ajoute le dernier rectangle, encore ouvert, jusqu'à \texttt{t\_fin}.
+\end{frame}
+
+\begin{frame}[fragile]{Où appeler \texttt{maj!} ?}
+    Une fonction regroupe les deux mesures du service web :
+
+\begin{lstlisting}
+function noter_etat!(st::StatsWeb, sim::Environment, serveurs::Resource)
+    maj!(st.occupation, now(sim), serveurs.level)
+    maj!(st.file, now(sim), length(serveurs.put_queue))
+end
+\end{lstlisting}
+
+    Il faut l'appeler {\red à chaque endroit où l'état change} :
+    \begin{enumerate}
+        \item à la création d'une requête : elle entre en file, ou obtient un serveur tout de suite ;
+        \item à l'obtention d'un serveur : la file diminue, l'occupation augmente ;
+        \item à l'annulation (\texttt{cancel}) : la file diminue ;
+        \item à la libération (\texttt{release}) : l'occupation diminue.
+    \end{enumerate}
+
+    \medskip
+
+    Un appel superflu est sans effet : il ajoute un rectangle de largeur ou de variation nulle. Un appel {\red oublié} ne provoque aucune erreur, seulement un résultat faux.
+
+    \medskip
+
+    Il faut donc tester l'intégrateur sur un cas dont on connaît la réponse.
+\end{frame}
+
+\begin{frame}{Exemple (suite) : les deux fonctions en escalier}
+    Reprenons les quatre requêtes et les deux serveurs, sur $[0, 8]$.
+
+    \begin{center}
+    \begin{tikzpicture}[x=0.72cm, y=0.62cm]
+        % serveurs occupes
+        \begin{scope}
+            \fill[bleuUni!25] (0,0) rectangle (1,1);
+            \fill[bleuUni!25] (1,0) rectangle (6,2);
+            \draw[axe] (0,0) -- (8.7,0) node[right, font=\scriptsize] {$t$};
+            \draw[axe] (0,0) -- (0,2.9);
+            \node[above, font=\scriptsize] at (3.6,2.85) {serveurs occupés};
+            \foreach \x in {0,1,...,8} { \draw (\x,0.08) -- (\x,-0.08) node[below, font=\tiny] {\x}; }
+            \foreach \y in {1,2} { \draw (0.1,\y) -- (-0.1,\y) node[left, font=\tiny] {\y}; }
+            \draw[very thick, bleuUni] (0,1) -- (1,1) -- (1,2) -- (6,2) -- (6,0) -- (8,0);
+            \node[font=\scriptsize] at (0.5,0.5) {$1$};
+            \node[font=\scriptsize] at (3.5,1) {aire $2 \times 5 = 10$};
+        \end{scope}
+        % file
+        \begin{scope}[xshift=7.6cm]
+            \fill[orange!30] (2,0) rectangle (3,1);
+            \fill[orange!30] (3,0) rectangle (4,2);
+            \fill[orange!30] (4,0) rectangle (5,1);
+            \draw[axe] (0,0) -- (8.7,0) node[right, font=\scriptsize] {$t$};
+            \draw[axe] (0,0) -- (0,2.9);
+            \node[above, font=\scriptsize] at (3.6,2.85) {requêtes en file};
+            \foreach \x in {0,1,...,8} { \draw (\x,0.08) -- (\x,-0.08) node[below, font=\tiny] {\x}; }
+            \foreach \y in {1,2} { \draw (0.1,\y) -- (-0.1,\y) node[left, font=\tiny] {\y}; }
+            \draw[very thick, orange!80!black] (0,0) -- (2,0) -- (2,1) -- (3,1) -- (3,2) -- (4,2) -- (4,1) -- (5,1) -- (5,0) -- (8,0);
+            \node[font=\scriptsize] at (2.5,0.5) {$1$};
+            \node[font=\scriptsize] at (3.5,1) {$2$};
+            \node[font=\scriptsize] at (4.5,0.5) {$1$};
+        \end{scope}
+    \end{tikzpicture}
+    \end{center}
+
+    \begin{itemize}
+        \item Serveurs occupés : aire $1 + 10 = 11$, d'où l'utilisation ${\red U = \dfrac{11}{2 \times 8} = 0{,}6875}$.
+        \item File : aire $1 + 2 + 1 = 4$, d'où la longueur moyenne ${\red L_q = \dfrac{4}{8} = 0{,}5}$.
+        \item Vérification : $11 = 4 + 5 + 2$ est la somme des durées de traitement, et $4 = 2 + 2$ la somme des temps passés en file par $R_3$ et $R_4$.
+    \end{itemize}
+\end{frame}
+
+\begin{frame}{Exemple (suite) : l'intégrateur de la file}
+    Suivons les appels à \texttt{maj!} pour la longueur de la file.
+
+    \medskip
+
+    \begin{center}
+    \begin{tabular}{clccc}
+        \toprule
+        $t$ & cause de l'appel & rectangle ajouté & \texttt{aire} & \texttt{niveau} \\
+        \midrule
+        $0$ & création de $R_1$ & $0 \times 0$ & $0$ & $0$ \\
+        $1$ & création de $R_2$ & $0 \times 1$ & $0$ & $0$ \\
+        $2$ & création de $R_3$ & $0 \times 1$ & $0$ & $1$ \\
+        $3$ & création de $R_4$ & $1 \times 1$ & $1$ & $2$ \\
+        $4$ & libération par $R_1$, serveur obtenu par $R_3$ & $2 \times 1$ & $3$ & $1$ \\
+        $5$ & annulation de $R_4$ & $1 \times 1$ & $4$ & $0$ \\
+        $6$ & libérations par $R_2$ et $R_3$ & $0 \times 1$ & $4$ & $0$ \\
+        \bottomrule
+    \end{tabular}
+    \end{center}
+
+    \medskip
+
+    À la fin, \texttt{moyenne\_temporelle(file, 8.0)} $= \bigl(4 + 0 \times (8 - 6)\bigr) / 8 = 0{,}5$.
+
+    \medskip
+
+    La simulation du scénario avec \texttt{ConcurrentSim.jl} rend exactement $U = 0{,}6875$ et $L_q = 0{,}5$. Si l'on supprime l'appel à $t = 5$, on obtient une aire de $5$ : le test échoue, comme il se doit.
+\end{frame}
+
+\begin{frame}[fragile]{Le service web complet : arrivée et attente}
+\begin{lstlisting}
+@resumable function requete(sim::Environment, serveurs::Resource, st::StatsWeb,
+                            flux::NamedTuple, B_max::Int, patience_moy::Float64,
+                            loi_service::Distribution)
+    t_arr = now(sim)
+    st.arrivees += 1
+    if length(serveurs.put_queue) >= B_max          # file pleine : rejet immediat
+        st.rejets += 1
+        return
+    end
+    req = request(serveurs)
+    noter_etat!(st, sim, serveurs)                   # en file, ou deja servie
+    if isinf(patience_moy)
+        @yield req                                   # client infiniment patient
+    else
+        @yield req | timeout(sim, rand(flux.pat, Exponential(patience_moy)))
+    end
+\end{lstlisting}
+
+    \texttt{st} regroupe les compteurs (arrivées, rejets, expirations, requêtes servies, somme des attentes) et les deux intégrateurs. La patience est exponentielle, tirée dans son propre flux \texttt{flux.pat}.
+\end{frame}
+
+\begin{frame}[fragile]{Le service web complet : issue de l'attente}
+\begin{lstlisting}
+    if state(req) == ConcurrentSim.idle              # expiration avant d'etre servi
+        cancel(serveurs, req)
+        st.expirations += 1
+        noter_etat!(st, sim, serveurs)
+    else
+        st.servies += 1
+        st.somme_attente += now(sim) - t_arr
+        noter_etat!(st, sim, serveurs)
+        @yield timeout(sim, rand(flux.srv, loi_service))
+        @yield release(serveurs)
+        noter_etat!(st, sim, serveurs)
+    end
+end
+\end{lstlisting}
+
+    On retrouve les quatre appels à \texttt{noter\_etat!} : création, annulation, obtention d'un serveur, libération.
+
+    \medskip
+
+    La source est celle de la file $M/M/1$ : elle attend un temps exponentiel de moyenne $1/\lambda$, tiré dans \texttt{flux.arr}, puis lance \texttt{@process requete(...)}.
+
+    \medskip
+
+    La fonction \texttt{simuler\_service\_web} crée les trois flux, la ressource \texttt{Resource(sim, c)}, lance la source, exécute \texttt{run(sim, horizon)} et rend $U$ et $L_q$ (code complet : notes et notebook).
+\end{frame}
+
+\begin{frame}{Tester sur un cas connu : la file $M/M/3$}
+    Sans rejet ni expiration ($B_{\max} = \infty$, $T_{\text{pat}} = \infty$), le modèle est une file $M/M/c$, dont on connaît les mesures stationnaires (formule d'Erlang C, chapitre 10).
+
+    \medskip
+
+    Avec $a = \lambda / \mu$ et $\rho = a / c < 1$ :
+    \[
+        \pi_0 = \Biggl[\, \sum_{n=0}^{c-1} \frac{a^n}{n!} + \frac{a^c}{c!\,(1 - \rho)} \Biggr]^{-1},
+        \qquad
+        {\red L_q = \pi_0\, \frac{a^c\, \rho}{c!\,(1 - \rho)^2}},
+        \qquad
+        W_q = \frac{L_q}{\lambda} .
+    \]
+
+    \medskip
+
+    Pour $\lambda = 2{,}4$, $\mu = 1$, $c = 3$ : $a = 2{,}4$ et $\rho = 0{,}8$.
+    \begin{itemize}
+        \item $\pi_0 = \bigl[\, 1 + 2{,}4 + 2{,}88 + 13{,}824 / (6 \times 0{,}2) \,\bigr]^{-1} = 1 / 17{,}8 = 0{,}0562$ ;
+        \item $L_q = 0{,}0562 \times \dfrac{13{,}824 \times 0{,}8}{6 \times 0{,}04} = 0{,}0562 \times 46{,}08 = 2{,}589$ ;
+        \item $W_q = 2{,}589 / 2{,}4 = 1{,}079$.
+    \end{itemize}
+\end{frame}
+
+\begin{frame}{La file $M/M/3$ : simulation contre théorie}
+    \begin{columns}[c]
+        \begin{column}{0.4\textwidth}
+            Une simulation, horizon $50\,000$ :
+
+            \medskip
+
+            \begin{tabular}{lcc}
+                \toprule
+                 & simulation & théorie \\
+                \midrule
+                $U$ & $0{,}795$ & $0{,}800$ \\
+                $L_q$ & $2{,}50$ & $2{,}59$ \\
+                $W_q$ & $1{,}05$ & $1{,}08$ \\
+                \bottomrule
+            \end{tabular}
+
+            \medskip
+
+            La figure montre $\bar{L}_q(t)$, la moyenne temporelle de la file sur $[0, t]$, au fil de la simulation.
         \end{column}
-        \begin{column}{0.42\textwidth}
-            \begin{alertblock}{Où appeler \texttt{maj!} ?}
-                Création de la requête, obtention d'un serveur, \texttt{cancel}, \texttt{release}. Un oubli ne plante pas : il donne un résultat \textbf{faux}.
-            \end{alertblock}
-            \begin{exampleblock}{Test sur $M/M/3$ ($\lambda = 2{,}4$, $\mu = 1$)}
-                \footnotesize
-                $U = 0{,}795$ (théorie $0{,}8$), $L_q = 2{,}50$ (Erlang C : $2{,}59$).\\
-                Surcharge $\lambda = 3{,}6$, $B_{\max} = 5$, délai moyen 2 :
-                $\lambda P(\text{servie}) = 2{,}649 \approx c\mu U = 2{,}637$.
-            \end{exampleblock}
-            \footnotesize Chapitre 8 : le paquet \texttt{SimCollectors.jl} remplace ce code.
+        \begin{column}{0.58\textwidth}
+            \begin{tikzpicture}
+                \begin{axis}[
+                    width=8.6cm, height=5.6cm,
+                    xmin=0, xmax=50, ymin=2.1, ymax=3.1,
+                    xlabel={$t$ (milliers)}, ylabel={$\bar{L}_q(t)$},
+                    ytick={2.2,2.4,2.6,2.8,3.0},
+                    yticklabels={{2{,}2},{2{,}4},{2{,}6},{2{,}8},{3{,}0}},
+                    grid=major, grid style={gray!25},
+                    tick label style={font=\footnotesize}, label style={font=\footnotesize},
+                    legend pos=north east, legend style={font=\scriptsize, draw=none},
+                    legend cell align=left,
+                ]
+                    \addplot[thick, bleuUni] coordinates {(0.5,2.9816) (1,2.2399) (1.5,2.2435) (2,2.224) (2.5,2.3307) (3,2.7898) (3.5,2.8289) (4,2.8294) (4.5,2.7983) (5,2.7702) (5.5,2.6626) (6,2.6593) (6.5,2.5569) (7,2.5614) (7.5,2.5634) (8,2.5874) (8.5,2.5733) (9,2.6572) (9.5,2.6423) (10,2.6248) (10.5,2.6052) (11,2.6263) (11.5,2.5942) (12,2.6273) (12.5,2.611) (13,2.5776) (13.5,2.5703) (14,2.5683) (14.5,2.5765) (15,2.5736) (15.5,2.5265) (16,2.5021) (16.5,2.4962) (17,2.4959) (17.5,2.4792) (18,2.4657) (18.5,2.4717) (19,2.4745) (19.5,2.4662) (20,2.4876) (20.5,2.4796) (21,2.4835) (21.5,2.4948) (22,2.4929) (22.5,2.4835) (23,2.5405) (23.5,2.5329) (24,2.5251) (24.5,2.4985) (25,2.5197) (25.5,2.5396) (26,2.5475) (26.5,2.5566) (27,2.5739) (27.5,2.5524) (28,2.5399) (28.5,2.516) (29,2.5094) (29.5,2.5503) (30,2.5591) (30.5,2.5449) (31,2.5233) (31.5,2.5107) (32,2.5183) (32.5,2.5474) (33,2.5411) (33.5,2.5274) (34,2.5333) (34.5,2.5229) (35,2.513) (35.5,2.5156) (36,2.5064) (36.5,2.4945) (37,2.4772) (37.5,2.4906) (38,2.4897) (38.5,2.4879) (39,2.4868) (39.5,2.481) (40,2.4772) (40.5,2.4945) (41,2.4813) (41.5,2.4843) (42,2.4928) (42.5,2.4916) (43,2.4828) (43.5,2.4897) (44,2.4821) (44.5,2.4833) (45,2.4729) (45.5,2.4973) (46,2.4936) (46.5,2.4974) (47,2.5041) (47.5,2.4982) (48,2.5017) (48.5,2.4885) (49,2.4896) (49.5,2.4969) (50,2.5034)};
+                    \addlegendentry{simulation}
+                    \addplot[thick, dashed, briqueChaine] coordinates {(0,2.5888) (50,2.5888)};
+                    \addlegendentry{Erlang C : $2{,}589$}
+                \end{axis}
+            \end{tikzpicture}
         \end{column}
     \end{columns}
+
+    \medskip
+
+    Les écarts de quelques pour cent sont l'erreur aléatoire d'une simulation unique : l'estimateur converge lentement. Les chapitres 10 et 11 montrent comment la quantifier par un intervalle de confiance.
 \end{frame}
 
-% Slide 16
-\begin{frame}{Synthèse du chapitre 3 et travaux pratiques}
-    \begin{block}{Points clés à retenir}
-        \begin{itemize}
-            \item \texttt{ConcurrentSim.jl} unifie délais, signaux, processus et requêtes sous le type \texttt{AbstractEvent} (\texttt{idle} $\to$ \texttt{scheduled} $\to$ \texttt{processed}).
-            \item Les opérateurs \texttt{\&} (\texttt{AllOf}) et \texttt{|} (\texttt{AnyOf}) permettent d'exprimer toute logique de synchronisation parallèle ou de course temporelle.
-            \item Toujours appeler \texttt{cancel(res, req)} lorsqu'une requête perd la course dans un \texttt{@yield req | timeout(...)}.
-            \item Une moyenne pondérée par le temps exige une mise à jour à \emph{chaque} changement d'état : la tester sur un cas connu ($M/M/c$).
-        \end{itemize}
-    \end{block}
-    \begin{exampleblock}{Au programme du Notebook Jupyter (\texttt{03\_concurrentsim\_processus.ipynb})}
-        Tâches périodiques, fan-out et requêtes couvertes, barrière de démarrage, service web avec contrôle d'admission et expiration, validation $M/M/3$, protocole avec accusé de réception, modèle d'Erlang-A.
-    \end{exampleblock}
+\begin{frame}{Surcharge : $\lambda = 3{,}6 > c\mu = 3$}
+    \begin{center}
+    \begin{tikzpicture}
+        \begin{axis}[
+            width=13cm, height=5.6cm,
+            xmin=0, xmax=100, ymin=0, ymax=62,
+            xlabel={$t$}, ylabel={requêtes en file},
+            grid=major, grid style={gray!25},
+            tick label style={font=\footnotesize}, label style={font=\footnotesize},
+            legend pos=north west, legend style={font=\scriptsize, draw=none, fill=white, fill opacity=0.9, text opacity=1},
+            legend cell align=left,
+        ]
+            \addplot[const plot, thick, briqueChaine] coordinates {(0,0) (0.25,0) (0.5,0) (0.75,0) (1,1) (1.25,2) (1.5,4) (1.75,3) (2,3) (2.25,3) (2.5,2) (2.75,2) (3,2) (3.25,2) (3.5,2) (3.75,3) (4,3) (4.25,4) (4.5,4) (4.75,4) (5,2) (5.25,1) (5.5,1) (5.75,1) (6,0) (6.25,1) (6.5,1) (6.75,1) (7,3) (7.25,3) (7.5,3) (7.75,6) (8,6) (8.25,5) (8.5,5) (8.75,5) (9,6) (9.25,6) (9.5,5) (9.75,4) (10,3) (10.25,3) (10.5,1) (10.75,1) (11,1) (11.25,2) (11.5,3) (11.75,2) (12,1) (12.25,0) (12.5,0) (12.75,0) (13,0) (13.25,0) (13.5,0) (13.75,0) (14,0) (14.25,0) (14.5,0) (14.75,0) (15,0) (15.25,0) (15.5,0) (15.75,0) (16,0) (16.25,0) (16.5,0) (16.75,0) (17,2) (17.25,4) (17.5,5) (17.75,8) (18,8) (18.25,9) (18.5,12) (18.75,14) (19,13) (19.25,13) (19.5,13) (19.75,14) (20,14) (20.25,15) (20.5,15) (20.75,15) (21,16) (21.25,18) (21.5,16) (21.75,14) (22,15) (22.25,16) (22.5,15) (22.75,16) (23,15) (23.25,16) (23.5,16) (23.75,14) (24,14) (24.25,14) (24.5,14) (24.75,14) (25,12) (25.25,13) (25.5,14) (25.75,15) (26,15) (26.25,16) (26.5,16) (26.75,16) (27,15) (27.25,16) (27.5,16) (27.75,17) (28,19) (28.25,19) (28.5,18) (28.75,20) (29,19) (29.25,22) (29.5,19) (29.75,18) (30,19) (30.25,20) (30.5,18) (30.75,18) (31,18) (31.25,17) (31.5,18) (31.75,17) (32,19) (32.25,19) (32.5,19) (32.75,19) (33,19) (33.25,18) (33.5,18) (33.75,19) (34,20) (34.25,20) (34.5,20) (34.75,20) (35,19) (35.25,20) (35.5,21) (35.75,22) (36,22) (36.25,23) (36.5,23) (36.75,25) (37,23) (37.25,24) (37.5,25) (37.75,23) (38,23) (38.25,23) (38.5,23) (38.75,23) (39,23) (39.25,23) (39.5,22) (39.75,22) (40,24) (40.25,26) (40.5,29) (40.75,29) (41,29) (41.25,30) (41.5,31) (41.75,31) (42,33) (42.25,33) (42.5,35) (42.75,37) (43,36) (43.25,36) (43.5,36) (43.75,35) (44,33) (44.25,32) (44.5,31) (44.75,31) (45,30) (45.25,30) (45.5,32) (45.75,33) (46,32) (46.25,30) (46.5,32) (46.75,34) (47,34) (47.25,34) (47.5,31) (47.75,32) (48,31) (48.25,30) (48.5,29) (48.75,31) (49,30) (49.25,31) (49.5,29) (49.75,29) (50,26) (50.25,27) (50.5,28) (50.75,30) (51,30) (51.25,28) (51.5,28) (51.75,28) (52,28) (52.25,31) (52.5,33) (52.75,33) (53,34) (53.25,31) (53.5,31) (53.75,31) (54,31) (54.25,31) (54.5,31) (54.75,31) (55,30) (55.25,30) (55.5,29) (55.75,30) (56,32) (56.25,33) (56.5,33) (56.75,36) (57,35) (57.25,35) (57.5,36) (57.75,37) (58,35) (58.25,35) (58.5,37) (58.75,39) (59,37) (59.25,36) (59.5,38) (59.75,37) (60,39) (60.25,39) (60.5,39) (60.75,40) (61,43) (61.25,42) (61.5,41) (61.75,38) (62,38) (62.25,38) (62.5,37) (62.75,36) (63,36) (63.25,37) (63.5,37) (63.75,37) (64,36) (64.25,34) (64.5,33) (64.75,33) (65,33) (65.25,32) (65.5,32) (65.75,32) (66,35) (66.25,37) (66.5,37) (66.75,37) (67,38) (67.25,39) (67.5,40) (67.75,39) (68,40) (68.25,39) (68.5,39) (68.75,42) (69,42) (69.25,43) (69.5,43) (69.75,42) (70,41) (70.25,40) (70.5,38) (70.75,38) (71,37) (71.25,36) (71.5,36) (71.75,36) (72,37) (72.25,36) (72.5,38) (72.75,39) (73,39) (73.25,38) (73.5,38) (73.75,39) (74,37) (74.25,36) (74.5,38) (74.75,37) (75,37) (75.25,36) (75.5,39) (75.75,39) (76,40) (76.25,40) (76.5,39) (76.75,41) (77,39) (77.25,39) (77.5,40) (77.75,42) (78,43) (78.25,45) (78.5,46) (78.75,46) (79,46) (79.25,46) (79.5,46) (79.75,44) (80,44) (80.25,44) (80.5,45) (80.75,46) (81,47) (81.25,47) (81.5,46) (81.75,45) (82,47) (82.25,45) (82.5,41) (82.75,41) (83,40) (83.25,41) (83.5,41) (83.75,41) (84,42) (84.25,42) (84.5,42) (84.75,44) (85,44) (85.25,47) (85.5,48) (85.75,49) (86,51) (86.25,50) (86.5,50) (86.75,48) (87,45) (87.25,42) (87.5,42) (87.75,42) (88,40) (88.25,39) (88.5,36) (88.75,35) (89,36) (89.25,38) (89.5,38) (89.75,37) (90,37) (90.25,35) (90.5,36) (90.75,35) (91,34) (91.25,34) (91.5,34) (91.75,35) (92,34) (92.25,32) (92.5,32) (92.75,33) (93,33) (93.25,33) (93.5,32) (93.75,30) (94,30) (94.25,31) (94.5,31) (94.75,31) (95,31) (95.25,31) (95.5,33) (95.75,34) (96,37) (96.25,39) (96.5,38) (96.75,38) (97,39) (97.25,39) (97.5,38) (97.75,38) (98,38) (98.25,39) (98.5,38) (98.75,38) (99,38) (99.25,38) (99.5,37) (99.75,37) (100,36)};
+            \addlegendentry{sans protection}
+            \addplot[const plot, thick, bleuUni] coordinates {(0,0) (0.25,0) (0.5,0) (0.75,0) (1,1) (1.25,2) (1.5,4) (1.75,3) (2,3) (2.25,3) (2.5,2) (2.75,2) (3,1) (3.25,1) (3.5,1) (3.75,2) (4,2) (4.25,2) (4.5,2) (4.75,2) (5,0) (5.25,0) (5.5,0) (5.75,0) (6,0) (6.25,0) (6.5,0) (6.75,0) (7,3) (7.25,2) (7.5,3) (7.75,4) (8,3) (8.25,4) (8.5,4) (8.75,3) (9,4) (9.25,3) (9.5,3) (9.75,2) (10,1) (10.25,1) (10.5,1) (10.75,0) (11,0) (11.25,0) (11.5,0) (11.75,1) (12,2) (12.25,0) (12.5,0) (12.75,0) (13,0) (13.25,0) (13.5,0) (13.75,0) (14,0) (14.25,0) (14.5,0) (14.75,0) (15,0) (15.25,0) (15.5,0) (15.75,0) (16,0) (16.25,0) (16.5,0) (16.75,2) (17,2) (17.25,2) (17.5,1) (17.75,2) (18,2) (18.25,3) (18.5,5) (18.75,5) (19,3) (19.25,3) (19.5,3) (19.75,4) (20,5) (20.25,4) (20.5,4) (20.75,3) (21,2) (21.25,4) (21.5,3) (21.75,2) (22,3) (22.25,4) (22.5,2) (22.75,1) (23,1) (23.25,1) (23.5,0) (23.75,0) (24,0) (24.25,0) (24.5,1) (24.75,0) (25,0) (25.25,0) (25.5,0) (25.75,1) (26,0) (26.25,0) (26.5,0) (26.75,0) (27,0) (27.25,0) (27.5,0) (27.75,1) (28,4) (28.25,4) (28.5,4) (28.75,2) (29,0) (29.25,4) (29.5,5) (29.75,4) (30,2) (30.25,3) (30.5,2) (30.75,0) (31,0) (31.25,0) (31.5,0) (31.75,0) (32,0) (32.25,0) (32.5,0) (32.75,0) (33,0) (33.25,0) (33.5,0) (33.75,0) (34,1) (34.25,2) (34.5,1) (34.75,0) (35,0) (35.25,0) (35.5,0) (35.75,0) (36,0) (36.25,1) (36.5,1) (36.75,2) (37,2) (37.25,2) (37.5,3) (37.75,2) (38,2) (38.25,3) (38.5,2) (38.75,3) (39,3) (39.25,2) (39.5,2) (39.75,3) (40,2) (40.25,4) (40.5,4) (40.75,4) (41,2) (41.25,1) (41.5,2) (41.75,0) (42,2) (42.25,2) (42.5,3) (42.75,4) (43,4) (43.25,3) (43.5,3) (43.75,1) (44,1) (44.25,0) (44.5,0) (44.75,0) (45,0) (45.25,0) (45.5,1) (45.75,2) (46,2) (46.25,2) (46.5,2) (46.75,3) (47,4) (47.25,3) (47.5,2) (47.75,3) (48,2) (48.25,0) (48.5,0) (48.75,1) (49,0) (49.25,0) (49.5,0) (49.75,0) (50,0) (50.25,0) (50.5,1) (50.75,3) (51,2) (51.25,2) (51.5,2) (51.75,2) (52,1) (52.25,4) (52.5,5) (52.75,3) (53,3) (53.25,2) (53.5,0) (53.75,2) (54,2) (54.25,2) (54.5,0) (54.75,0) (55,0) (55.25,0) (55.5,0) (55.75,0) (56,0) (56.25,1) (56.5,1) (56.75,3) (57,0) (57.25,1) (57.5,1) (57.75,2) (58,1) (58.25,0) (58.5,2) (58.75,2) (59,0) (59.25,0) (59.5,0) (59.75,0) (60,1) (60.25,0) (60.5,0) (60.75,0) (61,3) (61.25,2) (61.5,2) (61.75,2) (62,2) (62.25,1) (62.5,1) (62.75,0) (63,0) (63.25,0) (63.5,0) (63.75,0) (64,0) (64.25,0) (64.5,0) (64.75,0) (65,0) (65.25,0) (65.5,0) (65.75,0) (66,1) (66.25,2) (66.5,1) (66.75,2) (67,0) (67.25,1) (67.5,2) (67.75,1) (68,1) (68.25,0) (68.5,0) (68.75,3) (69,2) (69.25,2) (69.5,1) (69.75,3) (70,3) (70.25,2) (70.5,2) (70.75,0) (71,0) (71.25,0) (71.5,0) (71.75,0) (72,0) (72.25,0) (72.5,2) (72.75,2) (73,2) (73.25,1) (73.5,2) (73.75,3) (74,4) (74.25,5) (74.5,5) (74.75,3) (75,4) (75.25,2) (75.5,3) (75.75,3) (76,2) (76.25,1) (76.5,2) (76.75,4) (77,3) (77.25,2) (77.5,1) (77.75,2) (78,1) (78.25,2) (78.5,2) (78.75,1) (79,2) (79.25,2) (79.5,2) (79.75,0) (80,0) (80.25,0) (80.5,1) (80.75,2) (81,2) (81.25,3) (81.5,1) (81.75,0) (82,1) (82.25,0) (82.5,0) (82.75,0) (83,0) (83.25,0) (83.5,0) (83.75,0) (84,0) (84.25,1) (84.5,1) (84.75,3) (85,1) (85.25,4) (85.5,2) (85.75,3) (86,4) (86.25,4) (86.5,4) (86.75,4) (87,2) (87.25,1) (87.5,1) (87.75,0) (88,1) (88.25,0) (88.5,0) (88.75,0) (89,0) (89.25,1) (89.5,0) (89.75,0) (90,0) (90.25,0) (90.5,0) (90.75,0) (91,0) (91.25,0) (91.5,0) (91.75,0) (92,0) (92.25,0) (92.5,0) (92.75,0) (93,0) (93.25,0) (93.5,0) (93.75,0) (94,0) (94.25,1) (94.5,2) (94.75,1) (95,1) (95.25,1) (95.5,3) (95.75,3) (96,5) (96.25,4) (96.5,3) (96.75,4) (97,4) (97.25,4) (97.5,1) (97.75,1) (98,0) (98.25,0) (98.5,0) (98.75,0) (99,0) (99.25,0) (99.5,0) (99.75,0) (100,0)};
+            \addlegendentry{$B_{\max} = 5$, patience moyenne $2$}
+            \addplot[dashed, gray, domain=0:100, samples=2] {0.6*x};
+            \addlegendentry{pente $\lambda - c\mu = 0{,}6$}
+        \end{axis}
+    \end{tikzpicture}
+    \end{center}
+
+    Longueur de la file relevée toutes les $0{,}25$ unités de temps, pour une trajectoire simulée de chaque système. Sans protection, la file croît en moyenne au rythme $\lambda - c\mu$ ; avec contrôle d'admission, elle ne dépasse jamais $B_{\max} = 5$.
 \end{frame}
 
+\begin{frame}{Surcharge : résultats et bilan de flux}
+    Avec un délai d'expiration moyen de $2$ et un contrôle d'admission à $B_{\max} = 5$, sur un horizon de $50\,000$ ($179\,410$ arrivées) :
+
+    \medskip
+
+    \begin{center}
+    \begin{tabular}{lc}
+        \toprule
+        requêtes servies & $73{,}6\,\%$ \\
+        requêtes rejetées (HTTP 503) & $5{,}7\,\%$ \\
+        requêtes expirées & $20{,}8\,\%$ \\
+        utilisation $U$ & $0{,}879$ \\
+        \bottomrule
+    \end{tabular}
+    \end{center}
+
+    \medskip
+
+    Comment vérifier un modèle pour lequel on n'a pas de formule ? Par un {\blue bilan de flux} : en régime stationnaire, ce qui entre en service doit en sortir.
+    {\red
+    \[
+        \lambda\, \Prob[\text{servie}] = c\, \mu\, U .
+    \]
+    }
+    Ici : $3{,}6 \times 0{,}7357 = 2{,}649$ d'un côté, $3 \times 1 \times 0{,}8789 = 2{,}637$ de l'autre.
+
+    \medskip
+
+    Les deux membres sont estimés par des compteurs différents (les requêtes servies, l'intégrateur d'occupation) : leur accord, à l'erreur aléatoire près, est un test de cohérence du modèle.
+\end{frame}
+
+\begin{frame}{À retenir}
+    \begin{itemize}
+        \item \texttt{ConcurrentSim.jl} unifie délais, signaux, processus et requêtes sous le type \texttt{AbstractEvent}, dont l'état suit le cycle \texttt{idle} $\to$ \texttt{scheduled} $\to$ \texttt{processed}.
+        \item L'échéancier ordonne les événements par date, puis par priorité décroissante, puis par ordre de planification.
+        \item \texttt{@yield ev} suspend un processus jusqu'à la réalisation de \texttt{ev} ; un processus est lui-même un événement que l'on peut attendre.
+        \item \texttt{\&} attend tous les événements, \texttt{|} le premier ; on teste ensuite l'{\red état} des événements, jamais le dictionnaire renvoyé.
+        \item \emph{Reneging} : \texttt{@yield req | timeout(...)}, puis \texttt{cancel(res, req)} si \texttt{req} est encore \texttt{idle}.
+        \item Une moyenne pondérée par le temps exige une mise à jour à {\red chaque} changement d'état.
+        \item On teste toujours le modèle sur un cas connu (scénario déterministe, $M/M/c$) et par un bilan de flux, avant de l'utiliser.
+    \end{itemize}
+
+    \medskip
+
+    Chapitre 4 : ressources, conteneurs, magasins et interruptions.
+\end{frame}
+
+\begin{frame}{Pour aller plus loin}
+    Dans le cours :
+    \begin{itemize}
+        \item notes de cours, chapitre 3, et ses exercices : protocole avec accusé de réception et retransmission, modèle d'Erlang-A, requête couverte différée, test de l'intégrateur ;
+        \item notebook \texttt{03\_concurrentsim\_processus.ipynb} : tous les exemples de la séance, exécutables.
+    \end{itemize}
+
+    \medskip
+
+    Références :
+    \begin{itemize}
+        \item J.~Dean et L.~A.~Barroso, \emph{The Tail at Scale}, Communications of the ACM, 2013 : les requêtes couvertes dans les grands services web.
+        \item O.~Garnett, A.~Mandelbaum et M.~Reiman, \emph{Designing a Call Center with Impatient Customers}, Manufacturing \& Service Operations Management, 2002 : le modèle d'Erlang-A.
+        \item A.~M.~Law, \emph{Simulation Modeling and Analysis}, 5\textsuperscript{e} édition, McGraw-Hill, 2015 : l'approche par processus.
+        \item Documentation des paquets \texttt{ConcurrentSim.jl} et \texttt{ResumableFunctions.jl}.
+    \end{itemize}
+\end{frame}
+
+% =====================================================================
 \appendix
 \section{Matériel supplémentaire}
+% =====================================================================
 
-% Slide 6
+\begin{frame}
+    \suppframetitle{Erlang-A : pourquoi l'abandon stabilise la file}
+    Le modèle $M/M/c + M$, dit d'{\blue Erlang-A} (pour \emph{abandonment}) : $c$ serveurs de taux $\mu$, arrivées de Poisson de taux $\lambda$, patiences exponentielles de taux $\theta$ (moyenne $1/\theta$), sans contrôle d'admission.
+
+    \medskip
+
+    \begin{itemize}
+        \item Sans abandon, une file $M/M/c$ croît sans limite dès que $\lambda \geq c\mu$.
+        \item Avec abandon, lorsque $n_q$ requêtes attendent, le taux total d'expiration vaut $n_q\, \theta$ : il croît avec la congestion.
+        \item Dès que $n_q\, \theta > \lambda - c\mu$, la file tend à diminuer : le système reste stable pour tous $\lambda > 0$ et $\theta > 0$.
+    \end{itemize}
+
+    \medskip
+
+    Le bilan de flux s'écrit, en régime stationnaire,
+    \[
+        \lambda\, \bigl(1 - P_{\text{exp}}\bigr) = c\, \mu\, \bar{U},
+    \]
+    où $P_{\text{exp}}$ est la proportion de requêtes expirées et $\bar{U} \in [0, 1]$ l'utilisation moyenne des serveurs.
+
+    \medskip
+
+    En forte surcharge, $\bar{U}$ approche $1$, donc $P_{\text{exp}}$ approche $1 - c\mu / \lambda$.
+\end{frame}
+
+\begin{frame}
+    \suppframetitle{Erlang-A : sensibilité au délai d'expiration}
+    $\lambda = 12$, $\mu = 3$, $c = 3$, donc $\lambda / (c\mu) = 4/3$ ; horizon $10\,000$ (exercice corrigé du notebook).
+
+    \medskip
+
+    \begin{center}
+    \begin{tabular}{ccccc}
+        \toprule
+        $1/\theta$ & $P_{\text{exp}}$ & $\lambda\,(1 - P_{\text{exp}})$ & $c\mu\bar{U}$ & attente moyenne des servies \\
+        \midrule
+        $0{,}5$ & $0{,}315$ & $8{,}22$ & $8{,}16$ & $0{,}155$ \\
+        $1$ & $0{,}287$ & $8{,}56$ & $8{,}49$ & $0{,}297$ \\
+        $2$ & $0{,}264$ & $8{,}83$ & $8{,}75$ & $0{,}571$ \\
+        $5$ & $0{,}248$ & $9{,}02$ & $8{,}95$ & $1{,}382$ \\
+        $10$ & $0{,}245$ & $9{,}06$ & $8{,}99$ & $2{,}753$ \\
+        \bottomrule
+    \end{tabular}
+    \end{center}
+
+    \medskip
+
+    \begin{itemize}
+        \item Quand les clients sont plus patients, la proportion d'expirations tend vers $1 - c\mu / \lambda = 0{,}25$ : les serveurs ne peuvent pas traiter plus de $c\mu = 9$ requêtes par unité de temps.
+        \item L'attente des requêtes servies, elle, croît à peu près en proportion de la patience.
+        \item Le bilan de flux est vérifié à moins de $1\,\%$ près sur chaque ligne.
+    \end{itemize}
+\end{frame}
+
 \begin{frame}[fragile]
     \suppframetitle{Un feu de circulation}
 \begin{lstlisting}
@@ -386,32 +1527,15 @@ using ConcurrentSim, ResumableFunctions
 end
 
 sim = Simulation()
-p = @process cycle_feux(sim) # Instancie et planifie le demarrage a t = 0.0
-run(sim, 120.0)              # Execute la simulation jusqu'a T = 120.0
+p = @process cycle_feux(sim) # instancie et planifie le demarrage a t = 0.0
+run(sim, 120.0)              # execute la simulation jusqu'a T = 120.0
 \end{lstlisting}
+
+    Un cycle dure $30 + 5 + 25 = 60$ : le feu passe au vert à $t = 0$ et à $t = 60$.
 \end{frame}
 
-% Slide 9
 \begin{frame}[fragile]
-    \suppframetitle{Barrière : départ d'une course}
-    Un \texttt{Event(sim)} naît à l'état \texttt{idle}. Plusieurs processus peuvent l'attendre simultanément (\emph{broadcast}) :
-\begin{lstlisting}
-@resumable function coureur(sim::Environment, dossard::Int, coup_envoi::Event)
-    println("[t = ", now(sim), "] Coureur ", dossard, " dans les starting-blocks.")
-    signal = @yield coup_envoi
-    println("[t = ", now(sim), "] Coureur ", dossard, " s'elance (", signal, ") !")
-end
-
-@resumable function starter(sim::Environment, coup_envoi::Event)
-    @yield timeout(sim, 3.0)
-    succeed(coup_envoi, value="PAN !") # Reveille tous les coureurs a t = 3.0
-end
-\end{lstlisting}
-\end{frame}
-
-% Slide 11
-\begin{frame}[fragile]
-    \suppframetitle{Conjonction \texttt{\&} : poste d'assemblage parallèle}
+    \suppframetitle{Conjonction \texttt{\&} : un poste d'assemblage}
 \begin{lstlisting}
 @resumable function fabriquer_composant(sim::Environment, duree::Float64)
     @yield timeout(sim, duree)
@@ -422,22 +1546,41 @@ end
     pA = @process fabriquer_composant(sim, dA)
     pB = @process fabriquer_composant(sim, dB)
 
-    # Attend que les deux sous-processus pA ET pB soient termines :
-    @yield pA & pB
-
-    # Assemblage final de 1.5 minute :
-    @yield timeout(sim, 1.5)
-    println("Commande livree en ", now(sim) - t0, " min (attendu : ", max(dA, dB) + 1.5, ")")
+    @yield pA & pB               # les deux sous-ensembles sont prets
+    @yield timeout(sim, 1.5)     # assemblage final de 1.5 minute
+    println("Commande livree en ", now(sim) - t0, " min")
 end
 \end{lstlisting}
+
+    Le temps de cycle vaut $\max(d_A, d_B) + 1{,}5$ : avec $d_A = 6{,}2$ et $d_B = 4{,}5$ (notebook, section S2), la commande est livrée en $7{,}7$ minutes.
 \end{frame}
 
 \begin{frame}
     \suppframetitle{Le même modèle : un centre d'appels}
-    \begin{itemize}
-        \item Agents = serveurs ; patience des appelants = délai d'expiration ; seuil de \emph{balking} = contrôle d'admission.
-        \item Code complet : listing du matériel supplémentaire du chapitre 3 des notes et section S3 du notebook.
-    \end{itemize}
+    Le service web est structurellement identique à un centre d'appels.
+
+    \medskip
+
+    \begin{center}
+    \begin{tabular}{ll}
+        \toprule
+        service web & centre d'appels \\
+        \midrule
+        serveurs de la grappe & agents (téléconseillers) \\
+        délai d'expiration du client & patience de l'appelant \\
+        contrôle d'admission, seuil $B_{\max}$ & seuil de \emph{balking} \\
+        requête rejetée (HTTP 503) & appelant qui renonce à attendre \\
+        \bottomrule
+    \end{tabular}
+    \end{center}
+
+    \medskip
+
+    Les notes en donnent une implémentation avec trois agents, $\lambda = 2{,}5$ appels par minute, une durée moyenne d'appel de $1{,}5$ minute, une patience moyenne de $2$ minutes et un seuil de \emph{balking} de $6$ appelants en attente.
+
+    \medskip
+
+    Code complet : matériel supplémentaire du chapitre 3 des notes, et section S3 du notebook.
 \end{frame}
 
 \end{document}

@@ -1,7 +1,21 @@
-\documentclass[usepdftitle=false,aspectratio=169,10pt]{beamer}
+\documentclass[usepdftitle=false,aspectratio=169,compress]{beamer}
 \input{preamble_beamer.tex}
 
 \subtitle{Chapitre 8 : Architecture logicielle et performance d'un simulateur en Julia}
+
+% Styles TikZ propres à cette présentation
+\tikzset{
+    couche/.style={rectangle, rounded corners=3pt, draw=bleuUni, thick, fill=grisFond,
+                   minimum width=11.6cm, minimum height=1.0cm, align=center, font=\footnotesize},
+    boite/.style={rectangle, rounded corners=2pt, draw=bleuUni, thick, fill=grisFond,
+                  align=center, font=\footnotesize, inner sep=4pt},
+    etat/.style={circle, draw=bleuUni, thick, fill=grisFond, minimum size=0.95cm,
+                 font=\footnotesize, inner sep=1pt},
+    fleche/.style={->, >=Stealth, thick}
+}
+
+% Colonnes à la largeur naturelle de Latin Modern Mono (0,525 em) plutôt que 0,6 em
+\lstset{basewidth=0.53em}
 
 \begin{document}
 
@@ -9,128 +23,517 @@
     \titlepage
 \end{frame}
 
+\begin{frame}{Objectifs de la séance}
+    Les chapitres 1 à 7 ont fourni les briques d'un simulateur : processus et ressources de \texttt{ConcurrentSim.jl}, flux aléatoires, lois non uniformes, modélisation des entrées.
+
+    \medskip
+    Passer d'un script de cinquante lignes à un simulateur que l'on peut tester, faire évoluer, paralléliser et reproduire est un problème de {\blue génie logiciel}.
+
+    \medskip
+    À la fin de la séance, vous saurez :
+    \begin{itemize}
+        \item organiser un simulateur en quatre couches découplées ;
+        \item collecter des statistiques à temps discret et à temps continu, d'abord avec votre propre collecteur, puis avec \texttt{SimCollectors.jl} ;
+        \item mesurer la performance d'un code Julia et corriger les instabilités de type ;
+        \item rendre une campagne de simulation reproductible, même en parallèle.
+    \end{itemize}
+\end{frame}
+
 \begin{frame}{Plan de la séance}
     \tableofcontents
 \end{frame}
 
 %==============================================================================
-\section{Du script au simulateur}
+\section[Du script au simulateur]{Du script au simulateur}
 %==============================================================================
 
-\begin{frame}{Du script de 30 lignes au simulateur maintenable}
-    Une file M/M/1 tient en 30 lignes. Un service web avec plusieurs classes de requêtes, des délais d'expiration, des priorités et de la maintenance, non.
-    \vspace{0.2cm}
-    \begin{columns}[T]
-        \begin{column}{0.48\textwidth}
-            \begin{alertblock}{Les symptômes du code « spaghetti »}
-                \begin{enumerate}
-                    \item paramètres codés en dur dans les \texttt{@resumable} ;
-                    \item variables globales mutables ;
-                    \item statistiques dans de grands vecteurs ;
-                    \item impossible de tester une partie seule ;
-                    \item impossible de lancer $R$ réplications en parallèle.
-                \end{enumerate}
-            \end{alertblock}
-        \end{column}
-        \begin{column}{0.48\textwidth}
-            \begin{exampleblock}{Les exigences}
-                \begin{enumerate}
-                    \item \textbf{modularité} : une responsabilité par couche ;
-                    \item \textbf{testabilité} : chaque couche se teste seule (chapitre 10) ;
-                    \item \textbf{performance} : types concrets, zéro allocation dans la boucle d'événements ;
-                    \item \textbf{reproductibilité} : même code + même germe $\Rightarrow$ mêmes chiffres.
-                \end{enumerate}
-            \end{exampleblock}
-        \end{column}
-    \end{columns}
+\begin{frame}[fragile]{Un script qui fonctionne... pour l'instant}
+    Une file à un serveur tient en quelques lignes. Voici comment on l'écrit souvent la première fois.
+
+\begin{lstlisting}
+attentes = []                                      # globale, de type Vector{Any}
+taux_service = 0.05                                # globale non constante
+
+@resumable function client(sim, serveurs)          # arguments non typés
+    arrivee = now(sim)
+    @yield request(serveurs)
+    push!(attentes, now(sim) - arrivee)            # un grand vecteur d'observations
+    @yield timeout(sim, randexp() / taux_service)  # générateur global implicite
+    @yield release(serveurs)
+    println("fin du client à ", now(sim))          # affichage dans le modèle
+end
+\end{lstlisting}
+
+    \medskip
+    Le résultat est correct. Mais que se passe-t-il si l'on ajoute des classes de requêtes, des priorités, des délais d'expiration, cent réplications en parallèle ?
+\end{frame}
+
+\begin{frame}{Quatre façons de se dégrader}
+    Un simulateur orchestre des milliers de coroutines qui interagissent autour de ressources partagées. Sans discipline, le code se dégrade de quatre façons.
+
+    \medskip
+    {\blue 1. Couplage fort.} Paramètres, appels aux générateurs, règles métier et compteurs sont entremêlés dans des boucles \texttt{while true} et des variables globales.
+
+    Ajouter une classe de requêtes oblige alors à tout réécrire.
+
+    \medskip
+    {\blue 2. Code non testable.} Une fonction qui lit ses paramètres dans des globales et affiche ses résultats ne peut pas être testée automatiquement (chapitre 10).
+
+    Elle ne peut pas non plus être appelée sur une grille de paramètres (chapitres 14 et 15).
+\end{frame}
+
+\begin{frame}
+    \frametitle{Quatre façons de se dégrader (suite)}
+    {\blue 3. Performance effondrée.} Un code Julia bien typé s'exécute à la vitesse du C.
+
+    Un seul champ de type abstrait, ou une seule variable globale lue à chaque événement, force la résolution dynamique des méthodes et des allocations sur le tas.
+
+    Le simulateur ralentit d'un ordre de grandeur ou plus.
+
+    \medskip
+    {\blue 4. Résultats non reproductibles.} Un résultat qu'on ne peut pas regénérer à l'identique six mois plus tard, sur une autre machine, à partir du code et du germe, n'a pas de valeur.
+
+    \medskip
+    Le script de la diapositive précédente présente les quatre défauts.
+\end{frame}
+
+\begin{frame}{Ce que l'on exige d'un simulateur}
+    À chaque défaut répond une exigence.
+
+    \medskip
+    \begin{itemize}
+        \item {\blue Modularité} : une responsabilité par composant ; on change le scénario sans toucher à la dynamique.
+        \item {\blue Testabilité} : chaque composant se teste seul ; une réplication est une fonction de ses arguments, sans effet de bord.
+        \item {\blue Performance} : des types concrets partout, aucune allocation dans le traitement d'un événement.
+        \item {\blue Reproductibilité} : même code, mêmes versions, même germe : mêmes chiffres, quel que soit le nombre de fils d'exécution.
+    \end{itemize}
+
+    \medskip
+    Les quatre sections suivantes traitent ces exigences ; la dernière assemble le tout.
+\end{frame}
+
+\begin{frame}{Le fil rouge : un service web multi-classes}
+    Un service web dispose de $c$ serveurs (fils de traitement). Deux classes de requêtes arrivent selon des processus de Poisson indépendants.
+
+    \medskip
+    \begin{itemize}
+        \item Requêtes {\blue interactives} (navigateurs) : priorité 1, une toutes les 5~ms en moyenne, délai d'expiration du client de 100~ms.
+        \item Requêtes {\blue de lot} (synchronisations d'API) : priorité 2, une toutes les 20~ms en moyenne, délai d'expiration de 1\,000~ms.
+    \end{itemize}
+
+    \medskip
+    Le traitement suit une loi $\mathrm{Gamma}(2{,}5;\, 8)$, de moyenne $2{,}5 \times 8 = 20$~ms.
+
+    \medskip
+    Une requête qui n'obtient pas de serveur avant son délai abandonne.
+
+    \medskip
+    Question : combien de serveurs faut-il pour que les requêtes interactives attendent moins de 2~ms en moyenne et que moins de 1\,\% des requêtes expirent ?
+\end{frame}
+
+\begin{frame}{Le fil rouge : schéma et charge offerte}
+    \centering
+    \begin{tikzpicture}[>=Stealth, font=\footnotesize]
+        \node[align=right] (s1) at (0, 0.55) {interactives, $\lambda_1 = 0{,}2$ par ms\\priorité 1};
+        \node[align=right] (s2) at (0, -0.55) {de lot, $\lambda_2 = 0{,}05$ par ms\\priorité 2};
+        % file
+        \foreach \i in {0,...,4} {
+            \draw[bleuUni, thick, fill=grisFond] (3.2 + 0.5*\i, -0.3) rectangle (3.7 + 0.5*\i, 0.3);
+        }
+        \node[above] at (4.45, 0.3) {file avec priorités};
+        \draw[fleche] (s1.east) -- (3.15, 0.12);
+        \draw[fleche] (s2.east) -- (3.15, -0.12);
+        % serveurs
+        \foreach \j/\y in {1/0.9, 2/0.3, 3/-0.9} {
+            \node[etat, minimum size=0.5cm] (srv\j) at (7.6, \y) {};
+            \draw[fleche] (5.75, 0) -- (srv\j.west);
+            \draw[fleche] (srv\j.east) -- (9.0, \y);
+        }
+        \node at (7.6, -0.25) {$\vdots$};
+        \node[above] at (7.6, 1.2) {$c$ serveurs};
+        \node[right, align=left] at (9.05, 0) {requêtes servies\\$\mathrm{Gamma}(2{,}5;\, 8)$~ms};
+        % abandon
+        \draw[fleche, red] (4.45, -0.3) -- (4.45, -1.3);
+        \node[below, red, align=center] at (4.45, -1.3) {abandon après 100~ms (interactives) ou 1\,000~ms (lot)};
+    \end{tikzpicture}
+
+    \medskip
+    \raggedright
+    La {\blue charge offerte} est le nombre moyen de serveurs qu'il faudrait occuper si aucune requête n'attendait ni n'abandonnait :
+    \[
+        {\red (\lambda_1 + \lambda_2) \times \E[S] = (0{,}2 + 0{,}05) \times 20 = 5 \text{ serveurs}.}
+    \]
+    Il faudra donc $c > 5$ ; reste à savoir de combien.
 \end{frame}
 
 %==============================================================================
-\section{Architecture en 4 couches}
+\section[Quatre couches]{Une architecture en quatre couches}
 %==============================================================================
 
-\begin{frame}{Architecture de référence en 4 couches découplées}
+\begin{frame}{Une architecture en quatre couches découplées}
     \centering
-    \begin{tikzpicture}[
-        >=Stealth,
-        couche/.style={rectangle, rounded corners=3pt, draw=bleuUni, thick, fill=grisFond, minimum width=11.0cm, minimum height=0.95cm, align=center, font=\footnotesize}
-    ]
-        \node[couche] (c1) at (0, 3.3) {\textbf{Couche 1 : configuration immuable (\texttt{struct ConfigService\{...\}})}\\Nombre de serveurs, lois \texttt{Distributions.jl}, délais d'expiration, horizon};
-        \node[couche] (c2) at (0, 2.0) {\textbf{Couche 2 : contexte d'une réplication (\texttt{struct ContexteService})}\\\texttt{Simulation}, ressources instrumentées (\texttt{monitor}), flux \texttt{MRG32k3a}};
-        \node[couche] (c3) at (0, 0.7) {\textbf{Couche 3 : processus (\texttt{@resumable function})}\\Sources d'arrivées, cycle de vie des requêtes, priorités, expirations};
-        \node[couche] (c4) at (0, -0.6) {\textbf{Couche 4 : collecteurs (\texttt{SimCollectors.jl})}\\\texttt{Tally} (temps discret), \texttt{Accumulate} (temps continu), \texttt{monitor} (ressources)};
+    \begin{tikzpicture}[>=Stealth]
+        \node[couche] (c1) at (0, 3.6) {\textbf{1. Configuration immuable (\texttt{struct ConfigService\{...\}})}\\Nombre de serveurs, lois de probabilité (\texttt{Distributions.jl}), délais d'expiration, horizon};
+        \node[couche] (c2) at (0, 2.2) {\textbf{2. Contexte d'une réplication (\texttt{struct ContexteService})}\\\texttt{Simulation}, ressources instrumentées, flux \texttt{MRG32k3a} (un par source d'aléa)};
+        \node[couche] (c3) at (0, 0.8) {\textbf{3. Processus (\texttt{@resumable function})}\\Sources d'arrivées, cycle de vie des requêtes, priorités, expirations};
+        \node[couche] (c4) at (0, -0.6) {\textbf{4. Collecteurs statistiques (\texttt{SimCollectors.jl})}\\\texttt{Tally} (temps discret), \texttt{Accumulate} (temps continu), \texttt{monitor} (ressources)};
         \draw[->, very thick, bleuUni] (c1.south) -- (c2.north);
         \draw[<->, very thick, violetMotCle] (c2.south) -- (c3.north);
         \draw[->, very thick, vertCode] (c3.south) -- (c4.north);
     \end{tikzpicture}
-    \vspace{0.2cm}
 
-    Chaque réplication crée ses propres objets : aucun état global, donc parallélisable.
+    \medskip
+    Chaque réplication instancie ses propres composants, sans état global partagé : deux réplications peuvent s'exécuter en même temps sur deux fils.
 \end{frame}
 
-\begin{frame}[fragile]{Couches 1 et 2 : configuration et contexte}
-\begin{lstlisting}[aboveskip=0pt,belowskip=0pt]
-# COUCHE 1 : immuable et paramétrique (un paramètre de type par loi)
+\begin{frame}{Couche 1 : la configuration}
+    Tous les paramètres d'une expérience sont rassemblés dans une seule \texttt{struct}.
+
+    \medskip
+    Elle est {\blue immuable} :
+    \begin{itemize}
+        \item aucun processus ne peut modifier le scénario en cours de route ;
+        \item on peut la partager entre fils d'exécution sans verrou.
+    \end{itemize}
+
+    \medskip
+    Elle est {\blue paramétrique} : un paramètre de type par loi de probabilité.
+    \begin{itemize}
+        \item Le compilateur connaît alors le type concret de chaque loi.
+        \item C'est la règle 1 de la section sur la performance.
+    \end{itemize}
+
+    \medskip
+    Changer de scénario, c'est construire une autre configuration : le reste du code ne change pas.
+\end{frame}
+
+\begin{frame}[fragile]{Couche 1 : le code}
+\begin{lstlisting}
 struct ConfigService{DI<:Distribution, DB<:Distribution, DS<:Distribution,
                      DPI<:Distribution, DPB<:Distribution}
     nb_serveurs::Int
-    rechauffement::Float64; horizon::Float64          # ms
-    inter_interactif::DI; inter_lot::DB; service::DS
-    delai_interactif::DPI; delai_lot::DPB
+    rechauffement::Float64      # ms
+    horizon::Float64            # ms
+    inter_interactif::DI
+    inter_lot::DB
+    service::DS
+    delai_interactif::DPI
+    delai_lot::DPB
 end
 
-# COUCHE 2 : un flux MRG32k3a par source d'aléa, un sous-flux par réplication
+cfg = ConfigService(6, 1_000.0, 61_000.0, Exponential(5.0), Exponential(20.0),
+                    Gamma(2.5, 8.0), Dirac(100.0), Dirac(1_000.0))
+\end{lstlisting}
+
+    \medskip
+    Le scénario de référence : 6 serveurs, 1~s de réchauffement, puis 60~s d'observation.
+
+    Les délais d'expiration sont déterministes : ce sont des lois \texttt{Dirac}.
+\end{frame}
+
+\begin{frame}{Couche 2 : le contexte d'une réplication}
+    Pour chaque réplication, une fonction crée :
+    \begin{itemize}
+        \item l'ordonnanceur \texttt{Simulation()} ;
+        \item les ressources qui lui sont rattachées, instrumentées par \texttt{monitor} ;
+        \item les flux aléatoires.
+    \end{itemize}
+
+    \medskip
+    Le patron est celui du chapitre 5 :
+    \begin{center}
+        {\red un flux par source d'aléa, un sous-flux par réplication.}
+    \end{center}
+
+    \medskip
+    Ici, quatre sources d'aléa : les arrivées interactives, les arrivées de lot, les durées de traitement et les délais d'expiration.
+\end{frame}
+
+\begin{frame}{Un flux par source, un sous-flux par réplication}
+    \centering
+    \begin{tikzpicture}[font=\footnotesize]
+        \foreach \nom/\y in {arrivées interactives/3, arrivées de lot/2, durées de traitement/1, délais d'expiration/0} {
+            \node[left] at (-0.1, 0.75*\y + 0.3) {flux « \nom{} »};
+            \foreach \x/\coul in {0/blue!25, 1/grisFond, 2/grisFond, 4/grisFond} {
+                \draw[bleuUni, thick, fill=\coul] (1.9*\x, 0.75*\y) rectangle (1.9*\x + 1.8, 0.75*\y + 0.6);
+            }
+            \node at (0.9, 0.75*\y + 0.3) {sous-flux 1};
+            \node at (2.8, 0.75*\y + 0.3) {sous-flux 2};
+            \node at (4.7, 0.75*\y + 0.3) {sous-flux 3};
+            \node at (6.65, 0.75*\y + 0.3) {$\cdots$};
+            \node at (8.5, 0.75*\y + 0.3) {sous-flux $R$};
+        }
+        \node[below, blue] at (0.9, -0.05) {réplication 1};
+        \node[below] at (2.8, -0.05) {réplication 2};
+        \node[below] at (4.7, -0.05) {réplication 3};
+        \node[below] at (8.5, -0.05) {réplication $R$};
+    \end{tikzpicture}
+
+    \medskip
+    \raggedright
+    \begin{itemize}
+        \item Les flux sont disjoints par construction (flux de \texttt{MRG32k3a} espacés de $2^{127}$ pas, sous-flux de $2^{76}$ pas).
+        \item Une source consomme toujours les mêmes nombres, quel que soit l'ordre des événements : les nombres aléatoires communs deviennent possibles (chapitre 13).
+        \item Les sous-flux de toutes les réplications peuvent être préparés avant une boucle parallèle.
+    \end{itemize}
+\end{frame}
+
+\begin{frame}[fragile]{Couche 2 : les flux}
+\begin{lstlisting}
 struct FluxService
-    arr_interactif::MRG32k3a; arr_lot::MRG32k3a
-    service::MRG32k3a; delai::MRG32k3a
+    arr_interactif::MRG32k3a
+    arr_lot::MRG32k3a
+    service::MRG32k3a
+    delai::MRG32k3a
 end
+function FluxService(germe::Integer)
+    g = MRG32k3aGen(germe)
+    return FluxService(next_stream!(g), next_stream!(g),
+                       next_stream!(g), next_stream!(g))
+end
+\end{lstlisting}
 
+    \medskip
+    Un seul germe pour toute l'expérience : le générateur \texttt{MRG32k3aGen} distribue quatre flux disjoints, un par source d'aléa. Ce sont les quatre lignes de la figure précédente.
+\end{frame}
+
+\begin{frame}[fragile]{Couche 2 : un sous-flux par réplication}
+\begin{lstlisting}
+function flux_replication!(f::FluxService)      # copie, puis sous-flux suivant
+    copie = FluxService(copy(f.arr_interactif), copy(f.arr_lot),
+                        copy(f.service), copy(f.delai))
+    foreach(next_substream!, (f.arr_interactif, f.arr_lot, f.service, f.delai))
+    return copie
+end
+\end{lstlisting}
+
+    \medskip
+    \texttt{flux\_replication!} fait deux choses :
+    \begin{itemize}
+        \item elle remet à une réplication une {\blue copie} des quatre flux, dans leur position courante ;
+        \item elle avance les quatre flux maîtres au {\blue sous-flux suivant}, pour la réplication d'après.
+    \end{itemize}
+
+    \medskip
+    Chaque appel découpe donc une colonne de la figure. Les réplications ne partagent aucun générateur : elles peuvent s'exécuter sur des fils différents.
+\end{frame}
+
+\begin{frame}[fragile]{Couche 2 : le contexte}
+\begin{lstlisting}
 struct ContexteService{M}
     sim::Simulation
-    serveurs::M          # Resource instrumentée par monitor() de SimCollectors
+    serveurs::M                 # Resource instrumentée par monitor()
     flux::FluxService
 end
 function ContexteService(cfg::ConfigService, flux::FluxService)
     sim = Simulation()
-    return ContexteService(sim, monitor(Resource(sim, cfg.nb_serveurs); name = "serveurs"), flux)
+    serveurs = monitor(Resource(sim, cfg.nb_serveurs); name = "serveurs")
+    return ContexteService(sim, serveurs, flux)
 end
 \end{lstlisting}
+
+    \medskip
+    Le contexte est paramétré par le type \texttt{M} du moniteur. Ce type est défini par l'extension ConcurrentSim de \texttt{SimCollectors} : le champ \texttt{serveurs} reste concret sans que l'on ait à le nommer.
+
+    \medskip
+    Chaque appel crée une \texttt{Simulation} neuve : rien n'est partagé entre deux réplications.
+\end{frame}
+
+\begin{frame}
+    \frametitle{Couches 3 et 4 : processus et collecteurs}
+    {\blue Couche 3 : les processus.} Les fonctions \texttt{@resumable} décrivent seulement la dynamique des entités.
+    \begin{itemize}
+        \item Elles reçoivent explicitement la simulation, la configuration, le contexte et les collecteurs.
+        \item Elles ne contiennent ni constante en dur, ni affichage.
+    \end{itemize}
+
+    \medskip
+    {\blue Couche 4 : les collecteurs.} Les statistiques sont isolées dans des objets dédiés, que l'on peut :
+    \begin{itemize}
+        \item réinitialiser à la fin du réchauffement ;
+        \item fusionner entre réplications ;
+        \item tester séparément.
+    \end{itemize}
+
+    \medskip
+    Nous étudions d'abord les collecteurs, puis la performance ; le code des couches 3 et 4 est donné dans l'étude de cas, en fin de séance.
 \end{frame}
 
 %==============================================================================
-\section{Collecteurs statistiques}
+\section[Collecteurs]{Collecteurs statistiques}
 %==============================================================================
 
 \begin{frame}{Deux familles de statistiques}
-    \begin{columns}[T]
-        \begin{column}{0.48\textwidth}
-            \begin{block}{Temps discret (\emph{tally})}
-                Une observation par entité : temps d'attente $W_i$ de la $i$-ème requête.
-                \[
-                \bar{W}_n = \frac{1}{n}\sum_{i=1}^n W_i, \qquad S_n^2.
-                \]
-                Mise à jour en $\mathcal{O}(1)$ par observation, sans stocker les $W_i$.
-            \end{block}
-        \end{column}
-        \begin{column}{0.48\textwidth}
-            \begin{block}{Temps continu (\emph{time-persistent})}
-                Une grandeur $Q(t)$ constante entre les événements : requêtes en file, serveurs occupés.
-                \[
-                \bar{Q}(T) = \frac{1}{T}\sum_k Q(t_{k-1})(t_k - t_{k-1}).
-                \]
-                À chaque changement : aire $\mathrel{+}= Q \times (t - t_{\text{dernier}})$.
-            \end{block}
-        \end{column}
-    \end{columns}
-    \vspace{0.2cm}
-    \begin{alertblock}{Exemple : $Q = 0$ sur $[0,2)$, $3$ sur $[2,5)$, $1$ sur $[5,10]$}
-        Moyenne temporelle : $(0 \times 2 + 3 \times 3 + 1 \times 5)/10 = \mathbf{1{,}4}$. La moyenne des valeurs aux instants de changement, $(0 + 3 + 1)/3 = 1{,}33$, n'a pas de sens.
-    \end{alertblock}
+    Les mesures de performance d'une simulation à événements discrets sont de deux natures, à ne jamais confondre.
+
+    \medskip
+    {\blue Statistiques à temps discret} (\emph{tally}) : une observation $Y_i$ par entité.
+
+    Exemple : le temps d'attente de la $i$-ème requête. On veut la moyenne et la variance
+    \[
+        {\red \bar{Y}_n = \frac{1}{n}\sum_{i=1}^n Y_i, \qquad S_n^2 = \frac{1}{n-1}\sum_{i=1}^n \bigl(Y_i - \bar{Y}_n\bigr)^2.}
+    \]
+
+    {\blue Statistiques à temps continu} (\emph{time-persistent}) : une grandeur $Q(t)$ définie à tout instant et constante entre deux événements.
+
+    Exemple : le nombre de requêtes en file, ou le nombre de serveurs occupés.
 \end{frame}
 
-\begin{frame}[fragile]{À programmer soi-même : un \texttt{Tally} (Welford)}
-    \begin{columns}[T]
-        \begin{column}{0.52\textwidth}
+\begin{frame}{Moyenne temporelle d'une grandeur constante par morceaux}
+    Soit $0 = t_0 < t_1 < \dots < t_m = T$, où $t_1, \dots, t_{m-1}$ sont les instants de changement de $Q$ dans $[0, T]$.
+
+    \medskip
+    La {\blue moyenne temporelle} de $Q$ sur $[0, T]$ est
+    \[
+        {\red \bar{Q}(T) = \frac{1}{T} \int_0^T Q(t) \dd t = \frac{1}{T} \sum_{k=1}^m Q(t_{k-1})\,(t_k - t_{k-1}).}
+    \]
+
+    Chaque valeur est pondérée par la durée pendant laquelle elle a été prise.
+
+    \medskip
+    Un {\blue accumulateur} n'a besoin que de trois nombres : la valeur courante, l'instant de la dernière mise à jour et l'aire cumulée.
+
+    \medskip
+    À chaque changement, à l'instant $t$ : \quad aire $\mathrel{+}= Q \times (t - t_{\text{dernier}})$.
+
+    \medskip
+    Le calcul est exact, et en $\mathcal{O}(1)$ par événement.
+\end{frame}
+
+\begin{frame}{Exemple : le nombre de requêtes en cours}
+    $Q(t) = 0$ sur $[0, 2)$, \quad $3$ sur $[2, 5)$, \quad $1$ sur $[5, 10]$.
+
+    \begin{center}
+    \begin{tikzpicture}
+        \begin{axis}[
+            width=11.5cm, height=4.6cm,
+            xmin=0, xmax=10.4, ymin=0, ymax=3.6,
+            xtick={0,2,5,10}, ytick={0,1,2,3},
+            xlabel={$t$}, ylabel={$Q(t)$},
+            axis lines=left, clip=false,
+            tick label style={font=\footnotesize}, label style={font=\footnotesize}]
+            \addplot[const plot, draw=none, fill=blue!15] coordinates {(0,0) (2,3) (5,1) (10,1)} \closedcycle;
+            \addplot[const plot, very thick, bleuUni] coordinates {(0,0) (2,3) (5,1) (10,1)};
+            \addplot[dashed, red, thick] coordinates {(0,1.4) (10,1.4)};
+            \node[red, font=\footnotesize, anchor=south east] at (axis cs:10,1.4) {$\bar{Q}(10) = 1{,}4$};
+            \node[font=\footnotesize] at (axis cs:3.5,0.7) {aire $3 \times 3 = 9$};
+            \node[font=\footnotesize] at (axis cs:7.5,0.5) {aire $1 \times 5 = 5$};
+        \end{axis}
+    \end{tikzpicture}
+    \end{center}
+
+    \[
+        {\red \bar{Q}(10) = \frac{0 \times 2 + 3 \times 3 + 1 \times 5}{10} = \frac{14}{10} = 1{,}4.}
+    \]
+\end{frame}
+
+\begin{frame}{Exemple : l'accumulateur pas à pas}
+    L'accumulateur part de la valeur $0$ à l'instant $0$ et reçoit trois mises à jour.
+
+    \begin{center}
+    \small
+    \begin{tabular}{lcccc}
+    \toprule
+    \textbf{Mise à jour} & \textbf{Aire ajoutée} & \textbf{Aire} & \textbf{Valeur courante} & \textbf{Dernier instant} \\
+    \midrule
+    état initial & & $0$ & $0$ & $0$ \\
+    $t = 2$, valeur $3$ & $0 \times (2 - 0) = 0$ & $0$ & $3$ & $2$ \\
+    $t = 5$, valeur $1$ & $3 \times (5 - 2) = 9$ & $9$ & $1$ & $5$ \\
+    $t = 10$, valeur $1$ & $1 \times (10 - 5) = 5$ & $14$ & $1$ & $10$ \\
+    \bottomrule
+    \end{tabular}
+    \end{center}
+
+    La dernière mise à jour ne change pas la valeur : elle prolonge la trajectoire jusqu'à $T = 10$. Moyenne temporelle : $14 / 10 = 1{,}4$.
+
+    \medskip
+    {\red Le piège.} La moyenne des valeurs prises aux instants de changement, $(0 + 3 + 1)/3 = 1{,}33$, n'a pas de sens : elle ignore les durées (voir le chapitre 10).
+\end{frame}
+
+\begin{frame}{Temps discret : calculer sans stocker}
+    Stocker des millions d'attentes dans un \texttt{Vector\{Float64\}} pour calculer une moyenne à la fin consomme de la mémoire et sollicite le ramasse-miettes.
+
+    \medskip
+    On veut mettre à jour la moyenne et la variance à chaque observation, en $\mathcal{O}(1)$ de temps et de mémoire.
+
+    \medskip
+    Première idée, la formule « scolaire » : on cumule $\sum Y_i$ et $\sum Y_i^2$, puis
+    \[
+        S_n^2 = \frac{\sum_{i=1}^n Y_i^2 - n \bar{Y}_n^2}{n - 1}.
+    \]
+
+    Cette formule est exacte en arithmétique réelle.
+
+    \medskip
+    En arithmétique flottante, elle soustrait deux nombres énormes et presque égaux : elle peut perdre toute précision.
+\end{frame}
+
+\begin{frame}{La récurrence de Welford (1962)}
+    On met à jour la moyenne et la somme des carrés des écarts $M_{2,n} = \sum_{i=1}^n (Y_i - \bar{Y}_n)^2$.
+
+    \begin{proposition}[Récurrence de Welford]
+        Avec $\bar{Y}_0 = 0$, $M_{2,0} = 0$ et $\delta = Y_n - \bar{Y}_{n-1}$, on a pour tout $n \ge 1$
+        \[
+            {\red \bar{Y}_n = \bar{Y}_{n-1} + \frac{\delta}{n}, \qquad M_{2,n} = M_{2,n-1} + \delta\,(Y_n - \bar{Y}_n),}
+        \]
+        et $S_n^2 = M_{2,n}/(n-1)$ pour $n \ge 2$.
+    \end{proposition}
+
+    Idée de la preuve : $n\bar{Y}_n = (n-1)\bar{Y}_{n-1} + Y_n$, d'où $Y_n - \bar{Y}_n = \frac{n-1}{n}\delta$ ; on développe ensuite $M_{2,n} - M_{2,n-1}$. La démonstration est dans l'annexe du chapitre 8 des notes.
+
+    \medskip
+    La récurrence ne manipule que des écarts à la moyenne courante, de l'ordre de l'écart-type : c'est la source de sa stabilité numérique.
+\end{frame}
+
+\begin{frame}{Exemple numérique : Welford à la main}
+    Quatre attentes observées (en ms) : $4$, $7$, $13$, $16$.
+
+    \begin{center}
+    \small
+    \begin{tabular}{ccccc}
+    \toprule
+    $n$ & $Y_n$ & $\delta = Y_n - \bar{Y}_{n-1}$ & $\bar{Y}_n = \bar{Y}_{n-1} + \delta/n$ & $M_{2,n} = M_{2,n-1} + \delta\,(Y_n - \bar{Y}_n)$ \\
+    \midrule
+    1 & 4  & $4$     & $4$     & $0 + 4 \times 0 = 0$ \\
+    2 & 7  & $3$     & $5{,}5$ & $0 + 3 \times 1{,}5 = 4{,}5$ \\
+    3 & 13 & $7{,}5$ & $8$     & $4{,}5 + 7{,}5 \times 5 = 42$ \\
+    4 & 16 & $8$     & $10$    & $42 + 8 \times 6 = 90$ \\
+    \bottomrule
+    \end{tabular}
+    \end{center}
+
+    On obtient $\bar{Y}_4 = 10$ et $S_4^2 = 90/3 = 30$.
+
+    \medskip
+    Vérification directe : les écarts à la moyenne sont $-6$, $-3$, $3$, $6$, et $36 + 9 + 9 + 36 = 90$.
+
+    \medskip
+    La formule scolaire donne ici le même résultat : $\sum Y_i^2 - n\bar{Y}_n^2 = 490 - 400 = 90$.
+\end{frame}
+
+\begin{frame}{Le même exemple, décalé de $10^9$}
+    Ajoutons $10^9$ à chaque observation (un horodatage en nanosecondes, par exemple). La variance ne change pas : $S_4^2 = 30$.
+
+    \medskip
+    La formule scolaire doit maintenant calculer
+    \begin{align*}
+        \textstyle\sum Y_i^2 &= 4\,000\,000\,080\,000\,000\,490, \\
+        n\bar{Y}_n^2 &= 4\,000\,000\,080\,000\,000\,400,
+    \end{align*}
+    dont la différence vaut toujours $90$.
+
+    \medskip
+    Mais un \texttt{Float64} a environ 16 chiffres significatifs : près de $4 \times 10^{18}$, deux nombres représentables consécutifs sont distants de $2^9 = 512$.
+
+    \medskip
+    Les trois derniers chiffres sont perdus. Le calcul en Julia donne $-512$ au lieu de $90$ :
+    \[
+        {\red S_4^2 = -512/3 = -170{,}67 \quad \text{(une variance négative !)}}
+    \]
+    La récurrence de Welford, sur les mêmes données, donne exactement $30$.
+\end{frame}
+
+\begin{frame}[fragile]{À programmer soi-même : \texttt{MonTally}}
 \begin{lstlisting}
 mutable struct MonTally
     n::Int
@@ -146,113 +549,235 @@ function ajouter!(t::MonTally, y::Real)
     t.m2 += delta * (y - t.moyenne)
     return t
 end
-variance(t::MonTally) =
-    t.n > 1 ? t.m2 / (t.n - 1) : NaN
+variance(t::MonTally) = t.n > 1 ? t.m2 / (t.n - 1) : NaN
 \end{lstlisting}
-        \end{column}
-        \begin{column}{0.45\textwidth}
-            \begin{block}{On vérifie par l'expérience}
-                $10\,000$ valeurs de variance 1, décalées :
-                \begin{center}
-                \scriptsize
-                \begin{tabular}{lcc}
-                \toprule
-                \textbf{Décalage} & \textbf{Welford} & \textbf{Une passe} \\
-                \midrule
-                $0$ & 0,983 & 0,983 \\
-                $10^6$ & 1,009 & 1,002 \\
-                $10^9$ & 0,995 & $\mathbf{-1678}$ \\
-                \bottomrule
-                \end{tabular}
-                \end{center}
-                La formule $(\sum y^2 - n\bar{y}^2)/(n-1)$ soustrait deux nombres énormes presque égaux.
-            \end{block}
-            \texttt{@allocated} : 0 octet pour $10^6$ appels. Preuve en annexe des notes.
-        \end{column}
-    \end{columns}
+
+    \medskip
+    Trois champs, quatre lignes de calcul : c'est la récurrence de Welford, mot pour mot. À écrire soi-même au moins une fois.
 \end{frame}
 
-\begin{frame}{La version industrielle : \texttt{SimCollectors.jl}}
-    Paquet écrit pour le cours, dans l'esprit de la bibliothèque Java SSJ :
-    \vspace{0.1cm}
+\begin{frame}{On vérifie par l'expérience}
+    $10\,000$ valeurs normales de variance 1, auxquelles on ajoute un décalage (notebook, section 1) :
+
     \begin{center}
     \small
-    \begin{tabularx}{\textwidth}{l X}
+    \begin{tabular}{lccc}
     \toprule
-    \texttt{Tally(nom)} & \texttt{add!}, \texttt{nobs}, \texttt{mean}, \texttt{var}, \texttt{confint}, \texttt{halfwidth}, \texttt{merge!}, \texttt{reset!} \\
-    \texttt{TallyStore(nom)} & idem + observations : \texttt{quantile}, \texttt{batchmeans} (chapitre 11) \\
-    \texttt{Accumulate(nom, x0)} & moyenne temporelle : \texttt{update!(a, t, x)}, \texttt{timeaverage}, \texttt{init!} \\
-    \texttt{Accumulate(sim, nom, x0)} & lié à l'horloge : \texttt{update!(a, x)} utilise \texttt{now(sim)} \\
-    \texttt{monitor(res)} & \texttt{request}/\texttt{release}/\texttt{cancel} ; champs \texttt{busy}, \texttt{queue}, \texttt{wait} ; \texttt{utilization} \\
-    \texttt{report(collecteurs)} & tableau : $n$, moyenne, écart-type, min, max, $\pm 95\,\%$ \\
+    \textbf{Décalage} & \textbf{Welford} & \textbf{Formule à une passe} & \texttt{Statistics.var} \\
+    \midrule
+    $0$ & 0,9826 & 0,9826 & 0,9826 \\
+    $10^6$ & 1,0091 & 1,0023 & 1,0091 \\
+    $10^9$ & 0,9954 & ${\red -1677{,}9}$ & 0,9954 \\
     \bottomrule
-    \end{tabularx}
+    \end{tabular}
     \end{center}
+
     \begin{itemize}
-        \item \textbf{types concrets} : \texttt{add!} et \texttt{update!} n'allouent rien ;
-        \item \textbf{\texttt{merge!}} exact (formule de Chan) : collecte en parallèle puis fusion ;
-        \item \textbf{extension de paquet} : l'intégration ConcurrentSim (\texttt{[weakdeps]}, \texttt{[extensions]}) se charge avec \texttt{using ConcurrentSim}.
+        \item Welford coïncide avec \texttt{Statistics.var}, qui fait deux passes sur les données stockées.
+        \item Avec le décalage $10^9$, $\sum Y_i^2 \approx 10^{22}$ : deux \texttt{Float64} consécutifs y sont distants de $2^{21} \approx 2 \times 10^6$, alors que la quantité cherchée, $M_{2,n}$, est de l'ordre de $10^4$.
+        \item \texttt{@allocated} confirme que $10^6$ appels à \texttt{ajouter!} n'allouent rien (les 32 octets mesurés sont l'objet \texttt{MonTally()} lui-même).
     \end{itemize}
 \end{frame}
 
-\begin{frame}[fragile]{\texttt{SimCollectors.jl} en pratique, et ses limites}
+\begin{frame}{Fusionner deux collecteurs}
+    Deux fils d'exécution ont chacun leur collecteur. Peut-on les combiner sans revoir les observations ?
+
+    \begin{proposition}[Fusion de Chan, Golub et LeVeque]
+        Soient deux échantillons disjoints $A$ et $B$ d'effectifs $n_A$, $n_B$, de moyennes $\bar{y}_A$, $\bar{y}_B$ et de sommes de carrés des écarts $M_A$, $M_B$. Avec $n = n_A + n_B$ et $\delta = \bar{y}_B - \bar{y}_A$, l'échantillon réuni a pour moyenne et pour somme de carrés des écarts
+        \[
+            {\red \bar{y} = \bar{y}_A + \delta\,\frac{n_B}{n}, \qquad M_{A \cup B} = M_A + M_B + \delta^2\,\frac{n_A n_B}{n}.}
+        \]
+    \end{proposition}
+
+    Exemple : $A = \{4, 7\}$ et $B = \{13, 16\}$. Alors $\bar{y}_A = 5{,}5$, $\bar{y}_B = 14{,}5$, $M_A = M_B = 4{,}5$, $\delta = 9$ :
+    \[
+        \bar{y} = 5{,}5 + 9 \times \tfrac{2}{4} = 10, \qquad M_{A \cup B} = 4{,}5 + 4{,}5 + 81 \times \tfrac{2 \times 2}{4} = 90.
+    \]
+    Avec $n_B = 1$, on retrouve Welford (preuve en annexe des notes).
+\end{frame}
+
+\begin{frame}{La version industrielle : \texttt{SimCollectors.jl}}
+    Programmer un collecteur est formateur ; en maintenir cinq variantes dans chaque projet ne l'est pas.
+
+    \medskip
+    \texttt{SimCollectors.jl} est un paquet écrit pour ce cours, dans l'esprit de la bibliothèque Java SSJ de L'Ecuyer.
+
+    \begin{center}
+    \footnotesize
+    \begin{tabularx}{\textwidth}{l X}
+    \toprule
+    \texttt{Tally(nom)} & observations discrètes (Welford) : \texttt{add!}, \texttt{nobs}, \texttt{mean}, \texttt{var}, \texttt{std}, \texttt{confint}, \texttt{halfwidth}, \texttt{merge!}, \texttt{reset!} \\
+    \texttt{TallyStore(nom)} & idem, en conservant les observations : \texttt{quantile}, \texttt{batchmeans} (chapitre 11) \\
+    \texttt{Accumulate(nom, x0)} & moyenne temporelle : \texttt{update!(a, t, x)}, \texttt{timeaverage}, \texttt{integral}, \texttt{init!} \\
+    \texttt{Accumulate(sim, nom, x0)} & le même, lié à l'horloge : \texttt{update!(a, x)} utilise \texttt{now(sim)} \\
+    \texttt{monitor(res)} & ressource instrumentée : champs \texttt{busy}, \texttt{queue} (\texttt{Accumulate}) et \texttt{wait} (\texttt{Tally}) ; \texttt{utilization}, \texttt{init!} \\
+    \texttt{report(collecteurs)} & tableau : effectif, moyenne, écart-type, min, max, demi-largeur d'IC \\
+    \bottomrule
+    \end{tabularx}
+    \end{center}
+\end{frame}
+
+\begin{frame}[fragile]{\texttt{SimCollectors.jl} en pratique}
 \begin{lstlisting}
 using SimCollectors
-t = Tally("attente");  foreach(v -> add!(t, v), y)
-lo, hi = confint(t; level = 0.95)
+
+t = Tally("attente")
+foreach(v -> add!(t, v), y)              # y : vecteur d'observations
+lo, hi = confint(t; level = 0.95)        # suppose des observations i.i.d.
+
+a, b = Tally(), Tally()                  # deux réplications (ou deux fils)
+foreach(v -> add!(a, v), y[1:400_000]); foreach(v -> add!(b, v), y[400_001:end])
+merge!(a, b)                             # a contient maintenant tout
 
 q = Accumulate("requêtes en cours", 0.0)
 update!(q, 2.0, 3); update!(q, 5.0, 1); update!(q, 10.0, 1)
 timeaverage(q, 10.0)                     # 1.4
 report([t, q])
 \end{lstlisting}
-    \begin{alertblock}{Deux limites à connaître}
-        \begin{itemize}
-            \item Seules les opérations faites \textbf{à travers} le moniteur sont comptées (pas celles sur \texttt{m.res}).
-            \item \texttt{confint} et la colonne $\pm 95\,\%$ supposent des observations \textbf{i.i.d.} Les attentes successives d'une simulation sont corrélées : l'intervalle est trop étroit. Intervalles valides : une observation par réplication, ou moyennes par lots.
-        \end{itemize}
-    \end{alertblock}
+
+    \medskip
+    On reconnaît l'exemple du nombre de requêtes en cours : les trois \texttt{update!} sont les trois lignes du tableau de l'accumulateur, et la moyenne temporelle vaut bien $1{,}4$.
+\end{frame}
+
+\begin{frame}{Une ressource instrumentée : \texttt{monitor}}
+    ConcurrentSim n'offre pas de point d'accroche sur les changements de niveau d'une ressource.
+
+    \medskip
+    \texttt{monitor(res)} {\blue enveloppe} donc la ressource :
+    \begin{itemize}
+        \item \texttt{request}, \texttt{release} et \texttt{cancel} s'utilisent comme sur la ressource elle-même ;
+        \item à chacun de ces appels, et par un rappel quand une requête est accordée, le moniteur met ses collecteurs à jour.
+    \end{itemize}
+
+    \medskip
+    Il tient trois collecteurs :
+    \begin{itemize}
+        \item \texttt{busy} : nombre d'unités occupées (temps continu) ;
+        \item \texttt{queue} : longueur de la file (temps continu) ;
+        \item \texttt{wait} : temps d'attente des requêtes servies (temps discret).
+    \end{itemize}
+
+    \medskip
+    \texttt{utilization(m)} donne la fraction moyenne de la capacité occupée.
+\end{frame}
+
+\begin{frame}{Trois choix de conception à retenir}
+    Ils illustrent la suite de la séance.
+
+    \medskip
+    {\blue Types concrets, aucune allocation.} \texttt{add!} et \texttt{update!} n'allouent rien : \texttt{@allocated} renvoie 0 pour $10^6$ appels.
+
+    \medskip
+    {\blue Fusion exacte.} \texttt{merge!} combine deux \texttt{Tally} comme si toutes les observations avaient été ajoutées au même (formule de Chan, Golub et LeVeque).
+
+    C'est ce qui permet de collecter en parallèle.
+
+    \medskip
+    {\blue Extension de paquet.} Le c\oe{}ur ne dépend que de \texttt{Statistics} et \texttt{Distributions}.
+
+    L'intégration avec ConcurrentSim (\texttt{Accumulate(sim, ...)}, \texttt{monitor}) est une extension, déclarée dans les sections \texttt{[weakdeps]} et \texttt{[extensions]} du \texttt{Project.toml} du paquet.
+
+    Elle se charge automatiquement dès que l'on fait aussi \texttt{using ConcurrentSim}.
+\end{frame}
+
+\begin{frame}
+    \frametitle{Deux limites à connaître}
+    {\blue 1. Le moniteur ne voit que ce qui passe par lui.}
+
+    Une requête faite directement sur la ressource enveloppée (\texttt{m.res}) échappe aux statistiques.
+
+    \medskip
+    {\blue 2. Les intervalles de confiance supposent des observations i.i.d.}
+
+    \texttt{confint}, \texttt{halfwidth} et la colonne $\pm 95\,\%$ de \texttt{report} supposent des observations indépendantes et identiquement distribuées.
+
+    \medskip
+    Les attentes successives d'une même simulation sont fortement corrélées : si une requête attend longtemps, la suivante aussi.
+
+    \medskip
+    {\red L'intervalle calculé sur ces attentes est beaucoup trop étroit.}
+
+    \medskip
+    Les intervalles valides se calculent :
+    \begin{itemize}
+        \item sur des réplications indépendantes, une observation par réplication ;
+        \item ou par moyennes par lots (chapitre 11).
+    \end{itemize}
 \end{frame}
 
 %==============================================================================
-\section{Performance}
+\section[Performance]{Performance : mesurer avant d'optimiser}
 %==============================================================================
 
-\begin{frame}{Mesurer avant d'optimiser : les outils}
-    \begin{block}{Base et bibliothèque standard}
-        \begin{itemize}
-            \item \texttt{@elapsed}, \texttt{@time}, \texttt{@allocated} : temps et octets alloués sur le tas (exécuter une première fois pour exclure la compilation) ;
-            \item \texttt{@code\_warntype f(args...)} : types inférés ; \texttt{ANY} ou \texttt{Union} inattendu = instabilité ;
-            \item \texttt{@profile f(args...)} puis \texttt{Profile.print()} : où le temps est passé.
-        \end{itemize}
-    \end{block}
-    \begin{exampleblock}{\texttt{BenchmarkTools.jl} (à ajouter à votre environnement)}
-        \texttt{@btime f(\$x)} et \texttt{@benchmark} répètent la mesure et donnent des statistiques robustes.
-    \end{exampleblock}
-    \begin{alertblock}{Principe}
-        Julia compile une version spécialisée pour les types concrets des arguments. Code rapide $\Leftrightarrow$ le compilateur peut \textbf{inférer} le type de chaque variable (\emph{stabilité de type}).
-    \end{alertblock}
+\begin{frame}{Le principe : la stabilité de type}
+    Julia compile une version spécialisée de chaque fonction pour les types concrets de ses arguments.
+
+    \medskip
+    Le code est rapide si le compilateur peut {\blue inférer} le type de chaque variable. On dit alors qu'il est {\blue stable en type}.
+
+    \medskip
+    Sinon, le type n'est connu qu'à l'exécution :
+    \begin{itemize}
+        \item la méthode à appeler est recherchée à chaque appel (résolution dynamique) ;
+        \item les valeurs intermédiaires sont allouées sur le tas.
+    \end{itemize}
+
+    \medskip
+    Les trois règles qui suivent découlent de ce principe.
+
+    \medskip
+    Mais la règle d'or est de {\red mesurer} : on ne devine pas où un programme passe son temps.
+\end{frame}
+
+\begin{frame}
+    \frametitle{Les outils de mesure}
+    {\blue Temps et allocations} (base) : \texttt{@elapsed expr}, \texttt{@time expr}, \texttt{@allocated expr}.
+
+    On exécute toujours la fonction une première fois, pour exclure le temps de compilation.
+
+    \medskip
+    {\blue Types inférés} (\texttt{InteractiveUtils}) : \texttt{@code\_warntype f(args...)} affiche le type inféré de chaque expression.
+
+    Un \texttt{ANY} ou un \texttt{Union} inattendu signale une instabilité.
+
+    \medskip
+    {\blue Profil} (\texttt{Profile}) : \texttt{@profile f(args...)} échantillonne la pile d'appels pendant l'exécution ; \texttt{Profile.print()} montre où le temps est passé.
+
+    \medskip
+    {\blue Mesures répétées} (\texttt{BenchmarkTools.jl}) : \texttt{@btime} et \texttt{@benchmark} répètent la mesure et donnent des statistiques robustes.
+
+    C'est l'outil de référence, à ajouter à votre propre environnement (voir le supplément).
 \end{frame}
 
 \begin{frame}[fragile]{Règle 1 : paramétrer les structures qui contiennent des lois}
-    \begin{columns}[T]
-        \begin{column}{0.48\textwidth}
+    Dans \texttt{Distributions.jl}, \texttt{ContinuousUnivariateDistribution} est un type {\blue abstrait} ; \texttt{Gamma\{Float64\}} est un type {\blue concret}.
+
+    \medskip
 \begin{lstlisting}
-struct ConfigAbstraite        # MAUVAIS
+struct ConfigAbstraite                  # MAUVAIS : champ de type abstrait
     loi::ContinuousUnivariateDistribution
 end
-struct ConfigParametrique{D<:ContinuousUnivariateDistribution}
-    loi::D                    # BON
+struct ConfigParametrique{D<:ContinuousUnivariateDistribution}   # BON
+    loi::D
 end
 tirage(cfg, rng) = rand(rng, cfg.loi)
+
+cfg_abs = ConfigAbstraite(Gamma(2.5, 1.2))
+cfg_par = ConfigParametrique(Gamma(2.5, 1.2))
 \end{lstlisting}
-        \end{column}
-        \begin{column}{0.48\textwidth}
+
+    \medskip
+    Les deux structures contiennent la même loi. Mais le type de \texttt{cfg\_par} est \texttt{ConfigParametrique\{Gamma\{Float64\}\}} : il dit au compilateur quelle loi s'y trouve.
+
+    \medskip
+    Le type de \texttt{cfg\_abs} ne dit rien.
+\end{frame}
+
+\begin{frame}[fragile]{Règle 1 : le diagnostic par \texttt{@code\_warntype}}
 \begin{lstlisting}
 julia> @code_warntype tirage(cfg_abs, rng)
 Body::ANY
-  %2 = getproperty(cfg, :loi)
-         ::DISTRIBUTION{UNIVARIATE, CONTINUOUS}
+  %2 = getproperty(cfg, :loi)::DISTRIBUTION{UNIVARIATE, CONTINUOUS}
   %3 = rand(rng, %2)::ANY
 
 julia> @code_warntype tirage(cfg_par, rng)
@@ -260,124 +785,305 @@ Body::Float64
   %2 = getproperty(cfg, :loi)::Gamma{Float64}
   %3 = rand(rng, %2)::Float64
 \end{lstlisting}
-        \end{column}
-    \end{columns}
-    \vspace{0.2cm}
+
+    \medskip
+    (Sorties abrégées ; les types non concrets s'affichent en majuscules, en rouge dans un terminal.)
+
+    \medskip
+    Avec la structure abstraite, le champ n'est connu que comme \texttt{Distribution\{Univariate, Continuous\}} : Julia doit chercher à l'exécution quelle méthode \texttt{rand} appeler, et le résultat est de type \texttt{Any}.
+
+    \medskip
+    Avec la structure paramétrique, tout est concret.
+\end{frame}
+
+\begin{frame}{Règle 1 : la mesure}
+    Une boucle de $500\,000$ tirages, avec chacune des deux structures (notebook, section 3.1) :
+
     \begin{center}
     \small
     \begin{tabular}{lrr}
     \toprule
-    \textbf{Mesure (notebook)} & \textbf{Temps} & \textbf{Allocations} \\
+    \textbf{Structure} & \textbf{Temps} & \textbf{Allocations} \\
     \midrule
-    $5 \times 10^5$ tirages, structure abstraite & 31~ms & 16~Mo \\
-    $5 \times 10^5$ tirages, structure paramétrique & 18~ms & 48~o \\
-    $10^6$ itérations lisant une globale non constante & 45~ms & 48~Mo \\
-    $10^6$ itérations lisant une \texttt{const} & 0,5~ms & 0 \\
+    abstraite & 31~ms & 16~Mo \\
+    paramétrique & 18~ms & 48~octets \\
     \bottomrule
     \end{tabular}
     \end{center}
+
+    \begin{itemize}
+        \item La version abstraite prend environ $1{,}7$ fois plus de temps.
+        \item Elle alloue 16~Mo, soit environ 32 octets par tirage : les résultats de \texttt{rand}, de type inconnu, sont placés sur le tas.
+        \item La version paramétrique n'alloue rien dans la boucle.
+    \end{itemize}
+
+    \medskip
+    Les temps dépendent de la machine ; le rapport et les allocations, beaucoup moins.
+
+    \medskip
+    C'est pourquoi \texttt{ConfigService} a un paramètre de type par loi.
 \end{frame}
 
-\begin{frame}{Règles 2 et 3 : globales et machines à états de \texttt{@resumable}}
-    \begin{block}{Règle 2 : pas de variable globale non constante}
-        Elle peut changer de valeur \emph{et de type} à tout moment. Constantes : \texttt{const}. États mutables : dans une structure passée en argument (couche 4).
-    \end{block}
-    \begin{block}{Ce que fait \texttt{@resumable}}
-        La macro transforme la fonction en une \textbf{\texttt{mutable struct}} qui implémente un \textbf{automate à états finis} :
-        \begin{enumerate}
-            \item un champ par variable locale qui survit à un \texttt{@yield} ;
-            \item un entier qui mémorise le point de suspension ;
-            \item des sauts (\texttt{@goto}) vers l'instruction qui suit chaque \texttt{@yield}.
-        \end{enumerate}
-    \end{block}
-    \begin{alertblock}{Règle 3 : pour que les champs de l'automate soient concrets}
-        \begin{itemize}
-            \item typer \textbf{tous les arguments} (\texttt{sim::Simulation}, \texttt{cfg::ConfigService}, ...) ;
-            \item ne jamais changer le type d'une variable locale (\texttt{attente = 0.0}, pas \texttt{0}).
-        \end{itemize}
-    \end{alertblock}
+\begin{frame}[fragile]{Règle 2 : bannir les variables globales non constantes}
+    Une variable globale non constante peut changer de valeur {\blue et de type} à tout moment : toute fonction qui la lit est instable.
+
+    \medskip
+\begin{lstlisting}
+taux_global = 2.0
+const TAUX_CONST = 2.0
+f_globale(N) = (s = 0.0; for i in 1:N; s += taux_global * i; end; s)
+f_const(N)   = (s = 0.0; for i in 1:N; s += TAUX_CONST * i; end; s)
+\end{lstlisting}
+
+    \medskip
+    Pour $N = 10^6$ (notebook, section 3.3) : \texttt{f\_globale} prend 45~ms et alloue 48~Mo ; \texttt{f\_const} prend 0,5~ms et n'alloue rien.
+
+    \medskip
+    Deux remèdes :
+    \begin{itemize}
+        \item les vraies constantes se déclarent avec \texttt{const} ;
+        \item les compteurs et les états mutables vont dans une structure passée en argument (couche 4).
+    \end{itemize}
+\end{frame}
+
+\begin{frame}{Règle 3 : ce que fait \texttt{@resumable}}
+    Une fonction \texttt{@resumable} peut être suspendue à chaque \texttt{@yield}, puis reprise plus tard.
+
+    \medskip
+    \texttt{ResumableFunctions.jl} transforme la fonction, par métaprogrammation, en une {\blue structure mutable qui implémente un automate à états finis}.
+
+    \medskip
+    \begin{itemize}
+        \item Chaque variable locale utilisée de part et d'autre d'un \texttt{@yield} devient un {\blue champ} de la structure.
+        \item Un entier mémorise le {\blue point de suspension}.
+        \item Le corps est réécrit avec des {\blue sauts} vers l'instruction qui suit chaque \texttt{@yield}.
+    \end{itemize}
+
+    \medskip
+    Reprendre le processus, c'est appeler la structure : elle saute au bon endroit, exécute jusqu'au \texttt{@yield} suivant et mémorise le nouveau point de suspension.
+\end{frame}
+
+\begin{frame}{Règle 3 : l'automate d'une requête}
+    Le processus \texttt{requete} de l'étude de cas contient trois \texttt{@yield}, donc trois points de suspension.
+
+    \begin{center}
+    \begin{tikzpicture}[font=\footnotesize]
+        \node[etat] (e0) at (0, 0) {début};
+        \node[etat] (e1) at (3.6, 0) {1};
+        \node[etat] (e2) at (7.4, 0) {2};
+        \node[etat] (e3) at (10.6, 0) {3};
+        \node[etat, double] (fin) at (13.2, 0) {fin};
+        \draw[fleche] (e0) -- node[above, align=center] {\texttt{@yield req |}\\\texttt{timeout(sim, delai)}} (e1);
+        \draw[fleche] (e1) -- node[above, align=center] {serveur obtenu :\\\texttt{@yield timeout(sim, duree)}} (e2);
+        \draw[fleche] (e2) -- node[above, align=center] {\texttt{@yield}\\\texttt{release(...)}} (e3);
+        \draw[fleche] (e3) -- (fin);
+        \draw[fleche, red] (e1) to[bend right=22] node[below] {délai expiré : \texttt{cancel}, abandon} (fin);
+    \end{tikzpicture}
+    \end{center}
+
+    \begin{itemize}
+        \item États 1, 2, 3 : le processus est suspendu, en attente d'un événement.
+        \item Champs de la structure : les arguments (\texttt{sim}, \texttt{classe}, \texttt{cfg}, \texttt{ctx}, \texttt{col}) et les variables locales qui survivent à un \texttt{@yield} (\texttt{t\_arr}, \texttt{duree}, \texttt{req}).
+    \end{itemize}
+\end{frame}
+
+\begin{frame}{Règle 3 : des champs concrets pour l'automate}
+    Si un champ de l'automate n'a pas un type concret, chaque reprise du processus est instable : on paie le prix de la règle 1 à chaque événement.
+
+    \medskip
+    Deux consignes en découlent.
+
+    \medskip
+    {\blue Typer les arguments} de la fonction \texttt{@resumable} :
+    \begin{center}
+        \texttt{sim::Simulation, classe::Int, cfg::ConfigService, ...}
+    \end{center}
+    Les annotations servent à typer les champs de l'automate.
+
+    \medskip
+    {\blue Ne jamais changer le type d'une variable locale} :
+    \begin{center}
+        écrire \texttt{attente = 0.0}, et non \texttt{attente = 0} suivi d'une affectation flottante.
+    \end{center}
+
+    \medskip
+    Dans le script du début de la séance, \texttt{client(sim, serveurs)} violait la première consigne.
 \end{frame}
 
 \begin{frame}{Débit et profil d'un simulateur}
-    \begin{block}{File M/M/1 avec ConcurrentSim (notebook, section 3.4)}
-        \begin{itemize}
-            \item environ $10^5$ clients par seconde, soit $\approx 4 \times 10^5$ événements par seconde ;
-            \item le profil (\texttt{@profile}) montre que le temps est passé dans l'\textbf{ordonnanceur} (file de priorité des événements, dictionnaires de rappels), pas dans le modèle.
-        \end{itemize}
-    \end{block}
-    \begin{exampleblock}{Prévoir le coût d'une expérience}
-        $R = 100$ réplications de $10^6$ clients $\approx 1\,000$~s sur un fil, $\approx 250$~s sur quatre.
-    \end{exampleblock}
-    Un modèle bien typé est limité par le moteur. Optimiser au-delà demande de changer d'algorithme (moins d'événements), pas de micro-optimiser.
+    Mesure sur une file M/M/1 avec ConcurrentSim (notebook, section 3.4).
+
+    \medskip
+    \begin{itemize}
+        \item Environ $10^5$ clients par seconde.
+        \item Chaque client produit environ 4 événements (arrivée, requête, fin de service, libération) : de l'ordre de {\red $4 \times 10^5$ événements par seconde}.
+    \end{itemize}
+
+    \medskip
+    Le profil (\texttt{@profile}) montre que l'essentiel du temps est passé dans l'{\blue ordonnanceur} : file de priorité des événements, dictionnaires de rappels.
+
+    Il n'est pas passé dans le code du modèle.
+
+    \medskip
+    Un modèle bien typé est limité par le moteur.
+
+    \medskip
+    Aller plus vite demande alors de changer d'algorithme (moins d'événements), pas de micro-optimiser le modèle.
+\end{frame}
+
+\begin{frame}{Prévoir le coût d'une expérience}
+    Le débit mesuré permet de {\blue prévoir} la durée d'une campagne avant de la lancer.
+
+    \medskip
+    Exemple : $R = 100$ réplications de $10^6$ clients chacune.
+    \[
+        {\red \frac{100 \times 10^6 \text{ clients}}{10^5 \text{ clients par seconde}} = 1\,000 \text{ s} \approx 17 \text{ minutes sur un fil.}}
+    \]
+
+    Les réplications sont indépendantes : sur quatre fils, on peut espérer environ $250$~s.
+
+    \medskip
+    Ce calcul guide les choix :
+    \begin{itemize}
+        \item combien de réplications peut-on se permettre ?
+        \item faut-il réduire l'horizon, paralléliser, ou réduire la variance (chapitres 12 et 13) ?
+    \end{itemize}
 \end{frame}
 
 %==============================================================================
-\section{Reproductibilité}
+\section[Reproductibilité]{Reproductibilité}
 %==============================================================================
 
 \begin{frame}{Reproductibilité : quatre choses à contrôler}
-    \begin{columns}[T]
-        \begin{column}{0.48\textwidth}
-            \begin{block}{1. Le code}
-                Dépôt \texttt{git} ; une étiquette (\texttt{git tag}) pour chaque version qui a produit des résultats.
-            \end{block}
-            \begin{block}{2. Les versions}
-                \begin{itemize}
-                    \item \texttt{Project.toml} : dépendances directes et \texttt{[compat]} ;
-                    \item \texttt{Manifest.toml} : versions exactes de tout l'arbre, à archiver pour un rapport ;
-                    \item \texttt{Pkg.instantiate()} recrée l'environnement.
-                \end{itemize}
-            \end{block}
-        \end{column}
-        \begin{column}{0.48\textwidth}
-            \begin{block}{3. Les germes}
-                Un germe par expérience, passé à \texttt{MRG32k3aGen} et écrit dans le rapport ; jamais le générateur global implicite.
-            \end{block}
-            \begin{block}{4. Le parallélisme}
-                Sous-flux préparés \textbf{en série} avant \texttt{Threads.@threads} : la réplication $r$ reçoit les mêmes nombres quel que soit le nombre de fils.
-            \end{block}
-        \end{column}
-    \end{columns}
+    Un résultat de simulation dépend de quatre choses : le {\blue code}, les {\blue versions} des paquets, les {\blue germes} et, en parallèle, l'{\blue affectation des nombres aléatoires} aux réplications. Chacune se contrôle.
+
+    \medskip
+    {\blue 1. Le code.} Un dépôt \texttt{git}, avec une étiquette (\texttt{git tag}) pour chaque version ayant produit des résultats publiés.
+
+    \medskip
+    {\blue 2. Les versions.} Deux fichiers décrivent l'environnement Julia :
+    \begin{itemize}
+        \item \texttt{Project.toml} déclare les dépendances directes et leurs bornes de compatibilité (\texttt{[compat]}) ;
+        \item \texttt{Manifest.toml}, créé par \texttt{Pkg.instantiate()}, enregistre les versions exactes de \emph{toutes} les dépendances.
+    \end{itemize}
+
+    \medskip
+    Le dépôt du cours n'archive pas \texttt{Manifest.toml}, pour que chacun obtienne des versions récentes. Pour un rapport ou un article qui doit être reproduit à l'identique, on l'archive avec le code.
+\end{frame}
+
+\begin{frame}
+    \frametitle{Reproductibilité : germes et parallélisme}
+    {\blue 3. Les germes.} Un seul germe par expérience, passé à \texttt{MRG32k3aGen}, écrit dans la configuration ou le rapport. Jamais le générateur global implicite.
+
+    \medskip
+    {\blue 4. Le parallélisme.} Les sous-flux sont préparés {\red en série}, avant la boucle parallèle.
+
+    \begin{center}
+    \begin{tikzpicture}[font=\footnotesize]
+        \node[boite] (g) at (0, 0) {germe\\2026};
+        \node[boite] (f) at (3.0, 0) {4 flux maîtres\\\texttt{FluxService(2026)}};
+        \node[boite, minimum width=2.6cm] (r1) at (7.4, 0.95) {sous-flux 1};
+        \node[boite, minimum width=2.6cm] (r2) at (7.4, 0.2) {sous-flux 2};
+        \node at (7.4, -0.3) {$\vdots$};
+        \node[boite, minimum width=2.6cm] (r3) at (7.4, -0.95) {sous-flux $R$};
+        \node[boite] (t1) at (11.6, 0.6) {fil 1 : réplications $1, 3, \dots$};
+        \node[boite] (t2) at (11.6, -0.6) {fil 2 : réplications $2, 4, \dots$};
+        \draw[fleche] (g) -- (f);
+        \draw[fleche] (f.east) -- (r1.west);
+        \draw[fleche] (f.east) -- (r2.west);
+        \draw[fleche] (f.east) -- (r3.west);
+        \draw[fleche, violetMotCle] (r1.east) -- (t1.west);
+        \draw[fleche, violetMotCle] (r2.east) -- (t2.west);
+        \draw[fleche, violetMotCle] (r3.east) -- (t2.west);
+        \node[below] at (5.2, -1.4) {en série (\texttt{flux\_replication!})};
+        \node[below, violetMotCle] at (10.6, -1.4) {en parallèle (\texttt{Threads.@threads})};
+    \end{tikzpicture}
+    \end{center}
+
+    La réplication $r$ reçoit toujours le sous-flux $r$ : le résultat ne dépend ni du nombre de fils, ni de l'ordre d'exécution.
 \end{frame}
 
 \begin{frame}{Organisation d'un dépôt de projet}
-    \begin{block}{Arborescence recommandée}
-        \begin{itemize}
-            \item \texttt{Project.toml}, \texttt{Manifest.toml} : environnement ;
-            \item \texttt{src/Configuration.jl} : structures paramétriques (couche 1) ;
-            \item \texttt{src/Contexte.jl} : ressources et flux \texttt{MRG32k3a} (couche 2) ;
-            \item \texttt{src/Processus.jl} : coroutines \texttt{@resumable} (couche 3) ;
-            \item collecteurs : \texttt{SimCollectors.jl} (couche 4), plus vos indicateurs métier ;
-            \item \texttt{test/runtests.jl} : tests unitaires et de validation (chapitre 10) ;
-            \item \texttt{.github/workflows/CI.yml} : intégration continue (chapitre 10) ;
-            \item \texttt{scripts/experiences.jl} : campagnes de simulation et figures.
-        \end{itemize}
-    \end{block}
-\end{frame}
+    Les quatre couches se retrouvent dans l'arborescence.
 
-%==============================================================================
-\section{Étude de cas : un service web multi-classes}
-%==============================================================================
-
-\begin{frame}{Étude de cas : un service web multi-classes}
+    \medskip
     \begin{itemize}
-        \item $c$ serveurs : \texttt{monitor(Resource(sim, c))} ;
-        \item requêtes \textbf{interactives} : priorité 1, une toutes les 5~ms, expiration à 100~ms ;
-        \item requêtes \textbf{de lot} : priorité 2, une toutes les 20~ms, expiration à 1\,000~ms ;
-        \item traitement $\mathrm{Gamma}(2{,}5;\, 8)$, moyenne 20~ms ; charge offerte $= 0{,}25 \times 20 = 5$ serveurs ;
-        \item une requête sans serveur à l'expiration abandonne (\emph{reneging}).
+        \item \texttt{Project.toml}, \texttt{Manifest.toml} : l'environnement.
+        \item \texttt{src/Configuration.jl} : structures paramétriques (couche 1).
+        \item \texttt{src/Contexte.jl} : ressources et flux \texttt{MRG32k3a} (couche 2).
+        \item \texttt{src/Processus.jl} : coroutines \texttt{@resumable} (couche 3).
+        \item Collecteurs : \texttt{SimCollectors.jl}, plus vos indicateurs métier (couche 4).
+        \item \texttt{test/runtests.jl} : tests unitaires et de validation (chapitre 10).
+        \item \texttt{.github/workflows/CI.yml} : intégration continue (chapitre 10).
+        \item \texttt{scripts/experiences.jl} : campagnes de simulation et figures.
     \end{itemize}
-    \vspace{0.2cm}
-    \begin{exampleblock}{Résultats avec $c = 6$ (20 réplications d'une minute)}
-        \begin{itemize}
-            \item attente interactive : $4{,}4 \pm 0{,}1$~ms ; attente lot : $24{,}9 \pm 1{,}6$~ms ;
-            \item utilisation : $0{,}833 \approx 5/6$ ; aucune expiration.
-        \end{itemize}
-        La priorité protège les requêtes interactives.
-    \end{exampleblock}
+
+    \medskip
+    Le modèle (\texttt{src/}) ne lance aucune expérience ; les expériences (\texttt{scripts/}) ne contiennent aucune logique du modèle.
 \end{frame}
 
-\begin{frame}[fragile]{Couche 3 : le cycle de vie d'une requête}
+%==============================================================================
+\section[Étude de cas]{Étude de cas : un service web multi-classes}
+%==============================================================================
+
+\begin{frame}[fragile]{Couche 4 : les collecteurs du modèle}
+    Le moniteur tient l'occupation, la file et les attentes de toutes les requêtes servies. Les attentes {\blue par classe} et les abandons sont propres au modèle.
+
+    \medskip
+\begin{lstlisting}
+struct Collecteurs                      # classe 1 = interactif, 2 = lot
+    attente::NTuple{2, Tally}
+    arrivees::Vector{Int}
+    abandons::Vector{Int}
+end
+Collecteurs() = Collecteurs((Tally("attente interactif"), Tally("attente lot")),
+                            [0, 0], [0, 0])
+function reinitialiser!(col::Collecteurs)
+    foreach(reset!, col.attente); fill!(col.arrivees, 0); fill!(col.abandons, 0)
+    return col
+end
+taux_abandon(col::Collecteurs) = sum(col.abandons) / max(1, sum(col.arrivees))
+\end{lstlisting}
+
+    \medskip
+    Tous les champs ont un type concret, et la structure est passée en argument aux processus : aucune variable globale (règle 2).
+\end{frame}
+
+\begin{frame}{Couche 3 : la vie d'une requête}
+    À son arrivée, la requête demande un serveur et arme en même temps une minuterie égale à son délai d'expiration. Le premier des deux événements décide de la suite.
+
+    \begin{center}
+    \begin{tikzpicture}[font=\footnotesize, >=Stealth]
+        % cas 1 : servie
+        \node[left] at (-0.2, 1.6) {servie};
+        \draw[->, thick] (0, 1.6) -- (12.2, 1.6);
+        \draw[very thick, bleuUni] (0.6, 1.6) -- (3.4, 1.6);
+        \draw[line width=3pt, vertCode] (3.4, 1.6) -- (8.6, 1.6);
+        \foreach \x in {0.6, 3.4, 8.6} { \draw[thick] (\x, 1.45) -- (\x, 1.75); }
+        \draw[thick, dashed, gray] (10.4, 1.45) -- (10.4, 1.75);
+        \node[above] at (0.6, 1.75) {arrivée};
+        \node[above] at (3.4, 1.75) {serveur obtenu};
+        \node[above] at (8.6, 1.75) {\texttt{release}};
+        \node[above, gray] at (10.4, 1.75) {(délai)};
+        \node[below, bleuUni] at (2.0, 1.55) {attente};
+        \node[below, vertCode] at (6.0, 1.55) {traitement (\texttt{duree})};
+        % cas 2 : abandon
+        \node[left] at (-0.2, 0) {expirée};
+        \draw[->, thick] (0, 0) -- (12.2, 0);
+        \draw[very thick, red] (0.6, 0) -- (10.4, 0);
+        \foreach \x in {0.6, 10.4} { \draw[thick] (\x, -0.15) -- (\x, 0.15); }
+        \node[above] at (0.6, 0.15) {arrivée};
+        \node[above, red] at (10.4, 0.15) {délai : \texttt{cancel}, abandon};
+        \node[below, red] at (5.5, -0.05) {attente sans serveur pendant tout le délai};
+        \node[right] at (12.2, 0) {$t$};
+        \node[right] at (12.2, 1.6) {$t$};
+    \end{tikzpicture}
+    \end{center}
+
+    Dans le code, cette course s'écrit \texttt{@yield req | timeout(sim, delai)} : c'est le motif d'abandon du chapitre 3. La priorité se passe à la requête : \texttt{request(m; priority = classe)}, la plus petite valeur étant servie d'abord.
+\end{frame}
+
+\begin{frame}[fragile]{Couche 3 : le processus \texttt{requete}}
 \begin{lstlisting}
 @resumable function requete(sim::Simulation, classe::Int, cfg::ConfigService,
                             ctx::ContexteService, col::Collecteurs)
@@ -385,7 +1091,7 @@ Body::Float64
     col.arrivees[classe] += 1
     duree = rand(ctx.flux.service, cfg.service)
     delai = rand(ctx.flux.delai, classe == 1 ? cfg.delai_interactif : cfg.delai_lot)
-    req = request(ctx.serveurs; priority = classe)     # moniteur SimCollectors
+    req = request(ctx.serveurs; priority = classe)
     @yield req | timeout(sim, delai)
     if state(req) == ConcurrentSim.idle            # expiration avant d'être servie
         cancel(ctx.serveurs, req)
@@ -396,7 +1102,54 @@ Body::Float64
         @yield release(ctx.serveurs)
     end
 end
+\end{lstlisting}
+\end{frame}
 
+\begin{frame}[fragile]{Couche 3 : la source}
+\begin{lstlisting}
+@resumable function source(sim::Simulation, classe::Int, cfg::ConfigService,
+                           ctx::ContexteService, col::Collecteurs)
+    rng = classe == 1 ? ctx.flux.arr_interactif : ctx.flux.arr_lot
+    loi = classe == 1 ? cfg.inter_interactif : cfg.inter_lot
+    while true
+        @yield timeout(sim, rand(rng, loi))
+        @process requete(sim, classe, cfg, ctx, col)
+    end
+end
+\end{lstlisting}
+
+    \medskip
+    Une source par classe : elle choisit son flux d'arrivées et sa loi, puis lance un processus \texttt{requete} à chaque arrivée.
+
+    \medskip
+    Dans \texttt{requete}, la durée et le délai sont tirés dès l'arrivée, chacun sur son flux : la consommation de nombres aléatoires ne dépend pas du sort de la requête. C'est ce qui garde les sources synchronisées d'un scénario à l'autre.
+\end{frame}
+
+\begin{frame}[fragile]{Une réplication}
+\begin{lstlisting}
+function replication(cfg::ConfigService, flux::FluxService)
+    ctx = ContexteService(cfg, flux)
+    col = Collecteurs()
+    cfg.rechauffement > 0 && @process fin_rechauffement(ctx.sim, cfg, ctx, col)
+    @process source(ctx.sim, 1, cfg, ctx, col)
+    @process source(ctx.sim, 2, cfg, ctx, col)
+    run(ctx.sim, cfg.horizon)
+    return ctx, col
+end
+\end{lstlisting}
+
+    \medskip
+    Une réplication crée son contexte et ses collecteurs, lance les deux sources et, s'il y a lieu, le processus de fin de réchauffement, puis exécute la simulation jusqu'à l'horizon.
+
+    \medskip
+    \texttt{replication} est une fonction de ses seuls arguments, sans effet de bord : on peut la tester, et l'appeler en parallèle.
+\end{frame}
+
+\begin{frame}[fragile]{La fin du réchauffement est un processus comme un autre}
+    Le système démarre vide : les attentes mesurées au début sont trop faibles. On ne veut observer qu'après une période de réchauffement.
+
+    \medskip
+\begin{lstlisting}
 @resumable function fin_rechauffement(sim::Simulation, cfg::ConfigService,
                                       ctx::ContexteService, col::Collecteurs)
     @yield timeout(sim, cfg.rechauffement)
@@ -404,15 +1157,22 @@ end
     reinitialiser!(col)
 end
 \end{lstlisting}
+
+    \medskip
+    \begin{itemize}
+        \item \texttt{init!(ctx.serveurs)} redémarre les fenêtres d'observation du moniteur à \texttt{now(sim)}, en conservant l'état courant (serveurs occupés, file).
+        \item \texttt{reinitialiser!} vide les autres collecteurs.
+    \end{itemize}
+
+    \medskip
+    Sur un horizon très court ($0{,}5$~s, 100 réplications, notebook), l'attente moyenne estimée des requêtes de lot passe de $14{,}6$~ms sans réchauffement à $22{,}0$~ms avec 1~s de réchauffement.
 \end{frame}
 
-\begin{frame}[fragile]{Campagne de $R$ réplications en parallèle}
+\begin{frame}[fragile]{Une campagne de $R$ réplications en parallèle}
 \begin{lstlisting}
-cfg = ConfigService(6, 1_000.0, 61_000.0, Exponential(5.0), Exponential(20.0),
-                    Gamma(2.5, 8.0), Dirac(100.0), Dirac(1_000.0))
 flux = FluxService(2026)
 R = 20
-flux_reps = [flux_replication!(flux) for _ in 1:R]   # en série : reproductible
+flux_reps = [flux_replication!(flux) for _ in 1:R]      # en série : reproductible
 resultats = Vector{Any}(undef, R)
 Threads.@threads for r in 1:R
     resultats[r] = replication(cfg, flux_reps[r])
@@ -423,13 +1183,42 @@ for (ctx, col) in resultats            # une observation i.i.d. par réplication
     add!(ind[1], mean(col.attente[1])); add!(ind[2], mean(col.attente[2]))
     add!(ind[3], taux_abandon(col));    add!(ind[4], utilization(ctx.serveurs))
 end
-report(ind)                            # IC valides : observations indépendantes
+report(ind)
 \end{lstlisting}
+
+    Chaque réplication fournit {\blue une} observation de chaque indicateur. Ces observations sont indépendantes : l'intervalle de confiance de \texttt{report} est cette fois valide.
+\end{frame}
+
+\begin{frame}{Résultats avec $c = 6$ serveurs}
+    20 réplications d'une minute, après 1~s de réchauffement (germe 2026) ; intervalles de confiance à 95\,\%.
+
+    \begin{center}
+    \small
+    \begin{tabular}{lc}
+    \toprule
+    \textbf{Indicateur} & \textbf{Estimation} \\
+    \midrule
+    Attente moyenne, requêtes interactives & $4{,}4 \pm 0{,}1$~ms \\
+    Attente moyenne, requêtes de lot & $24{,}9 \pm 1{,}6$~ms \\
+    Taux d'expiration & $0$ \\
+    Utilisation des serveurs & $0{,}833$ \\
+    \bottomrule
+    \end{tabular}
+    \end{center}
+
+    \begin{itemize}
+        \item {\blue Contrôle de cohérence} : sans abandon, l'utilisation doit valoir la charge offerte divisée par le nombre de serveurs, $5/6 = 0{,}833$. C'est le cas.
+        \item La priorité protège les requêtes interactives : elles attendent cinq à six fois moins que les requêtes de lot.
+        \item L'objectif de 2~ms d'attente interactive n'est pas atteint : 6 serveurs ne suffisent pas.
+    \end{itemize}
 \end{frame}
 
 \begin{frame}{Dimensionnement : combien de serveurs ?}
-    Objectif : attente interactive moyenne $< 2$~ms et moins de 1\,\% d'expirations. Mêmes sous-flux pour chaque $c$ (nombres aléatoires communs, chapitre 13).
-    \vspace{0.2cm}
+    Objectif : attente interactive moyenne inférieure à 2~ms et moins de 1\,\% d'expirations.
+
+    \medskip
+    20 réplications de 30~s pour chaque $c$, avec les {\blue mêmes sous-flux} : la réplication $r$ voit les mêmes arrivées et les mêmes durées quel que soit $c$ (nombres aléatoires communs, chapitre 13).
+
     \begin{center}
     \small
     \begin{tabular}{ccccc}
@@ -438,62 +1227,151 @@ report(ind)                            # IC valides : observations indépendante
     \midrule
     5 & $14{,}1 \pm 0{,}5$ & $442 \pm 54$ & $1{,}1 \pm 0{,}3$ & 98,6 \\
     6 & $4{,}47 \pm 0{,}14$ & $24{,}3 \pm 2{,}0$ & 0 & 83,2 \\
-    \textbf{7} & $\mathbf{1{,}69 \pm 0{,}06}$ & $5{,}5 \pm 0{,}3$ & 0 & 71,4 \\
+    {\red 7} & ${\red 1{,}69 \pm 0{,}06}$ & $5{,}5 \pm 0{,}3$ & 0 & 71,4 \\
     8 & $0{,}67 \pm 0{,}03$ & $1{,}7 \pm 0{,}1$ & 0 & 62,4 \\
     \bottomrule
     \end{tabular}
     \end{center}
-    \vspace{0.2cm}
-    5 serveurs saturent le système ; 6 suffisent pour les expirations mais pas pour l'attente ; \textbf{7} est le plus petit nombre qui satisfait les deux critères.
+
+    Utilisations attendues sans abandon, $5/c$ : $83{,}3$, $71{,}4$ et $62{,}5\,\%$ pour $c = 6, 7, 8$. Les mesures concordent.
 \end{frame}
 
-%==============================================================================
-\section{Synthèse}
-%==============================================================================
+\begin{frame}{Dimensionnement : lecture des résultats}
+    \begin{columns}[c]
+        \begin{column}{0.53\textwidth}
+            \centering
+            \begin{tikzpicture}
+                \begin{axis}[
+                    width=7.6cm, height=5.9cm,
+                    ymode=log, xmin=4.6, xmax=8.4, ymin=0.4, ymax=1000,
+                    xtick={5,6,7,8}, xlabel={nombre de serveurs $c$},
+                    ylabel={attente moyenne (ms)},
+                    tick label style={font=\footnotesize}, label style={font=\footnotesize},
+                    legend style={font=\footnotesize, draw=none, at={(0.98,0.98)}, anchor=north east},
+                    legend cell align=left]
+                    \addplot[bleuUni, very thick, mark=*, error bars/.cd, y dir=both, y explicit]
+                        coordinates {(5,14.12) +- (0,0.51) (6,4.47) +- (0,0.14) (7,1.69) +- (0,0.06) (8,0.67) +- (0,0.03)};
+                    \addlegendentry{interactives}
+                    \addplot[vertCode, very thick, mark=square*, error bars/.cd, y dir=both, y explicit]
+                        coordinates {(5,441.5) +- (0,53.8) (6,24.3) +- (0,2.0) (7,5.5) +- (0,0.3) (8,1.7) +- (0,0.1)};
+                    \addlegendentry{de lot}
+                    \addplot[red, dashed, thick] coordinates {(4.6,2) (8.4,2)};
+                    \addlegendentry{objectif : 2~ms}
+                \end{axis}
+            \end{tikzpicture}
+        \end{column}
+        \begin{column}{0.45\textwidth}
+            \raggedright
+            {\blue $c = 5$} : saturation. Les requêtes de lot attendent près d'une demi-seconde et $1{,}1\,\%$ des requêtes expirent.
+
+            \medskip
+            {\blue $c = 6$} : plus d'expiration, mais l'attente interactive ($4{,}5$~ms) dépasse l'objectif.
+
+            \medskip
+            {\red $c = 7$} : le plus petit nombre de serveurs qui satisfait les deux critères.
+
+            \medskip
+            {\blue $c = 8$} : on paie un serveur de plus, utilisé à $62\,\%$.
+        \end{column}
+    \end{columns}
+
+    \medskip
+    L'échelle verticale est logarithmique : chaque serveur ajouté divise l'attente interactive par $2{,}5$ à $3$ ; pour les requêtes de lot, le facteur atteint 18 en sortant de la saturation.
+\end{frame}
 
 \begin{frame}{Liste de contrôle avant une campagne de simulation}
     \begin{enumerate}
-        \item Aucune variable globale non \texttt{const} lue dans une fonction \texttt{@resumable}.
+        \item Aucune variable globale non \texttt{const} n'est lue dans une fonction \texttt{@resumable}.
         \item Toutes les lois des structures de configuration ont un paramètre de type \texttt{\{D<:Distribution\}}.
         \item Les arguments des \texttt{@resumable} sont typés ; les variables locales gardent leur type.
-        \item \texttt{@code\_warntype} propre et \texttt{@allocated} raisonnable sur une réplication courte.
-        \item Collecteurs \texttt{SimCollectors} réinitialisés à la fin du réchauffement (\texttt{init!}).
+        \item \texttt{@code\_warntype} est propre et \texttt{@allocated} raisonnable sur une réplication courte.
+        \item Les collecteurs sont réinitialisés à la fin du réchauffement (\texttt{init!}, \texttt{reset!}).
         \item Un flux \texttt{MRG32k3a} par source d'aléa, un sous-flux par réplication, préparés en série.
-        \item Intervalles de confiance calculés sur des observations indépendantes (réplications).
+        \item Les intervalles de confiance sont calculés sur des observations indépendantes (une par réplication).
+        \item Le germe, l'étiquette \texttt{git} et le \texttt{Manifest.toml} sont archivés avec les résultats.
     \end{enumerate}
 \end{frame}
 
-\begin{frame}{Synthèse du chapitre 8}
-    \begin{enumerate}
-        \item \textbf{Architecture en 4 couches} : configuration, contexte et flux, processus, collecteurs.
-        \item \textbf{Deux familles de statistiques} : temps discret (Welford, \texttt{Tally}) et temps continu (aire cumulée, \texttt{Accumulate}).
-        \item \textbf{Programmer puis réutiliser} : écrire un \texttt{Tally} une fois pour comprendre, puis utiliser \texttt{SimCollectors.jl}.
-        \item \textbf{Mesurer} : \texttt{@code\_warntype}, \texttt{@allocated}, \texttt{@profile}, \texttt{BenchmarkTools}. Types concrets et pas de globales : gains d'un ordre de grandeur.
-        \item \textbf{Reproductibilité} : \texttt{git}, \texttt{Manifest.toml}, un germe, sous-flux préparés en série.
-    \end{enumerate}
+\begin{frame}{À retenir}
+    \begin{itemize}
+        \item {\blue Quatre couches} : configuration immuable et paramétrique, contexte et flux d'une réplication, processus, collecteurs. Aucun état global.
+        \item {\blue Deux familles de statistiques} : temps discret (une observation par entité) et temps continu (aire sous une trajectoire constante par morceaux). Ne jamais les confondre.
+        \item {\blue Welford} : moyenne et variance en une passe, sans stocker, et sans la soustraction catastrophique de la formule scolaire. La formule de Chan fusionne deux collecteurs.
+        \item {\blue Programmer puis réutiliser} : écrire un \texttt{Tally} une fois pour comprendre, puis utiliser \texttt{SimCollectors.jl} ; intervalles de confiance sur des réplications indépendantes.
+        \item {\blue Mesurer avant d'optimiser} : \texttt{@code\_warntype}, \texttt{@allocated}, \texttt{@profile}. Types concrets et pas de globales ; au-delà, c'est le moteur qui limite.
+        \item {\blue Reproductibilité} : \texttt{git}, \texttt{Manifest.toml}, un germe, des sous-flux préparés en série.
+    \end{itemize}
+\end{frame}
+
+\begin{frame}{Pour aller plus loin}
+    \begin{itemize}
+        \item Notes de cours, chapitre 8 (code complet, exercices, démonstrations en annexe) et notebook du chapitre 8 (toutes les mesures citées).
+        \item B. P. Welford, « Note on a method for calculating corrected sums of squares and products », \emph{Technometrics}, 1962.
+        \item T. F. Chan, G. H. Golub et R. J. LeVeque, « Algorithms for computing the sample variance: analysis and recommendations », \emph{The American Statistician}, 1983.
+        \item P. L'Ecuyer, L. Meliani et J. Vaucher, « SSJ: a framework for stochastic simulation in Java », \emph{Proceedings of the Winter Simulation Conference}, 2002.
+        \item P. L'Ecuyer, R. Simard, E. J. Chen et W. D. Kelton, « An object-oriented random-number package with many long streams and substreams », \emph{Operations Research}, 2002.
+        \item Manuel de Julia, section « Performance Tips ».
+    \end{itemize}
+
+    Suite : simulation continue (chapitre 9), vérification et validation (chapitre 10), analyse des sorties (chapitre 11).
 \end{frame}
 
 \appendix
 \section{Matériel supplémentaire}
 
+\begin{frame}
+    \suppframetitle{Redémarrer une fenêtre d'observation : \texttt{init!}}
+    Que calcule un accumulateur réinitialisé en cours de route ?
+
+    \medskip
+    Exemple déterministe : $Q(t) = 2$ sur $[0, 10)$, puis $Q(t) = 5$ sur $[10, 20]$.
+
+    \medskip
+    \begin{itemize}
+        \item Sans réinitialisation, la moyenne temporelle sur $[0, 20]$ vaut $(2 \times 10 + 5 \times 10)/20 = 3{,}5$.
+        \item Avec une réinitialisation en $t_0 = 5$, l'aire est remise à zéro, mais la valeur courante ($2$) est conservée. En $T = 20$ :
+        \[
+            {\red \frac{2 \times (10 - 5) + 5 \times (20 - 10)}{20 - 5} = \frac{60}{15} = 4.}
+        \]
+    \end{itemize}
+
+    \medskip
+    C'est ce que fait \texttt{init!} à la fin du réchauffement : la fenêtre d'observation repart de \texttt{now(sim)}, et le système n'est pas vidé.
+\end{frame}
+
 \begin{frame}[fragile]
     \suppframetitle{Le centre d'appels multi-compétences}
-    Le même simulateur, d'autres paramètres : appels VIP (priorité 1, un toutes les 2~min) et standard (un toutes les 0,5~min), conversation $\mathrm{Gamma}(2{,}5;\, 0{,}8)$~min, patience exponentielle de moyenne 3~min, 6 agents, 8~h après 1~h de réchauffement.
+    L'architecture ne dépend pas du domaine. Le même simulateur, avec d'autres paramètres, modélise un centre d'appels : appels VIP (priorité 1, un toutes les 2~min) et standard (priorité 2, un toutes les 0,5~min), conversation $\mathrm{Gamma}(2{,}5;\, 0{,}8)$~min, patience exponentielle de moyenne 3~min, 6 agents, journée de 8~h après 1~h de réchauffement.
+
+    \medskip
 \begin{lstlisting}
 cfg_centre = ConfigService(6, 60.0, 540.0, Exponential(2.0), Exponential(0.5),
                            Gamma(2.5, 0.8), Exponential(3.0), Exponential(3.0))
 \end{lstlisting}
-    Sur 30 réplications : attente VIP 0,12~min, attente standard 0,22~min, 7,5\,\% d'abandons, agents occupés 77\,\% du temps. Avec des patiences aléatoires, des abandons ont lieu même à charge modérée.
+
+    \medskip
+    Sur 30 réplications : attente moyenne de 0,12~min pour les VIP et de 0,22~min pour les appels standard ; 7,5\,\% des appelants raccrochent ; les agents sont occupés 77\,\% du temps.
+
+    \medskip
+    Les patiences étant exponentielles et non déterministes, des abandons se produisent même à charge modérée, contrairement au service web.
 \end{frame}
 
 \begin{frame}[fragile]
     \suppframetitle{Mesures robustes avec \texttt{BenchmarkTools.jl}}
+    Une mesure par \texttt{@elapsed} est bruitée (interruptions du système, état des caches). \texttt{BenchmarkTools.jl} répète l'exécution jusqu'à obtenir une estimation stable.
+
+    \medskip
 \begin{lstlisting}
 using BenchmarkTools                     # à ajouter à votre environnement
 @btime somme_tirages($cfg_par, $rng, 500_000)
 @benchmark somme_tirages($cfg_abs, $rng, 500_000)
 \end{lstlisting}
-    Le \texttt{\$} interpole la valeur dans l'expression mesurée : sans lui, on mesurerait aussi l'accès à une variable globale.
+
+    \medskip
+    Le symbole \texttt{\$} interpole la valeur de la variable dans l'expression mesurée.
+
+    \medskip
+    Sans lui, on mesurerait aussi le coût d'accès à une variable globale (règle 2).
 \end{frame}
 
 \end{document}

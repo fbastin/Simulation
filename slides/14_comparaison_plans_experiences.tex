@@ -1,7 +1,23 @@
-\documentclass[usepdftitle=false,aspectratio=169,10pt]{beamer}
+\documentclass[usepdftitle=false,aspectratio=169,compress]{beamer}
 \input{preamble_beamer.tex}
 
 \subtitle{Chapitre 14 : Comparer des configurations, choisir la meilleure, plans $2^k$}
+
+% Réglages propres à cette présentation
+\pgfplotsset{
+    ch14/.style={
+        /pgf/number format/use comma,
+        tick label style={font=\scriptsize},
+        label style={font=\footnotesize},
+        title style={font=\footnotesize},
+        legend style={font=\scriptsize, draw=none, fill=none},
+        axis lines=left,
+    }
+}
+\tikzset{
+    boite/.style={draw, rounded corners=2pt, minimum height=0.65cm, font=\footnotesize, inner sep=3pt},
+    serveur/.style={draw, circle, minimum size=0.48cm, inner sep=0pt, font=\scriptsize},
+}
 
 \begin{document}
 
@@ -9,208 +25,745 @@
     \titlepage
 \end{frame}
 
+\begin{frame}{Objectifs de la séance}
+    Jusqu'ici, nous avons estimé la performance d'{\blue un} modèle (chapitre 11) et réduit la variance de cette estimation (chapitres 12 et 13). En pratique, on simule presque toujours pour {\red décider}.
+
+    \medskip
+
+    À la fin de la séance, vous saurez :
+    \begin{itemize}
+        \item construire un intervalle de confiance pour la différence de deux configurations, avec ou sans nombres aléatoires communs (CRN) ;
+        \item comparer plusieurs configurations à la fois sans perdre le niveau de confiance (Bonferroni) ;
+        \item choisir la meilleure configuration avec une garantie (zone d'indifférence, procédure de Rinott) ;
+        \item mesurer l'effet de plusieurs facteurs et leurs interactions (plan factoriel $2^k$), et exécuter le plan en parallèle de façon reproductible.
+    \end{itemize}
+\end{frame}
+
 \begin{frame}{Plan de la séance}
     \tableofcontents
 \end{frame}
 
+% ==============================================================================
 \section{Le problème de décision}
 
 \begin{frame}{Simuler pour décider}
-    \begin{block}{Service web en grappe (fil rouge)}
-        \begin{itemize}
-            \item Requêtes poissonniennes ($\lambda = 0{,}8$/ms), $c$ serveurs avec une file chacun.
-            \item Répartiteur : \textbf{aléatoire}, \textbf{tourniquet} ou \textbf{file la plus courte} (JSQ).
-            \item Cache : succès avec probabilité $p$ (0,5~ms), sinon base de données (4~ms).
-            \item Réponse d'une réplication : temps de réponse moyen $Y$ (ms).
-        \end{itemize}
-    \end{block}
-    Trois questions de plus en plus générales :
+    Quelle politique de répartition de charge adopter ? Combien de serveurs louer ? Faut-il agrandir le cache ?
+
+    \medskip
+
+    Chaque réponse est une {\blue configuration} du système, et chaque configuration ne peut être qu'{\blue estimée} par simulation. Quatre questions, de plus en plus générales :
     \begin{enumerate}
-        \item Deux configurations diffèrent-elles, et de combien ? \hfill \textbf{IC apparié ou Welch}
-        \item Comment comparer $k$ configurations à la fois ? \hfill \textbf{Bonferroni}
-        \item Laquelle est la meilleure, avec garantie ? \hfill \textbf{Rinott}
-        \item Comment agissent plusieurs facteurs, seuls et ensemble ? \hfill \textbf{Plans $2^k$}
+        \item Deux configurations diffèrent-elles, et de combien ?
+        \item Comment comparer $k$ configurations à la fois ?
+        \item Laquelle est la meilleure, et avec quelle garantie ?
+        \item Comment plusieurs facteurs agissent-ils sur la performance, seuls et ensemble ?
     \end{enumerate}
+
+    \medskip
+
+    Le danger : déclarer « meilleure » une configuration qui n'a gagné que par le hasard des réplications.
 \end{frame}
 
+\begin{frame}{Le fil rouge : un service web en grappe}
+    \begin{center}
+    \begin{tikzpicture}[>=Stealth, font=\footnotesize]
+        \node (src) at (0, 0) {requêtes};
+        \node[boite, fill=bleuUni!10] (rep) at (3.4, 0) {répartiteur};
+        \draw[->, thick] (src) -- node[above] {Poisson, $\lambda$} (rep);
+        \foreach \i/\y in {1/1.2, 2/0.4, 3/-0.4, 4/-1.2} {
+            \draw (6.0, \y+0.2) -- (7.5, \y+0.2) -- (7.5, \y-0.2) -- (6.0, \y-0.2);
+            \foreach \x in {6.9, 7.2} \draw (\x, \y+0.2) -- (\x, \y-0.2);
+            \node[serveur, fill=grisFond] (s\i) at (7.95, \y) {\i};
+            \draw[->] (rep.east) -- (6.0, \y);
+            \draw[->] (s\i.east) -- (9.0, \y);
+        }
+        \node[anchor=west, align=left] at (9.3, 0.55) {succès de cache (prob.\ $p$) :\\service de $0{,}5$~ms en moyenne};
+        \node[anchor=west, align=left] at (9.3, -0.55) {échec (prob.\ $1 - p$) :\\base de données, $4$~ms en moyenne};
+        \node[below=0.15cm of rep, align=center, font=\scriptsize] {aléatoire, tourniquet\\ou file la plus courte};
+        \node[font=\scriptsize] at (6.9, 1.75) {$c$ serveurs, une file chacun};
+    \end{tikzpicture}
+    \end{center}
+    \begin{itemize}
+        \item Arrivées de Poisson de taux $\lambda = 0{,}8$ requête/ms pendant $T = 2000$~ms.
+        \item {\blue Politique} du répartiteur : aléatoire, tourniquet (\emph{round-robin}) ou file la plus courte (\emph{join the shortest queue}, JSQ).
+        \item Une {\blue configuration} est un triplet {\red $(c, \text{politique}, p)$}.
+    \end{itemize}
+\end{frame}
+
+\begin{frame}{La réponse d'une réplication}
+    La {\blue réponse} $Y$ d'une réplication est le {\red temps de réponse moyen} (ms) des requêtes arrivées dans $[0, T]$. Après $T$, on laisse le système se vider : aucune requête n'est censurée.
+
+    \medskip
+
+    La durée moyenne de service et la charge par serveur dépendent de la configuration :
+    \[
+        \E[S] = 0{,}5\,p + 4\,(1 - p), \qquad {\red \rho = \frac{\lambda\, \E[S]}{c}}.
+    \]
+    \begin{center}
+        \begin{tabular}{@{}lcccc@{}}
+            \toprule
+            $(c, p)$ & $(3;\ 0{,}3)$ & $(4;\ 0{,}3)$ & $(3;\ 0{,}6)$ & $(4;\ 0{,}6)$ \\
+            \midrule
+            $\E[S]$ (ms) & $2{,}95$ & $2{,}95$ & $1{,}90$ & $1{,}90$ \\
+            $\rho$ & $0{,}79$ & $0{,}59$ & $0{,}51$ & $0{,}38$ \\
+            \bottomrule
+        \end{tabular}
+    \end{center}
+    Toutes ces configurations sont stables. La politique ne change pas $\rho$ : elle change la façon dont le travail se répartit entre les files, donc l'attente.
+\end{frame}
+
+\begin{frame}[fragile]{Le simulateur : une réplication}
+\begin{lstlisting}
+struct Config
+    c::Int              # nombre de serveurs
+    politique::Symbol   # :aleatoire, :tourniquet ou :jsq
+    p_cache::Float64    # taux de succès du cache
+end
+
+function simuler_service(cfg::Config, flux; lambda = 0.8, horizon = 2000.0)
+    sim = Simulation()
+    serveurs = [Resource(sim, 1) for _ in 1:cfg.c]
+    reponses = Float64[]
+    @process repartiteur(sim, serveurs, cfg, lambda, horizon, flux, reponses)
+    run(sim)                       # le système se vide : pas de censure
+    return mean(reponses)
+end
+\end{lstlisting}
+    \begin{itemize}
+        \item \texttt{flux} est un quadruplet de flux MRG32k3a (chapitre 5) : arrivées, cache, travail, routage.
+        \item Chaque serveur est une \texttt{Resource} de capacité 1 (chapitre 4), avec sa propre file.
+    \end{itemize}
+\end{frame}
+
+\begin{frame}[fragile]{Le simulateur : le répartiteur}
+\begin{lstlisting}
+@resumable function repartiteur(sim::Simulation, serveurs, cfg::Config,
+                                lambda::Float64, horizon::Float64, flux,
+                                reponses::Vector{Float64})
+    f_arr, f_cache, f_trav, f_route = flux     # un flux par source d'aléa
+    n = 0
+    while true
+        @yield timeout(sim, randexp(f_arr) / lambda)
+        now(sim) > horizon && break
+        n += 1
+        # Tous les tirages de la requête sont faits à son arrivée (CRN)
+        succes = rand(f_cache) < cfg.p_cache
+        travail = randexp(f_trav)
+        u = rand(f_route)
+        duree = succes ? 0.5 * travail : 4.0 * travail
+        @process requete(sim, serveurs[choisir(cfg, serveurs, u, n)],
+                         duree, reponses)
+    end
+end
+\end{lstlisting}
+    La requête $n$ consomme toujours les mêmes nombres, quelle que soit la configuration : deux configurations qui rejouent les mêmes flux voient {\red exactement les mêmes requêtes}.
+\end{frame}
+
+\begin{frame}{Notation}
+    \begin{itemize}
+        \item $k$ configurations, numérotées $i = 1, \dots, k$.
+        \item $Y_{ir}$ : réponse de la réplication $r$ de la configuration $i$.
+        \item {\red $\mu_i = \E[Y_{ir}]$} : performance moyenne, inconnue ; $\sigma_i^2 = \Var(Y_{ir})$.
+        \item $\bar{Y}_i$ et $S_i^2$ : moyenne et variance empiriques des réplications de la configuration $i$.
+    \end{itemize}
+
+    \medskip
+
+    Les réplications d'une même configuration sont toujours {\blue indépendantes entre elles} : la réplication $r$ utilise des nombres aléatoires que les autres n'utilisent pas.
+
+    \medskip
+
+    La question du chapitre est ce qui se passe {\blue entre} les configurations : la réplication $r$ de la configuration 1 et la réplication $r$ de la configuration 2 partagent-elles leurs nombres aléatoires ?
+\end{frame}
+
+% ==============================================================================
 \section{Comparer deux configurations}
 
-\begin{frame}{Différences appariées : la méthode à privilégier}
-    Même nombre $R$ de réplications ; la réplication $r$ des deux configurations rejoue \textbf{les mêmes flux} (CRN) :
+\begin{frame}{Un intervalle pour la différence}
+    Deux configurations, de moyennes $\mu_1$ et $\mu_2$. On veut un intervalle de confiance pour
     \[
-        D_r = Y_{1r} - Y_{2r}, \qquad \Var(D_r) = \sigma_1^2 + \sigma_2^2 - 2\Cov(Y_{1r}, Y_{2r}).
+        {\red \zeta = \mu_1 - \mu_2}.
     \]
-    \begin{alertblock}{Intervalle de Student apparié ($R-1$ degrés de liberté)}
-        \[
-            \bar{D} \pm t_{R-1, 1-\alpha/2} \frac{S_D}{\sqrt{R}}
-        \]
-    \end{alertblock}
+    Comparer deux intervalles séparés, un pour $\mu_1$ et un pour $\mu_2$, répond mal à la question : c'est la différence qui nous intéresse, et sa précision dépend de la façon dont les deux séries de réplications sont liées.
+
+    \medskip
+
+    Deux protocoles :
     \begin{itemize}
-        \item C'est l'IC de Student habituel, appliqué à l'échantillon $D_1, \dots, D_R$.
-        \item Les CRN rendent la covariance positive, donc $S_D$ petit.
-        \item Condition : un flux par source d'aléa et des tirages faits à l'arrivée de chaque requête.
+        \item réplications {\blue couplées} par les CRN (chapitre 13) : intervalle de Student sur les différences appariées ;
+        \item réplications {\blue indépendantes} d'une configuration à l'autre : intervalle de Welch.
+    \end{itemize}
+\end{frame}
+
+\begin{frame}{Différences appariées}
+    On effectue $R$ réplications de chaque configuration et l'on forme les différences
+    \[
+        {\red D_r = Y_{1r} - Y_{2r}}, \qquad r = 1, \dots, R.
+    \]
+    Si les réplications sont indépendantes entre elles ($r \neq r'$), les $D_r$ sont i.i.d., d'espérance $\zeta$ et de variance
+    \[
+        {\red \sigma_D^2 = \sigma_1^2 + \sigma_2^2 - 2\,\Cov(Y_{1r}, Y_{2r})}.
+    \]
+    Rien n'exige que $Y_{1r}$ et $Y_{2r}$ soient indépendants.
+
+    \medskip
+
+    Au contraire : si la réplication $r$ des deux configurations rejoue {\blue les mêmes flux}, la covariance est positive et $\sigma_D^2$ diminue.
+\end{frame}
+
+\begin{frame}{L'intervalle de Student apparié}
+    \begin{proposition}[Intervalle de Student apparié]
+        Si les $D_r$ sont i.i.d.\ et approximativement normales (ou si $R$ est assez grand), avec $\bar{D}$ et $S_D^2$ leur moyenne et leur variance empiriques, un intervalle de confiance à $100(1-\alpha)\,\%$ pour $\zeta$ est
+        \[
+            \bar{D} \pm t_{R-1,\, 1-\alpha/2}\, \frac{S_D}{\sqrt{R}}.
+        \]
+    \end{proposition}
+
+    \medskip
+
+    \begin{itemize}
+        \item C'est l'intervalle de Student du chapitre 11, appliqué à l'échantillon $D_1, \dots, D_R$.
+        \item On n'a pas besoin d'estimer la covariance : elle est déjà dans $S_D^2$.
+        \item Idée de la preuve : sous normalité, $(\bar{D} - \zeta) / (S_D / \sqrt{R})$ suit une loi de Student à $R - 1$ degrés de liberté (annexe du chapitre 14 des notes).
     \end{itemize}
 \end{frame}
 
 \begin{frame}{Sans couplage : l'intervalle de Welch}
-    Flux indépendants, $R_1 \neq R_2$ possible, variances différentes :
-    \[
-        (\bar{Y}_1 - \bar{Y}_2) \pm t_{\hat{\nu}, 1-\alpha/2} \sqrt{\frac{S_1^2}{R_1} + \frac{S_2^2}{R_2}},
-        \qquad
-        \hat{\nu} = \frac{\left( S_1^2/R_1 + S_2^2/R_2 \right)^2}{\frac{(S_1^2/R_1)^2}{R_1 - 1} + \frac{(S_2^2/R_2)^2}{R_2 - 1}}.
-    \]
-    \begin{exampleblock}{Résultat du notebook : cache $30\,\% \to 35\,\%$ (4 serveurs, JSQ), $R = 25$}
-        \centering
-        \begin{tabular}{@{}lcc@{}}
-            \toprule
-            Méthode & Différence (ms) & Demi-largeur 95\,\% \\
-            \midrule
-            Welch (indépendant) & $0{,}354$ & $0{,}128$ \\
-            Apparié (CRN, corrélation $0{,}96$) & $0{,}337$ & $\mathbf{0{,}030}$ \\
-            \bottomrule
-        \end{tabular}
-    \end{exampleblock}
-    Intervalle 4 fois plus étroit, soit environ 18 fois moins de réplications pour la même précision.
+    Flux indépendants d'une configuration à l'autre, nombres de réplications $R_1$ et $R_2$ éventuellement différents, variances différentes (en simulation, la variance croît avec la congestion).
+
+    \begin{proposition}[Intervalle de Welch-Satterthwaite]
+        Un intervalle de confiance approché à $100(1-\alpha)\,\%$ pour $\zeta$ est
+        \[
+            (\bar{Y}_1 - \bar{Y}_2) \pm t_{\hat{\nu},\, 1-\alpha/2} \sqrt{\frac{S_1^2}{R_1} + \frac{S_2^2}{R_2}},
+            \qquad
+            \hat{\nu} = \frac{\left( S_1^2/R_1 + S_2^2/R_2 \right)^2}{\dfrac{(S_1^2/R_1)^2}{R_1 - 1} + \dfrac{(S_2^2/R_2)^2}{R_2 - 1}}.
+        \]
+    \end{proposition}
+
+    \medskip
+
+    Le nombre de degrés de liberté $\hat{\nu}$ n'est pas entier, et $\min(R_1, R_2) - 1 \le \hat{\nu} \le R_1 + R_2 - 2$.
+\end{frame}
+
+\begin{frame}[fragile]{Les deux intervalles en Julia}
+\begin{lstlisting}
+function ic_welch(Y1, Y2; alpha = 0.05)
+    v1, v2 = var(Y1) / length(Y1), var(Y2) / length(Y2)
+    nu = (v1 + v2)^2 / (v1^2 / (length(Y1) - 1) + v2^2 / (length(Y2) - 1))
+    hw = quantile(TDist(nu), 1 - alpha / 2) * sqrt(v1 + v2)
+    d = mean(Y1) - mean(Y2)
+    return (diff = d, ic = (d - hw, d + hw), hw = hw, nu = nu)
+end
+
+function ic_apparie(Y1, Y2; alpha = 0.05)
+    D = Y1 .- Y2
+    R = length(D)
+    hw = quantile(TDist(R - 1), 1 - alpha / 2) * std(D) / sqrt(R)
+    return (diff = mean(D), ic = (mean(D) - hw, mean(D) + hw), hw = hw,
+            rho = cor(Y1, Y2))
+end
+\end{lstlisting}
+    \texttt{TDist} vient de \texttt{Distributions.jl} et accepte un nombre de degrés de liberté non entier.
+\end{frame}
+
+\begin{frame}[fragile]{Exemple : faut-il agrandir le cache ?}
+    Grappe de 4 serveurs, politique JSQ. Agrandir le cache ferait passer le taux de succès de $p = 0{,}30$ (configuration $A$) à $p = 0{,}35$ (configuration $B$). On simule $R = 25$ réplications.
+\begin{lstlisting}
+A = Config(4, :jsq, 0.30)
+B = Config(4, :jsq, 0.35)
+R = 25
+gen = MRG32k3aGen(2026)
+flux_A = quadruplets(gen, R)          # réplications de A
+flux_B = quadruplets(gen, R)          # réplications indépendantes de B
+YA     = [simuler_service(A, rejouer(flux_A[r])) for r in 1:R]
+YB_ind = [simuler_service(B, rejouer(flux_B[r])) for r in 1:R]
+YB_crn = [simuler_service(B, rejouer(flux_A[r])) for r in 1:R]   # CRN
+\end{lstlisting}
+    \begin{itemize}
+        \item \texttt{quadruplets(gen, R)} crée $R$ quadruplets de flux disjoints ; \texttt{rejouer} en donne une copie rembobinée.
+        \item \texttt{YB\_crn} rejoue pour $B$ les flux de $A$ : mêmes arrivées, mêmes quantités de travail.
+    \end{itemize}
+\end{frame}
+
+\begin{frame}{Exemple : ce que font les CRN}
+    \begin{center}
+    \begin{tikzpicture}
+        \begin{axis}[ch14, name=g, width=6.1cm, height=5.0cm,
+            xmin=3.45, xmax=4.6, ymin=3.05, ymax=4.2,
+            xlabel={$Y_{A,r}$ (ms)}, ylabel={$Y_{B,r}$ (ms)},
+            title={Flux indépendants : corrélation $0{,}25$}]
+            \addplot[only marks, mark=*, mark size=1.4pt, bleuUni] coordinates {(4.287, 3.634) (4.222, 3.591) (3.878, 3.825) (4.127, 3.908) (3.91, 3.399) (3.678, 3.576) (3.704, 3.656) (3.759, 3.128) (4.072, 3.449) (4.054, 3.984) (4.118, 3.549) (3.956, 3.96) (3.622, 3.71) (4.292, 3.548) (3.556, 3.42) (3.925, 3.559) (3.827, 3.74) (3.755, 3.719) (4.504, 3.807) (3.61, 3.361) (3.974, 3.644) (4.006, 3.555) (4.017, 3.459) (4.307, 3.484) (3.825, 3.457)};
+        \end{axis}
+        \begin{axis}[ch14, at={(g.east)}, anchor=west, xshift=1.6cm, width=6.1cm, height=5.0cm,
+            xmin=3.45, xmax=4.6, ymin=3.05, ymax=4.2,
+            xlabel={$Y_{A,r}$ (ms)}, ylabel={$Y_{B,r}$ (ms)},
+            title={CRN : corrélation $0{,}96$}]
+            \addplot[only marks, mark=*, mark size=1.4pt, red] coordinates {(4.287, 3.911) (4.222, 3.843) (3.878, 3.481) (4.127, 3.765) (3.91, 3.735) (3.678, 3.352) (3.704, 3.288) (3.759, 3.54) (4.072, 3.762) (4.054, 3.76) (4.118, 3.792) (3.956, 3.604) (3.622, 3.326) (4.292, 3.885) (3.556, 3.27) (3.925, 3.461) (3.827, 3.471) (3.755, 3.537) (4.504, 4.069) (3.61, 3.333) (3.974, 3.694) (4.006, 3.667) (4.017, 3.595) (4.307, 3.886) (3.825, 3.545)};
+        \end{axis}
+    \end{tikzpicture}
+    \end{center}
+    Chaque point est une réplication $r$ (résultats du notebook du chapitre 14). Avec les CRN, une réplication chargée pour $A$ l'est aussi pour $B$ : la différence $D_r$ varie beaucoup moins que $Y_{A,r}$ et $Y_{B,r}$.
+\end{frame}
+
+\begin{frame}{Exemple : l'intervalle de Welch, pas à pas}
+    Réplications indépendantes : $\bar{Y}_A = 3{,}959$, $\bar{Y}_B = 3{,}605$, $S_A^2 = 0{,}0606$, $S_B^2 = 0{,}0398$.
+    \begin{enumerate}
+        \item Différence estimée : $\bar{Y}_A - \bar{Y}_B = 0{,}354$~ms.
+        \item Variance de la différence :
+        \[
+            \frac{S_A^2}{R} + \frac{S_B^2}{R} = \frac{0{,}0606}{25} + \frac{0{,}0398}{25} = 0{,}00402, \qquad \text{écart-type } 0{,}0634.
+        \]
+        \item Degrés de liberté : $\hat{\nu} = 46{,}0$, d'où $t_{46{,}0;\ 0{,}975} = 2{,}013$.
+        \item Demi-largeur : $2{,}013 \times 0{,}0634 = 0{,}128$.
+    \end{enumerate}
+
+    \medskip
+
+    \centering
+    {\red Welch : $\zeta \in [0{,}227 ;\ 0{,}482]$~ms} au niveau $95\,\%$.
+\end{frame}
+
+\begin{frame}{Exemple : l'intervalle apparié, pas à pas}
+    Avec les CRN : $S_A^2 = 0{,}0606$, $S_B^2 = 0{,}0478$, covariance empirique $0{,}0515$ (corrélation $0{,}96$).
+    \begin{enumerate}
+        \item Différence estimée : $\bar{D} = 0{,}337$~ms.
+        \item Variance des différences :
+        \[
+            S_D^2 = 0{,}0606 + 0{,}0478 - 2 \times 0{,}0515 = 0{,}0054, \qquad S_D = 0{,}0738.
+        \]
+        Sans la covariance, on aurait $0{,}108$ : {\blue vingt fois plus}.
+        \item Quantile : $t_{24;\ 0{,}975} = 2{,}064$.
+        \item Demi-largeur : $2{,}064 \times 0{,}0738 / \sqrt{25} = 0{,}030$.
+    \end{enumerate}
+
+    \medskip
+
+    \centering
+    {\red Apparié : $\zeta \in [0{,}306 ;\ 0{,}367]$~ms} au niveau $95\,\%$.
+\end{frame}
+
+\begin{frame}{Exemple : les deux intervalles côte à côte}
+    \begin{center}
+    \begin{tikzpicture}[x=20cm, y=1cm, >=Stealth, font=\footnotesize]
+        \draw[->, thick] (-0.03, 0) -- (0.57, 0) node[below, xshift=-0.3cm, yshift=-0.35cm] {$\zeta = \mu_A - \mu_B$ (ms)};
+        \foreach \x/\l in {0/0, 0.1/{0{,}1}, 0.2/{0{,}2}, 0.3/{0{,}3}, 0.4/{0{,}4}, 0.5/{0{,}5}}
+            \draw (\x, 0.08) -- (\x, -0.08) node[below] {$\l$};
+        \draw[dashed, gray] (0, 0) -- (0, 2.6);
+        % différences appariées observées
+        \foreach \d in {0.376, 0.379, 0.397, 0.362, 0.175, 0.327, 0.416, 0.219, 0.309, 0.294, 0.326, 0.352, 0.295, 0.408, 0.287, 0.464, 0.355, 0.218, 0.435, 0.278, 0.28, 0.339, 0.422, 0.421, 0.28} \draw[red!60] (\d, 0.22) -- (\d, 0.48);
+        \node[anchor=east, red!70!black, font=\scriptsize] at (0.165, 0.35) {les 25 différences $D_r$};
+        % apparié
+        \draw[very thick, red] (0.306, 1.1) -- (0.367, 1.1);
+        \draw[very thick, red] (0.306, 1.0) -- (0.306, 1.2) (0.367, 1.0) -- (0.367, 1.2);
+        \fill[red] (0.3365, 1.1) circle (2pt);
+        \node[anchor=west, red] at (0.385, 1.1) {apparié (CRN) : $0{,}337 \pm 0{,}030$};
+        % Welch
+        \draw[very thick, bleuUni] (0.227, 2.0) -- (0.482, 2.0);
+        \draw[very thick, bleuUni] (0.227, 1.9) -- (0.227, 2.1) (0.482, 1.9) -- (0.482, 2.1);
+        \fill[bleuUni] (0.3545, 2.0) circle (2pt);
+        \node[anchor=east, bleuUni] at (0.21, 2.0) {Welch : $0{,}354 \pm 0{,}128$};
+    \end{tikzpicture}
+    \end{center}
+    \begin{itemize}
+        \item Les deux intervalles estiment la même différence et excluent 0 : le cache agrandi réduit le temps de réponse d'environ $0{,}34$~ms.
+        \item L'intervalle apparié est {\red 4 fois plus étroit}. Comme la demi-largeur décroît en $1/\sqrt{R}$, il faudrait $(0{,}128 / 0{,}030)^2 \approx 18$ fois plus de réplications indépendantes pour la même précision.
+    \end{itemize}
+\end{frame}
+
+\begin{frame}{Apparié ou Welch ?}
+    Sans couplage, Welch dispose de plus de degrés de liberté : jusqu'à $2R - 2$, contre $R - 1$ pour l'intervalle apparié. Dans l'exemple : $t_{46{,}0;\ 0{,}975} = 2{,}013$ contre $t_{24;\ 0{,}975} = 2{,}064$.
+
+    \medskip
+
+    Ce gain est minime. Dès que les CRN induisent une corrélation positive, la baisse de $S_D^2$ l'emporte largement.
+
+    \medskip
+
+    {\blue Il faut donc concevoir le simulateur pour que les CRN fonctionnent} (chapitre 13) :
+    \begin{itemize}
+        \item un flux par source d'aléa ;
+        \item des tirages faits à l'arrivée de chaque requête, et non au moment où elle est servie.
+    \end{itemize}
+
+    \medskip
+
+    Welch reste l'outil adapté lorsque les réplications existent déjà, ont été produites indépendamment, ou sont en nombres différents.
 \end{frame}
 
 \begin{frame}{Lire un intervalle de différence}
     \centering
     \begin{tikzpicture}[scale=0.95, >=Stealth]
         \draw[->, thick] (-4.5, 0) -- (4.5, 0) node[right] {$\zeta = \mu_1 - \mu_2$};
-        \draw[thick, dashed, briqueChaine] (0, -0.4) -- (0, 2.5) node[above] {$0$};
-        \draw[very thick, bleuUni] (-3.5, 1.8) -- (-1.2, 1.8);
-        \fill[bleuUni] (-2.35, 1.8) circle (2.5pt);
-        \node[right, font=\footnotesize, bleuUni] at (0.3, 1.8) {IC $< 0$ : $\mu_1 < \mu_2$};
+        \draw[thick, dashed, briqueChaine] (0, -0.3) -- (0, 2.2) node[above] {$0$};
+        \draw[very thick, bleuUni] (-3.5, 1.7) -- (-1.2, 1.7);
+        \fill[bleuUni] (-2.35, 1.7) circle (2.5pt);
+        \node[right, font=\footnotesize, bleuUni] at (0.3, 1.7) {intervalle sous 0 : $\mu_1 < \mu_2$};
         \draw[very thick, violetMotCle] (-0.9, 1.0) -- (1.4, 1.0);
         \fill[violetMotCle] (0.25, 1.0) circle (2.5pt);
-        \node[right, font=\footnotesize, violetMotCle] at (1.6, 1.0) {$0 \in$ IC : non concluant};
-        \draw[very thick, vertCode] (0.8, 0.2) -- (3.2, 0.2);
-        \fill[vertCode] (2.0, 0.2) circle (2.5pt);
-        \node[right, font=\footnotesize, vertCode] at (3.3, 0.2) {IC $> 0$};
+        \node[right, font=\footnotesize, violetMotCle] at (1.6, 1.0) {0 dans l'intervalle : non concluant};
+        \draw[very thick, vertCode] (0.8, 0.3) -- (3.2, 0.3);
+        \fill[vertCode] (2.0, 0.3) circle (2.5pt);
+        \node[left, font=\footnotesize, vertCode] at (-0.3, 0.3) {intervalle au-dessus de 0 : $\mu_1 > \mu_2$};
     \end{tikzpicture}
-    \vspace{0.2cm}
+
     \begin{itemize}
-        \item $0 \in$ IC ne prouve pas que $\mu_1 = \mu_2$ : il manque peut-être des réplications.
-        \item Significatif ne veut pas dire important : comparer aussi $|\zeta|$ au seuil $\delta^*$ qui justifie la décision (coût du cache, d'un serveur…).
+        \item Si l'intervalle ne contient pas 0, la différence est {\blue statistiquement} significative.
+        \item S'il contient 0, on n'a pas montré que $\mu_1 = \mu_2$ : on manque peut-être simplement de réplications.
+        \item Significatif ne veut pas dire important : il faut aussi comparer $|\zeta|$ à la plus petite différence {\red $\delta^*$} qui justifierait la décision (ici, le coût de la mémoire supplémentaire).
     \end{itemize}
 \end{frame}
 
+% ==============================================================================
 \section{Comparer $k$ configurations}
 
-\begin{frame}{Comparaisons multiples : la correction de Bonferroni}
-    Avec $C$ intervalles construits chacun au niveau $1 - \alpha_c$ :
-    \begin{theoreme}[Bonferroni]
+\begin{frame}{Plusieurs intervalles à la fois}
+    Avec $k \ge 3$ configurations, on construit plusieurs intervalles : par exemple les $k - 1$ différences avec une configuration de référence.
+
+    \medskip
+
+    Si chacun est construit au niveau $95\,\%$, la probabilité qu'{\blue ils soient tous justes} est plus faible que $95\,\%$.
+
+    \begin{center}
+    \begin{tikzpicture}
+        \begin{axis}[ch14, width=8.2cm, height=4.3cm, xmin=0.5, xmax=20.5, ymin=0, ymax=1.05,
+            xlabel={nombre d'intervalles $C$}, ylabel={$\Prob(\text{au moins un faux})$},
+            xtick={1, 5, 10, 15, 20}, ytick={0, 0.25, 0.5, 0.75, 1},
+            legend pos=outer north east, legend cell align=left]
+            \addplot[red, thick, domain=1:20, samples=20, mark=*, mark size=1pt] {min(1, 0.05*x)};
+            \addlegendentry{borne $0{,}05\, C$}
+            \addplot[bleuUni, thick, domain=1:20, samples=20, mark=square*, mark size=1pt] {1 - 0.95^x};
+            \addlegendentry{intervalles indépendants : $1 - 0{,}95^C$}
+        \end{axis}
+    \end{tikzpicture}
+    \end{center}
+    Avec $C = 4$ intervalles indépendants à $95\,\%$, au moins un est faux avec probabilité $0{,}19$ ; avec $C = 10$, $0{,}40$.
+\end{frame}
+
+\begin{frame}{L'inégalité de Bonferroni}
+    \begin{theoreme}[Inégalité de Bonferroni]
+        Si l'intervalle $I_c$ couvre son paramètre $\theta_c$ avec probabilité $1 - \alpha_c$, pour $c = 1, \dots, C$, alors
         \[
-            \Prob\bigl(\text{les } C \text{ intervalles sont tous justes}\bigr) \ge 1 - \sum_{c=1}^C \alpha_c.
+            \Prob\left( \bigcap_{c=1}^C \{\theta_c \in I_c\} \right) \ge 1 - \sum_{c=1}^C \alpha_c.
         \]
     \end{theoreme}
+
+    \medskip
+
     \begin{itemize}
-        \item Choisir $\alpha_c = \alpha / C$ garantit un niveau global $\ge 1 - \alpha$.
-        \item Aucune hypothèse d'indépendance : compatible avec les CRN.
-        \item Contre une référence : $C = k - 1$ ; toutes les paires : $C = k(k-1)/2$ (45 pour $k = 10$ : intervalles très larges).
+        \item Idée de la preuve : la probabilité qu'au moins un intervalle soit faux est au plus la somme des probabilités que chacun le soit (inégalité de Boole).
+        \item {\red Aucune hypothèse d'indépendance} entre les intervalles : le résultat reste valide avec les CRN.
     \end{itemize}
 \end{frame}
 
-\begin{frame}{Exemple : quatre améliorations contre la référence}
-    Référence $(4, \text{aléatoire}, 0{,}3)$, $R = 30$ réplications CRN, $\alpha_c = 0{,}05/4$ :
-    \begin{table}
-        \centering
-        \begin{tabular}{@{}llc@{}}
+\begin{frame}{La correction de Bonferroni}
+    Pour un niveau {\blue global} d'au moins $1 - \alpha$, on construit chaque intervalle au niveau
+    \[
+        {\red 1 - \alpha_c, \qquad \alpha_c = \frac{\alpha}{C}}.
+    \]
+    \begin{center}
+        \begin{tabular}{@{}llcc@{}}
             \toprule
-            & Configuration $(c, \text{politique}, p)$ & $\mu_i - \mu_1$ (ms), IC simultané \\
+            Protocole & Paramètres $\theta_c$ & Nombre $C$ & $\alpha_c$ \\
             \midrule
-            2 & $(4, \text{tourniquet}, 0{,}3)$ & $-2{,}30$ \quad $[-2{,}62;\ -1{,}99]$ \\
-            3 & $(4, \text{JSQ}, 0{,}3)$ & $-4{,}33$ \quad $[-4{,}75;\ -3{,}92]$ \\
-            4 & $(3, \text{JSQ}, 0{,}6)$ & $-5{,}50$ \quad $[-5{,}95;\ -5{,}05]$ \\
-            5 & $(4, \text{aléatoire}, 0{,}6)$ & $-4{,}22$ \quad $[-4{,}62;\ -3{,}82]$ \\
+            Contre une référence ($i = 1$) & $\mu_i - \mu_1$, $i = 2, \dots, k$ & $k - 1$ & $\alpha / (k - 1)$ \\
+            Toutes les paires & $\mu_i - \mu_j$, $i < j$ & $k(k-1)/2$ & $\alpha / \bigl(k(k-1)/2\bigr)$ \\
             \bottomrule
         \end{tabular}
-    \end{table}
+    \end{center}
+
+    \medskip
+
+    Le prix à payer est un quantile plus grand, donc des intervalles plus larges. Avec $R = 30$ réplications et $\alpha = 0{,}05$ :
+    \begin{center}
+        \begin{tabular}{@{}lccc@{}}
+            \toprule
+            $C$ & 1 & 4 & 45 \\
+            \midrule
+            $t_{29,\ 1 - \alpha/(2C)}$ & $2{,}045$ & $2{,}663$ & $3{,}620$ \\
+            \bottomrule
+        \end{tabular}
+    \end{center}
+\end{frame}
+
+\begin{frame}{Exemple : quatre améliorations contre une référence}
+    Cinq configurations du service web ; la configuration 1 est la référence.
+    \begin{center}
+        \begin{tabular}{@{}clcl@{}}
+            \toprule
+            $i$ & $(c, \text{politique}, p)$ & $\rho$ & Ce qui change \\
+            \midrule
+            1 & $(4, \text{aléatoire}, 0{,}3)$ & $0{,}59$ & référence \\
+            2 & $(4, \text{tourniquet}, 0{,}3)$ & $0{,}59$ & politique simple \\
+            3 & $(4, \text{JSQ}, 0{,}3)$ & $0{,}59$ & politique JSQ \\
+            4 & $(3, \text{JSQ}, 0{,}6)$ & $0{,}51$ & un serveur de moins, gros cache \\
+            5 & $(4, \text{aléatoire}, 0{,}6)$ & $0{,}38$ & gros cache seulement \\
+            \bottomrule
+        \end{tabular}
+    \end{center}
     \begin{itemize}
-        \item Toutes les améliorations sont significatives au niveau global de $95\,\%$.
-        \item La configuration~4 gagne le plus avec \textbf{un serveur de moins} : bonne politique et gros cache valent mieux qu'une machine supplémentaire.
-        \item Pour \emph{choisir} la meilleure, on passe à une procédure de sélection.
+        \item $R = 30$ réplications ; la réplication $r$ des cinq configurations rejoue les mêmes flux (CRN).
+        \item $C = k - 1 = 4$ différences appariées $\mu_i - \mu_1$, chacune au niveau $1 - 0{,}05/4 = 98{,}75\,\%$.
     \end{itemize}
 \end{frame}
 
-\section{Choisir la meilleure configuration}
+\begin{frame}{Exemple : les quatre intervalles simultanés}
+    \begin{center}
+    \begin{tikzpicture}[x=1.55cm, y=0.62cm, >=Stealth, font=\footnotesize]
+        \draw[->, thick] (-6.6, 0) -- (0.6, 0) node[right] {$\mu_i - \mu_1$ (ms)};
+        \foreach \x in {-6, -5, -4, -3, -2, -1, 0} \draw (\x, 0.1) -- (\x, -0.1) node[below] {$\x$};
+        \draw[dashed, gray] (0, 0) -- (0, 4.7);
+        \foreach \y/\lo/\m/\hi/\lab in {
+            4/-2.622/-2.304/-1.987/{2 : tourniquet},
+            3/-4.745/-4.334/-3.923/{3 : JSQ},
+            2/-5.945/-5.498/-5.052/{4 : 3 serveurs, JSQ, gros cache},
+            1/-4.617/-4.217/-3.817/{5 : gros cache}} {
+            \draw[very thick, bleuUni] (\lo, \y) -- (\hi, \y);
+            \draw[very thick, bleuUni] (\lo, \y-0.18) -- (\lo, \y+0.18) (\hi, \y-0.18) -- (\hi, \y+0.18);
+            \fill[bleuUni] (\m, \y) circle (2pt);
+            \node[anchor=west] at (\hi+0.12, \y) {\lab};
+        }
+    \end{tikzpicture}
+    \end{center}
+    \begin{center}
+        \begin{tabular}{@{}lcccc@{}}
+            \toprule
+            Configuration $i$ & 2 & 3 & 4 & 5 \\
+            \midrule
+            $\bar{D}_i$ (ms) & $-2{,}30$ & $-4{,}33$ & $-5{,}50$ & $-4{,}22$ \\
+            Demi-largeur simultanée & $0{,}32$ & $0{,}41$ & $0{,}45$ & $0{,}40$ \\
+            \bottomrule
+        \end{tabular}
+    \end{center}
+\end{frame}
 
-\begin{frame}{Zone d'indifférence}
-    Moyennes ordonnées $\mu_{(1)} \le \mu_{(2)} \le \dots \le \mu_{(k)}$ ; on veut la plus petite.
-    \begin{block}{Garantie demandée}
-        Le décideur fixe $\delta^* > 0$, la plus petite différence qui compte, et $1 - \alpha$ :
+\begin{frame}{Exemple : lecture}
+    \begin{itemize}
+        \item Les quatre intervalles excluent 0 : avec une confiance globale d'au moins $95\,\%$, {\red les quatre améliorations réduisent toutes le temps de réponse}.
+        \item La correction élargit chaque intervalle de $2{,}663 / 2{,}045 - 1 = 30\,\%$ par rapport à un intervalle individuel à $95\,\%$. C'est le prix de la conclusion simultanée.
+        \item La configuration 4 gagne le plus, avec {\blue un serveur de moins} : une bonne politique et un gros cache valent mieux qu'une machine supplémentaire.
+    \end{itemize}
+
+    \medskip
+
+    Attention : ces intervalles comparent chaque configuration à la référence. Ils ne disent pas, par exemple, si la configuration 3 est meilleure que la configuration 5.
+\end{frame}
+
+\begin{frame}{Limite de Bonferroni}
+    Pour comparer toutes les paires de $k = 10$ configurations :
+    \[
+        C = \frac{10 \times 9}{2} = 45, \qquad \text{niveau individuel } 1 - \frac{0{,}05}{45} = 99{,}89\,\%.
+    \]
+    Avec $R = 30$, le quantile passe de $2{,}045$ à $3{,}620$ : les intervalles sont $77\,\%$ plus larges. Pour retrouver la même largeur, il faudrait environ trois fois plus de réplications.
+
+    \medskip
+
+    Bonferroni répond à une question exigeante : estimer {\blue toutes} les différences à la fois.
+
+    \medskip
+
+    Si le véritable objectif est de trouver {\red la meilleure} configuration, c'est trop demander. Une procédure de {\blue sélection} est bien plus économique.
+\end{frame}
+
+% ==============================================================================
+\section{Choisir la meilleure}
+
+\begin{frame}{Le problème de sélection}
+    On cherche la configuration de plus petite moyenne (temps de réponse, coût). Notons les moyennes ordonnées
+    \[
+        \mu_{(1)} \le \mu_{(2)} \le \dots \le \mu_{(k)}.
+    \]
+    La meilleure configuration est $(1)$ ; nous ne savons pas laquelle c'est.
+
+    \medskip
+
+    Une procédure de sélection simule, puis désigne une configuration $\hat{i}^*$. On parle de {\blue sélection correcte} lorsque $\hat{i}^* = (1)$.
+
+    \medskip
+
+    Aucune procédure ne peut garantir une sélection correcte dans tous les cas : si $\mu_{(2)} - \mu_{(1)}$ est minuscule, distinguer les deux meilleures demande un nombre énorme de réplications, pour une décision sans importance pratique.
+\end{frame}
+
+\begin{frame}{La zone d'indifférence}
+    Le décideur fixe {\red $\delta^* > 0$} : la plus petite différence qui vaut la peine d'être détectée.
+
+    \begin{definition}[Garantie de sélection correcte]
+        Une procédure qui choisit $\hat{i}^*$ offre la garantie $(\alpha, \delta^*)$ si
         \[
-            \Prob(\text{choisir } (1)) \ge 1 - \alpha \quad \text{dès que} \quad \mu_{(2)} - \mu_{(1)} \ge \delta^*.
+            \Prob\bigl(\hat{i}^* = (1)\bigr) \ge 1 - \alpha \qquad \text{dès que } \mu_{(2)} - \mu_{(1)} \ge \delta^*.
         \]
-    \end{block}
+    \end{definition}
+
+    \begin{center}
+    \begin{tikzpicture}[>=Stealth, font=\footnotesize]
+        \fill[red!12] (1.0, -0.25) rectangle (3.2, 0.25);
+        \draw[->, thick] (0, 0) -- (10.5, 0) node[right] {$\mu$};
+        \fill[red] (1.0, 0) circle (2.5pt) node[below=3pt] {$\mu_{(1)}$};
+        \draw[red, thick] (3.2, -0.25) -- (3.2, 0.25);
+        \node[below=3pt, red] at (3.2, 0) {$\mu_{(1)} + \delta^*$};
+        \draw[<->, red] (1.0, 0.45) -- node[above] {zone d'indifférence} (3.2, 0.45);
+        \foreach \x/\l in {4.3/{(2)}, 5.6/{(3)}, 8.4/{(k)}} \fill[bleuUni] (\x, 0) circle (2.5pt) node[below=3pt] {$\mu_{\l}$};
+        \node at (7.0, -0.35) {$\cdots$};
+    \end{tikzpicture}
+    \end{center}
+    Si d'autres configurations sont dans la zone, la procédure choisit, avec la même probabilité, une configuration à moins de $\delta^*$ de la meilleure : l'une ou l'autre convient.
+\end{frame}
+
+\begin{frame}{L'idée de Rinott : deux étapes}
+    Les variances $\sigma_i^2$ sont inconnues et différentes d'une configuration à l'autre. On ne peut donc pas fixer à l'avance le nombre de réplications.
+
+    \medskip
+
+    La procédure de Rinott (1978) procède en deux étapes :
+    \begin{enumerate}
+        \item un {\blue échantillon pilote} de $n_0$ réplications par configuration estime les écarts-types $S_i$ ;
+        \item chaque configuration reçoit ensuite un nombre total de réplications $N_i$ {\red proportionnel à sa variance estimée $S_i^2$}.
+    \end{enumerate}
+
+    \medskip
+
+    Hypothèses de la garantie :
     \begin{itemize}
-        \item Si deux configurations sont à moins de $\delta^*$, l'une ou l'autre convient.
-        \item Les variances sont inconnues et différentes : il faut un pilote pour les estimer.
+        \item sorties $Y_{ir}$ normales (raisonnable ici : $Y$ est une moyenne sur de nombreuses requêtes) ;
+        \item configurations simulées {\blue indépendamment} : pas de CRN entre elles.
     \end{itemize}
 \end{frame}
 
-\begin{frame}{Procédure de Rinott : la recette}
-    \begin{columns}[T]
-        \begin{column}{0.5\textwidth}
-            \begin{enumerate}
-                \item Pilote : $n_0$ réplications \textbf{indépendantes} par configuration, écart-type $S_i$.
-                \item Lire $h(k, n_0, 1-\alpha)$ dans la table.
-                \item $N_i = \max\left\{ n_0, \left\lceil \left( h S_i / \delta^* \right)^2 \right\rceil \right\}$.
-                \item Compléter à $N_i$ réplications.
-                \item Choisir la plus petite moyenne.
-            \end{enumerate}
-            \vspace{0.2cm}
-            \textbf{Intuition :} chaque moyenne finale a un écart-type $\approx \delta^*/h$, le même pour toutes.
-        \end{column}
-        \begin{column}{0.48\textwidth}
-            \footnotesize
-            \begin{tabular}{@{}cc|ccccc@{}}
-                \toprule
-                $1-\alpha$ & $n_0$ & $k{=}2$ & $3$ & $4$ & $5$ & $6$ \\
-                \midrule
-                0,90 & 10 & 2,00 & 2,59 & 2,91 & 3,14 & 3,31 \\
-                0,90 & 15 & 1,93 & 2,48 & 2,78 & 2,98 & 3,14 \\
-                0,90 & 20 & 1,90 & 2,43 & 2,72 & 2,92 & 3,06 \\
-                \midrule
-                0,95 & 10 & 2,61 & 3,17 & 3,48 & 3,69 & 3,86 \\
-                0,95 & 15 & 2,50 & 3,01 & 3,29 & 3,48 & 3,62 \\
-                0,95 & 20 & 2,45 & 2,94 & 3,20 & 3,39 & 3,52 \\
-                \bottomrule
-            \end{tabular}
-
-            \vspace{0.1cm}
-            Table de $h$ (calcul en annexe des notes).
-        \end{column}
-    \end{columns}
+\begin{frame}{La procédure de Rinott}
+    \begin{block}{Algorithme (procédure à deux étapes de Rinott)}
+        \textbf{Entrées :} $k$ configurations, niveau $1 - \alpha$, zone d'indifférence $\delta^*$, taille pilote $n_0$ (typiquement 10 à 20).
+        \begin{enumerate}
+            \item \textbf{Pilote :} pour chaque $i$, simuler $n_0$ réplications ; calculer l'écart-type $S_i$.
+            \item \textbf{Constante :} lire $h = h(k, n_0, 1 - \alpha)$ dans la table.
+            \item \textbf{Tailles :} pour chaque $i$,
+            \[
+                N_i = \max\left\{ n_0, \ \left\lceil \left( \frac{h\, S_i}{\delta^*} \right)^2 \right\rceil \right\}.
+            \]
+            \item \textbf{Complément :} simuler $N_i - n_0$ réplications supplémentaires de la configuration $i$.
+            \item \textbf{Décision :} choisir la plus petite moyenne sur les $N_i$ réplications.
+        \end{enumerate}
+    \end{block}
 \end{frame}
 
-\begin{frame}{Rinott sur le service web}
-    $k = 5$, $n_0 = 15$, $\delta^* = 0{,}25$~ms, $h(5, 15, 0{,}95) = 3{,}477$ :
-    \begin{table}
-        \centering
+\begin{frame}{La constante $h$}
+    \begin{center}
+        \begin{tabular}{@{}ccccccc@{}}
+            \toprule
+            $1 - \alpha$ & $n_0$ & $k = 2$ & $k = 3$ & $k = 4$ & $k = 5$ & $k = 6$ \\
+            \midrule
+            0,90 & 10 & 1,998 & 2,587 & 2,912 & 3,136 & 3,307 \\
+            0,90 & 15 & 1,928 & 2,479 & 2,779 & 2,983 & 3,137 \\
+            0,90 & 20 & 1,896 & 2,431 & 2,720 & 2,916 & 3,064 \\
+            \midrule
+            0,95 & 10 & 2,614 & 3,165 & 3,476 & 3,692 & 3,858 \\
+            0,95 & 15 & 2,502 & 3,006 & 3,285 & {\red 3,477} & 3,623 \\
+            0,95 & 20 & 2,452 & 2,937 & 3,203 & 3,385 & 3,523 \\
+            \bottomrule
+        \end{tabular}
+    \end{center}
+    \begin{itemize}
+        \item $h$ croît avec $k$ (plus de rivales à écarter) et avec le niveau $1 - \alpha$.
+        \item $h$ décroît avec $n_0$ : un pilote plus long estime mieux les $S_i$.
+        \item Les tailles $N_i$ sont proportionnelles à $h^2$. La table se calcule par intégration numérique (supplément et annexe des notes).
+    \end{itemize}
+\end{frame}
+
+\begin{frame}{Pourquoi cette formule ?}
+    Avec $N_i \ge (h S_i / \delta^*)^2$, l'écart-type de la moyenne finale de la configuration $i$ vaut environ
+    \[
+        \frac{S_i}{\sqrt{N_i}} \le {\red \frac{\delta^*}{h}}, \qquad \text{le même pour toutes les configurations.}
+    \]
+    \vspace{-0.4cm}
+    \begin{center}
+    \begin{tikzpicture}
+        \begin{axis}[ch14, width=10.5cm, height=3.9cm, xmin=2.5, xmax=3.3, ymin=0, ymax=6.4,
+            axis y line=none, xlabel={moyenne finale (ms)}, xtick={2.6, 2.75, 3.0, 3.2},
+            xticklabels={$2{,}60$, $\mu_{(1)} = 2{,}75$, $\mu_{(1)} + \delta^* = 3{,}00$, $3{,}20$},
+            clip=false]
+            \addplot[red, thick, domain=2.5:3.05, samples=120] {exp(-0.5*((x-2.75)/0.0719)^2)/(0.0719*2.5066)};
+            \addplot[bleuUni, thick, domain=2.72:3.3, samples=120] {exp(-0.5*((x-3.0)/0.0719)^2)/(0.0719*2.5066)};
+            \draw[<->] (axis cs:2.75, 3.36) -- node[above, font=\scriptsize] {$\delta^*/h = 0{,}072$} (axis cs:2.8219, 3.36);
+            \node[red, font=\scriptsize] at (axis cs:2.62, 4.6) {la meilleure};
+            \node[bleuUni, font=\scriptsize] at (axis cs:3.14, 4.6) {une rivale};
+        \end{axis}
+    \end{tikzpicture}
+    \end{center}
+    \vspace{-0.3cm}
+    Ici $\delta^* = 0{,}25$~ms et $h = 3{,}477$ : deux moyennes distantes de $\delta^*$ sont séparées par $h$ écarts-types. La constante $h$ est juste assez grande pour que la meilleure devance {\blue chacune} des $k - 1$ rivales avec la probabilité voulue, malgré l'incertitude sur les $S_i$.
+\end{frame}
+
+\begin{frame}{Exemple : Rinott sur le service web}
+    Les cinq configurations précédentes, avec $1 - \alpha = 0{,}95$, $\delta^* = 0{,}25$~ms et $n_0 = 15$.
+
+    \medskip
+
+    \textbf{Étapes 1 et 2.} Le pilote donne les écarts-types $S_i$ ; la table donne $h(5, 15, 0{,}95) = 3{,}477$.
+
+    \medskip
+
+    \textbf{Étape 3.} Pour la configuration 1, $S_1 = 1{,}130$~ms :
+    \[
+        \left( \frac{h\, S_1}{\delta^*} \right)^2 = \left( \frac{3{,}477 \times 1{,}130}{0{,}25} \right)^2 = 247{,}2
+        \qquad \Longrightarrow \qquad {\red N_1 = 248}.
+    \]
+    \begin{center}
         \begin{tabular}{@{}lccccc@{}}
             \toprule
-            Configuration & 1 & 2 & 3 & 4 & 5 \\
+            Configuration $i$ & 1 & 2 & 3 & 4 & 5 \\
             \midrule
             $S_i$ (ms) & 1,130 & 0,735 & 0,294 & 0,351 & 0,366 \\
+            $(h S_i / \delta^*)^2$ & 247,2 & 104,4 & 16,7 & 23,8 & 25,9 \\
             $N_i$ & 248 & 105 & 17 & 24 & 26 \\
-            Moyenne finale (ms) & 8,37 & 5,99 & 3,88 & \textbf{2,75} & 4,27 \\
             \bottomrule
         \end{tabular}
-    \end{table}
+    \end{center}
+\end{frame}
+
+\begin{frame}{Exemple : Rinott sur le service web (suite)}
+    \textbf{Étapes 4 et 5.} On complète chaque configuration à $N_i$ réplications, soit 420 réplications au total, et l'on compare les moyennes finales.
+    \begin{center}
+        \begin{tabular}{@{}lccccc@{}}
+            \toprule
+            Configuration $i$ & 1 & 2 & 3 & 4 & 5 \\
+            \midrule
+            $N_i$ & 248 & 105 & 17 & 24 & 26 \\
+            Moyenne finale (ms) & 8,367 & 5,994 & 3,880 & {\red 2,749} & 4,272 \\
+            $S_i / \sqrt{N_i}$ (ms) & 0,072 & 0,072 & 0,071 & 0,072 & 0,072 \\
+            \bottomrule
+        \end{tabular}
+    \end{center}
     \begin{itemize}
-        \item Configuration~4 retenue, 420 réplications au total.
-        \item Défaut : la référence, très variable mais clairement mauvaise, consomme 248 réplications. Kim-Nelson (supplément) élimine en cours de route : 75 simulations.
-        \item \textbf{Vérification :} dans la configuration la plus défavorable, 2000 répétitions donnent $\widehat{\Prob}(\text{CS}) = 0{,}959 \ge 0{,}95$.
+        \item {\red La configuration 4 est retenue} : 3 serveurs, JSQ, cache à $60\,\%$.
+        \item Les cinq moyennes ont bien la même précision, $\delta^*/h = 0{,}072$~ms.
+        \item Ici, la meilleure devance la deuxième de $1{,}13$~ms, bien plus que $\delta^*$ : le problème était facile. Rinott ne le sait pas : les $N_i$ ne dépendent que des variances, pas des moyennes.
+    \end{itemize}
+\end{frame}
+
+\begin{frame}{Où va le budget ?}
+    \begin{center}
+    \begin{tikzpicture}
+        \begin{axis}[ch14, width=9.5cm, height=4.3cm, ybar, bar width=0.65cm, ymin=0, ymax=290,
+            xtick={1, 2, 3, 4, 5}, xmin=0.4, xmax=5.6,
+            xlabel={configuration $i$}, ylabel={réplications $N_i$},
+            nodes near coords, nodes near coords style={font=\scriptsize}]
+            \addplot[fill=bleuUni!55, draw=bleuUni] coordinates {(1, 248) (2, 105) (3, 17) (4, 24) (5, 26)};
+            \draw[dashed, red] (axis cs:0.4, 15) -- (axis cs:5.6, 15);
+            \node[red, font=\scriptsize, anchor=south east] at (axis cs:5.6, 15) {pilote $n_0 = 15$};
+        \end{axis}
+    \end{tikzpicture}
+    \end{center}
+    \begin{itemize}
+        \item La référence, très variable mais clairement mauvaise, reçoit 248 des 420 réplications ($59\,\%$).
+        \item {\blue Rinott n'élimine personne en cours de route}, et interdit les CRN entre configurations.
+        \item La procédure séquentielle de Kim et Nelson (supplément) lève ces deux défauts : même choix avec 75 simulations.
     \end{itemize}
 \end{frame}
 
 \begin{frame}[fragile]{Rinott en Julia}
 \begin{lstlisting}
-function rinott(configs, n0, delta, h; germe = 2028)
+function rinott(configs, n0::Int, delta::Float64, h::Float64; germe::Int = 2028)
     k = length(configs)
-    flux = quadruplets(MRG32k3aGen(germe), k)  # un jeu de flux par config.
-    function repliquer(i)                      # sous-flux suivant de i
+    flux = quadruplets(MRG32k3aGen(germe), k)   # un quadruplet par système
+    function repliquer(i)                       # sous-flux suivant du système i
         y = simuler_service(configs[i], flux[i])
         foreach(next_substream!, flux[i])
         return y
@@ -220,151 +773,514 @@ function rinott(configs, n0, delta, h; germe = 2028)
     N = [max(n0, ceil(Int, (h * S[i] / delta)^2)) for i in 1:k]
     moy = [(sum(pilote[i]) + sum(repliquer(i) for _ in 1:(N[i] - n0); init = 0.0))
            / N[i] for i in 1:k]
-    return argmin(moy), moy, N
+    return (meilleur = argmin(moy), moyennes = moy, S = S, N = N)
 end
-
-rinott(configs, 15, 0.25, 3.477)   # h(5, 15, 0,95) lu dans la table
+res = rinott(configs, 15, 0.25, 3.477)      # h(5, 15, 0,95) lu dans la table
 \end{lstlisting}
+    Un quadruplet de flux par configuration (indépendance), un sous-flux par réplication : le nombre de réplications d'une configuration ne perturbe pas les autres.
 \end{frame}
 
+\begin{frame}{Vérifier la garantie par simulation}
+    La garantie porte sur la procédure, pas sur une exécution. On peut la vérifier en répétant la procédure sur un problème dont on connaît la réponse.
+
+    \medskip
+
+    On se place dans la {\blue configuration la moins favorable} : toutes les rivales à exactement $\delta^*$ de la meilleure,
+    \[
+        \mu_{(2)} = \dots = \mu_{(k)} = \mu_{(1)} + \delta^*.
+    \]
+    \begin{itemize}
+        \item $k = 4$ sorties normales, $\mu = (10 ;\ 10{,}5 ;\ 10{,}5 ;\ 10{,}5)$, $\delta^* = 0{,}5$ ;
+        \item écarts-types différents : $\sigma = (0{,}8 ;\ 1{,}5 ;\ 2{,}2 ;\ 1{,}2)$ ;
+        \item $n_0 = 15$ et $h(4, 15, 0{,}95) = 3{,}285$.
+    \end{itemize}
+
+    \medskip
+
+    Sur 2000 répétitions de la procédure, la bonne configuration est choisie dans {\red $95{,}9\,\%$} des cas (erreur d'estimation : $\pm 0{,}9$ point à $95\,\%$), ce qui est conforme à la garantie de $95\,\%$ (notebook, exercice corrigé).
+\end{frame}
+
+% ==============================================================================
 \section{Plans factoriels $2^k$}
 
-\begin{frame}{Plans factoriels complets $2^k$}
+\begin{frame}{Des configurations aux facteurs}
+    Les procédures précédentes traitent les configurations comme une liste. On veut souvent comprendre {\blue comment} plusieurs facteurs $x_1, \dots, x_k$ agissent sur la réponse moyenne.
+
+    \medskip
+
+    L'approche naïve fait varier {\blue un facteur à la fois} (OFAT, \emph{one factor at a time}) autour d'une configuration de base. Elle a deux défauts :
     \begin{itemize}
-        \item Faire varier un facteur à la fois (OFAT) ne voit pas les \textbf{interactions}.
-        \item Plan $2^k$ : chaque facteur à deux niveaux $x_j \in \{-1, +1\}$, on simule les $2^k$ combinaisons.
+        \item elle est inefficace : chaque simulation ne renseigne que sur un facteur ;
+        \item elle ne voit pas les {\red interactions} : l'effet d'un facteur qui dépend du niveau d'un autre.
     \end{itemize}
-    \begin{columns}[T]
+
+    \medskip
+
+    Exemple : la politique JSQ aide-t-elle autant quand le cache est déjà gros et les files déjà courtes ?
+\end{frame}
+
+\begin{frame}{Le plan factoriel complet $2^k$}
+    Chaque facteur prend deux niveaux, codés {\red $x_j \in \{-1, +1\}$}, et l'on simule les $2^k$ combinaisons : les {\blue points} du plan.
+
+    \begin{columns}[c]
         \begin{column}{0.5\textwidth}
-            \textbf{Effet principal} (produit scalaire colonne $\times$ réponses) :
-            \[
-                \hat{e}_j = \frac{1}{2^{k-1}} \sum_{m=1}^{2^k} x_{mj} \bar{Y}_m
-            \]
-            \textbf{Interaction :} même calcul avec la colonne $x_j x_l$.
+            Pour le service web, $k = 3$ :
+
+            \medskip
+
+            \begin{tabular}{@{}llcc@{}}
+                \toprule
+                & Facteur & $-1$ & $+1$ \\
+                \midrule
+                $x_1$ & serveurs $c$ & 3 & 4 \\
+                $x_2$ & politique & aléatoire & JSQ \\
+                $x_3$ & cache $p$ & $0{,}3$ & $0{,}6$ \\
+                \bottomrule
+            \end{tabular}
+
+            \medskip
+
+            Les $2^3 = 8$ points sont les sommets d'un cube. Les valeurs sont les réponses moyennes $\bar{Y}_m$ (ms) sur $R = 20$ réplications.
         \end{column}
         \begin{column}{0.48\textwidth}
-            \textbf{Intervalles de confiance :}
-            \begin{itemize}
-                \item répéter le plan $R$ fois ;
-                \item calculer les effets pour chaque réplication ;
-                \item IC de Student sur les $R$ valeurs ;
-                \item CRN entre les $2^k$ points d'une réplication.
-            \end{itemize}
+            \centering
+            \begin{tikzpicture}[font=\scriptsize, >=Stealth,
+                som/.style={circle, fill=bleuUni, inner sep=1.5pt}]
+                \def\dx{1.5} \def\dy{0.85}
+                \coordinate (A) at (0, 0);      \coordinate (B) at (3.0, 0);
+                \coordinate (C) at (\dx, \dy);  \coordinate (D) at (3.0+\dx, \dy);
+                \coordinate (E) at (0, 2.5);    \coordinate (F) at (3.0, 2.5);
+                \coordinate (G) at (\dx, 2.5+\dy); \coordinate (H) at (3.0+\dx, 2.5+\dy);
+                \draw[gray, dashed] (A) -- (C) -- (D) (C) -- (G);
+                \draw[thick] (A) -- (B) -- (F) -- (E) -- cycle;
+                \draw[thick] (B) -- (D) -- (H) -- (F) (E) -- (G) -- (H);
+                \node[som, label=below left:{$15{,}22$}] at (A) {};
+                \node[som, label=below right:{$8{,}32$}] at (B) {};
+                \node[som, label={[label distance=-2pt]above right:{$6{,}99$}}] at (C) {};
+                \node[som, label=right:{$3{,}95$}] at (D) {};
+                \node[som, label=left:{$5{,}36$}] at (E) {};
+                \node[som, label={[label distance=-2pt]below left:{$4{,}01$}}] at (F) {};
+                \node[som, label=above left:{$2{,}77$}] at (G) {};
+                \node[som, label=above right:{$2{,}13$}] at (H) {};
+                \draw[->] (0, -0.75) -- node[below] {$x_1$ : serveurs} (3.0, -0.75);
+                \draw[->] (-1.0, 0) -- node[left, align=right] {$x_3$ :\\cache} (-1.0, 2.5);
+                \draw[->] (3.55, -0.2) -- node[below right=-2pt] {$x_2$ : politique} (3.55+\dx, -0.2+\dy);
+            \end{tikzpicture}
         \end{column}
     \end{columns}
 \end{frame}
 
-\begin{frame}{Interactions : interprétation géométrique}
-    \centering
-    \begin{tikzpicture}[scale=0.85, >=Stealth]
-        \begin{scope}[xshift=0cm]
-            \draw[->, thick] (0,0) -- (3.6,0) node[right, font=\footnotesize] {$x_1$};
-            \draw[->, thick] (0,0) -- (0,2.8) node[above, font=\footnotesize] {$\E[Y]$};
-            \draw[thick, bleuUni] (0.5, 0.5) -- (3.0, 1.5) node[right, font=\scriptsize] {$x_2 = -1$};
-            \draw[thick, briqueChaine] (0.5, 1.3) -- (3.0, 2.3) node[right, font=\scriptsize] {$x_2 = +1$};
-            \node[below, font=\footnotesize\bfseries] at (1.8, -0.3) {Pas d'interaction ($e_{12} = 0$)};
-        \end{scope}
-        \begin{scope}[xshift=6.8cm]
-            \draw[->, thick] (0,0) -- (3.6,0) node[right, font=\footnotesize] {$x_1$};
-            \draw[->, thick] (0,0) -- (0,2.8) node[above, font=\footnotesize] {$\E[Y]$};
-            \draw[thick, bleuUni] (0.5, 0.6) -- (3.0, 0.9) node[right, font=\scriptsize] {$x_2 = -1$};
-            \draw[thick, briqueChaine] (0.5, 0.8) -- (3.0, 2.5) node[right, font=\scriptsize] {$x_2 = +1$};
-            \node[below, font=\footnotesize\bfseries] at (1.8, -0.3) {Interaction ($e_{12} \neq 0$)};
-        \end{scope}
-    \end{tikzpicture}
-    \vspace{0.3cm}
+\begin{frame}{La matrice de signes du plan $2^3$}
+    \begin{center}
+        \small
+        \begin{tabular}{@{}crrrrrrrc@{}}
+            \toprule
+            Point $m$ & $x_1$ & $x_2$ & $x_3$ & $x_1 x_2$ & $x_1 x_3$ & $x_2 x_3$ & $x_1 x_2 x_3$ & $\bar{Y}_m$ (ms) \\
+            \midrule
+            1 & $-1$ & $-1$ & $-1$ & $+1$ & $+1$ & $+1$ & $-1$ & $15{,}22$ \\
+            2 & $+1$ & $-1$ & $-1$ & $-1$ & $-1$ & $+1$ & $+1$ & $8{,}32$ \\
+            3 & $-1$ & $+1$ & $-1$ & $-1$ & $+1$ & $-1$ & $+1$ & $6{,}99$ \\
+            4 & $+1$ & $+1$ & $-1$ & $+1$ & $-1$ & $-1$ & $-1$ & $3{,}95$ \\
+            5 & $-1$ & $-1$ & $+1$ & $+1$ & $-1$ & $-1$ & $+1$ & $5{,}36$ \\
+            6 & $+1$ & $-1$ & $+1$ & $-1$ & $+1$ & $-1$ & $-1$ & $4{,}01$ \\
+            7 & $-1$ & $+1$ & $+1$ & $-1$ & $-1$ & $+1$ & $-1$ & $2{,}77$ \\
+            8 & $+1$ & $+1$ & $+1$ & $+1$ & $+1$ & $+1$ & $+1$ & $2{,}13$ \\
+            \bottomrule
+        \end{tabular}
+    \end{center}
     \begin{itemize}
-        \item L'interaction mesure le défaut de parallélisme : l'effet de $x_1$ dépend du niveau de $x_2$.
+        \item Ordre standard : $x_1$ varie le plus vite, puis $x_2$, puis $x_3$.
+        \item Les colonnes de produits s'obtiennent en multipliant les colonnes des facteurs.
+        \item Chaque colonne contient autant de $+1$ que de $-1$, et deux colonnes différentes sont {\blue orthogonales}.
     \end{itemize}
 \end{frame}
 
-\begin{frame}{Plan $2^3$ sur le service web}
-    $x_1$ : serveurs (3 ou 4) ; $x_2$ : politique (aléatoire ou JSQ) ; $x_3$ : cache ($0{,}3$ ou $0{,}6$). $R = 20$ réplications CRN.
-    \begin{table}
-        \centering
+\begin{frame}{Effets principaux et interactions}
+    \begin{definition}[Effets principaux et interactions]
+        Avec $x_{mj}$ le niveau du facteur $j$ au point $m$ et $\bar{Y}_m$ la réponse moyenne au point $m$ :
+        \begin{itemize}
+            \item l'{\blue effet principal} du facteur $j$ est la variation moyenne de la réponse quand $x_j$ passe de $-1$ à $+1$ :
+            \[
+                \hat{e}_j = \frac{1}{2^{k-1}} \sum_{m=1}^{2^k} x_{mj}\, \bar{Y}_m ;
+            \]
+            \item l'{\blue interaction} des facteurs $j$ et $l$ utilise le produit des colonnes :
+            \[
+                \hat{e}_{jl} = \frac{1}{2^{k-1}} \sum_{m=1}^{2^k} x_{mj}\, x_{ml}\, \bar{Y}_m .
+            \]
+        \end{itemize}
+    \end{definition}
+
+    Calculer un effet revient à un {\red produit scalaire} entre une colonne de signes et le vecteur des réponses, divisé par $2^{k-1}$.
+\end{frame}
+
+\begin{frame}{Exemple : l'effet principal des serveurs}
+    Le produit scalaire avec la colonne $x_1$ regroupe les points par paires qui ne diffèrent que par $x_1$ : les quatre arêtes horizontales du cube.
+    \begin{center}
+        \begin{tabular}{@{}llcc@{}}
+            \toprule
+            Politique ($x_2$) & Cache ($x_3$) & Points & Effet du 4\textsuperscript{e} serveur (ms) \\
+            \midrule
+            aléatoire & $0{,}3$ & $\bar{Y}_2 - \bar{Y}_1$ & $8{,}32 - 15{,}22 = -6{,}89$ \\
+            JSQ & $0{,}3$ & $\bar{Y}_4 - \bar{Y}_3$ & $3{,}95 - 6{,}99 = -3{,}04$ \\
+            aléatoire & $0{,}6$ & $\bar{Y}_6 - \bar{Y}_5$ & $4{,}01 - 5{,}36 = -1{,}36$ \\
+            JSQ & $0{,}6$ & $\bar{Y}_8 - \bar{Y}_7$ & $2{,}13 - 2{,}77 = -0{,}64$ \\
+            \bottomrule
+        \end{tabular}
+    \end{center}
+    \[
+        {\red \hat{e}_1 = \frac{-6{,}89 - 3{,}04 - 1{,}36 - 0{,}64}{4} = -2{,}98 \text{ ms}}.
+    \]
+    En moyenne, le quatrième serveur fait gagner 3~ms. Mais cette moyenne cache des situations très différentes : de $-6{,}9$~ms à $-0{,}6$~ms.
+\end{frame}
+
+\begin{frame}{Exemple : l'interaction serveurs $\times$ politique}
+    L'interaction $\hat{e}_{12}$ compare l'effet de $x_1$ aux deux niveaux de $x_2$ (en moyenne sur $x_3$) :
+    \[
+        \hat{e}_{12} = \frac{1}{2} \Bigl[ \underbrace{\tfrac{-3{,}04 - 0{,}64}{2}}_{\text{effet de } x_1 \text{ avec JSQ}} - \underbrace{\tfrac{-6{,}89 - 1{,}36}{2}}_{\text{effet de } x_1 \text{ avec aléatoire}} \Bigr] = \frac{-1{,}84 + 4{,}12}{2} = {\red +1{,}14 \text{ ms}}.
+    \]
+    \vspace{-0.35cm}
+    \begin{center}
+    \begin{tikzpicture}
+        \begin{axis}[ch14, name=g, width=5.4cm, height=4.1cm, xmin=-1.4, xmax=1.4, ymin=0, ymax=17,
+            xtick={-1, 1}, xticklabels={3 serveurs, 4 serveurs}, ylabel={$\bar{Y}$ (ms)},
+            title={Cache $p = 0{,}3$}]
+            \addplot[bleuUni, thick, mark=*] coordinates {(-1, 15.22) (1, 8.32)};
+            \addplot[red, thick, mark=square*] coordinates {(-1, 6.99) (1, 3.95)};
+        \end{axis}
+        \begin{axis}[ch14, at={(g.east)}, anchor=west, xshift=1.3cm, width=5.4cm, height=4.1cm,
+            xmin=-1.4, xmax=1.4, ymin=0, ymax=17,
+            xtick={-1, 1}, xticklabels={3 serveurs, 4 serveurs},
+            title={Cache $p = 0{,}6$}, legend pos=outer north east, legend cell align=left]
+            \addplot[bleuUni, thick, mark=*] coordinates {(-1, 5.36) (1, 4.01)};
+            \addlegendentry{aléatoire}
+            \addplot[red, thick, mark=square*] coordinates {(-1, 2.77) (1, 2.13)};
+            \addlegendentry{JSQ}
+        \end{axis}
+    \end{tikzpicture}
+    \end{center}
+    \vspace{-0.3cm}
+    L'interaction mesure le {\blue défaut de parallélisme} des droites : sans interaction, elles seraient parallèles.
+\end{frame}
+
+\begin{frame}{Le métamodèle de régression}
+    Les colonnes de la matrice de signes sont orthogonales. Les effets sont donc aussi, à un facteur 2 près, les coefficients estimés par moindres carrés du {\blue métamodèle}
+    \[
+        \E[Y(\bm{x})] = \beta_0 + \sum_{j} \beta_j x_j + \sum_{j < l} \beta_{jl}\, x_j x_l + \cdots, \qquad {\red \hat{\beta}_j = \frac{\hat{e}_j}{2}, \quad \hat{\beta}_{jl} = \frac{\hat{e}_{jl}}{2}}.
+    \]
+    Le facteur 2 vient du codage : passer de $x_j = -1$ à $x_j = +1$ est une variation de 2 unités. La constante $\hat{\beta}_0$ est la moyenne des $2^k$ réponses.
+
+    \medskip
+
+    Pour le service web ($\hat{\beta}_0 = 6{,}09$~ms) :
+    \[
+        \hat{Y}(\bm{x}) = 6{,}09 - 1{,}49\, x_1 - 2{,}13\, x_2 - 2{,}52\, x_3 + 0{,}57\, x_1 x_2 + 0{,}99\, x_1 x_3 + 1{,}02\, x_2 x_3 - 0{,}39\, x_1 x_2 x_3 .
+    \]
+    Avec ses 8 coefficients, ce modèle reproduit exactement les 8 réponses moyennes. Il résume le plan ; il ne dit rien de fiable en dehors des niveaux étudiés.
+\end{frame}
+
+\begin{frame}{Intervalles de confiance sur les effets}
+    Un effet estimé est une variable aléatoire. Pour lui associer un intervalle :
+    \begin{enumerate}
+        \item on répète le plan complet $R$ fois ;
+        \item pour chaque réplication $r$, on calcule les effets $\hat{e}_j^{(r)}$ sur ses $2^k$ réponses ;
+        \item ces $R$ valeurs sont i.i.d. : on en tire un {\red intervalle de Student} à $R - 1$ degrés de liberté.
+    \end{enumerate}
+
+    \medskip
+
+    {\blue CRN à l'intérieur d'une réplication} : les $2^k$ points de la réplication $r$ rejouent les mêmes flux. Chaque effet est une différence de moyennes, donc sa variance diminue fortement, comme pour les différences appariées.
+
+    \medskip
+
+    Entre deux réplications $r \neq r'$, les flux sont différents : l'indépendance dont l'intervalle de Student a besoin est préservée.
+\end{frame}
+
+\begin{frame}{Exemple : les sept effets du plan $2^3$}
+    $R = 20$ réplications avec CRN ; intervalles à $95\,\%$ ($t_{19;\ 0{,}975} = 2{,}093$).
+    \begin{center}
+    \begin{tikzpicture}
+        \begin{axis}[ch14, width=10.5cm, height=4.4cm, ybar, bar width=0.55cm, ymin=-6.2, ymax=3,
+            xmin=0.4, xmax=7.6, xtick={1, ..., 7},
+            xticklabels={$e_1$, $e_2$, $e_3$, $e_{12}$, $e_{13}$, $e_{23}$, $e_{123}$},
+            ylabel={effet (ms)}, axis x line=bottom, axis y line=left,
+            extra y ticks={0}, extra y tick labels={}, extra y tick style={grid=major, grid style={black}}]
+            \addplot[fill=bleuUni!50, draw=bleuUni,
+                error bars/.cd, y dir=both, y explicit, error bar style={black, thick}]
+                coordinates {(1, -2.982) +- (0, 0.305) (2, -4.266) +- (0, 0.347) (3, -5.050) +- (0, 0.419)
+                             (4, 1.143) +- (0, 0.176) (5, 1.984) +- (0, 0.241) (6, 2.036) +- (0, 0.253)
+                             (7, -0.784) +- (0, 0.133)};
+        \end{axis}
+    \end{tikzpicture}
+    \end{center}
+    \vspace{-0.3cm}
+    \begin{center}
+        \small
         \begin{tabular}{@{}lccccccc@{}}
             \toprule
             Effet & $e_1$ & $e_2$ & $e_3$ & $e_{12}$ & $e_{13}$ & $e_{23}$ & $e_{123}$ \\
             \midrule
             Estimation (ms) & $-2{,}98$ & $-4{,}27$ & $-5{,}05$ & $+1{,}14$ & $+1{,}98$ & $+2{,}04$ & $-0{,}78$ \\
-            $\pm$ 95\,\% & 0,31 & 0,35 & 0,42 & 0,18 & 0,24 & 0,25 & 0,13 \\
+            Demi-largeur & 0,31 & 0,35 & 0,42 & 0,18 & 0,24 & 0,25 & 0,13 \\
             \bottomrule
         \end{tabular}
-    \end{table}
-    \begin{itemize}
-        \item Les trois améliorations réduisent le temps de réponse ; le cache le plus.
-        \item Interactions positives : \textbf{rendements décroissants}. JSQ aide surtout quand les files sont longues (petite grappe, cache faible).
-        \item Une étude OFAT surestimerait le gain combiné.
-    \end{itemize}
+    \end{center}
 \end{frame}
 
-\begin{frame}[fragile]{Exécuter le plan en parallèle sans perdre la reproductibilité}
-    Rien de mutable partagé entre fils ; flux créés \textbf{en série avant} \texttt{@threads}, indexés par la réplication $r$, jamais par \texttt{threadid()} :
+\begin{frame}{Exemple : lecture des effets}
+    \begin{itemize}
+        \item Les trois effets principaux sont négatifs : chaque amélioration réduit le temps de réponse ; {\red le cache le plus} ($-5{,}05$~ms).
+        \item Les interactions d'ordre 2 sont positives : {\blue rendements décroissants}. Une amélioration rapporte moins quand une autre est déjà en place.
+        \item JSQ aide surtout quand la grappe est petite et le cache faible, c'est-à-dire quand les files sont longues.
+        \item Aucun intervalle ne contient 0 : tous les effets sont significatifs, y compris $e_{123}$.
+    \end{itemize}
+
+    \medskip
+
+    Une étude OFAT autour du point de base $(3, \text{aléatoire}, 0{,}3)$ mesurerait trois gains séparés :
+    \[
+        -6{,}89 \ (\text{serveur}) \; - 8{,}23 \ (\text{JSQ}) \; - 9{,}85 \ (\text{cache}) = -24{,}97 \text{ ms},
+    \]
+    plus que le temps de réponse de départ ($15{,}22$~ms). Le gain réel des trois améliorations réunies est $2{,}13 - 15{,}22 = -13{,}08$~ms.
+\end{frame}
+
+\begin{frame}{Exécuter un plan en parallèle}
+    Une campagne demande des centaines de réplications indépendantes : ici $8 \times 20 = 160$ simulations. Le problème se parallélise trivialement, mais demande de la discipline (chapitre 8) :
+    \begin{enumerate}
+        \item {\red Rien de mutable n'est partagé} entre fils : chaque tâche crée sa propre \texttt{Simulation}, ses ressources et ses collecteurs.
+        \item {\red Les flux sont distribués avant la boucle}, en série, depuis un seul \texttt{MRG32k3aGen}, et indexés par la réplication $r$, jamais par \texttt{Threads.threadid()}.
+        \item Pour les CRN, chaque tâche travaille sur une {\blue copie rembobinée} du flux de sa réplication.
+    \end{enumerate}
+    \begin{center}
+    \begin{tikzpicture}[font=\scriptsize, >=Stealth]
+        \node[boite, fill=bleuUni!10] (gen) at (0, 0) {\texttt{MRG32k3aGen(2030)}};
+        \foreach \r/\x/\l in {1/3.6/{$r = 1$}, 2/5.6/{$r = 2$}, 3/9.0/{$r = R$}} {
+            \node[boite, fill=grisFond] (f\r) at (\x, 0) {flux \l};
+            \foreach \m in {1, ..., 8}
+                \node[draw, minimum size=0.2cm, inner sep=0pt, fill=red!25] (p\r\m) at (\x - 0.99 + 0.22*\m, -0.85) {};
+            \draw[->] (f\r.south) -- (\x, -0.7);
+        }
+        \node at (7.3, 0) {$\cdots$};
+        \node at (7.3, -0.85) {$\cdots$};
+        \draw[->, thick] (gen) -- node[above] {en série} (f1);
+        \node[anchor=west] at (10.2, -0.85) {8 points : 8 copies du même flux};
+    \end{tikzpicture}
+    \end{center}
+\end{frame}
+
+\begin{frame}[fragile]{Le plan $2^3$ en Julia}
 \begin{lstlisting}
-flux_rep = quadruplets(MRG32k3aGen(2030), R)     # en serie, avant @threads
+points = [(x1, x2, x3) for x1 in (-1, 1), x2 in (-1, 1), x3 in (-1, 1)][:]
+M = length(points)
+Y = zeros(M, R)
+flux_rep = quadruplets(MRG32k3aGen(germe), R)     # en série, avant @threads
 @threads for job in 1:(M * R)
     m, r = mod1(job, M), cld(job, M)
     x1, x2, x3 = points[m]
-    cfg = Config(x1 < 0 ? 3 : 4, x2 < 0 ? :aleatoire : :jsq,
-                 x3 < 0 ? 0.3 : 0.6)
-    # copie rembobinee du flux de la replication r : CRN, sans partage
-    Y[m, r] = simuler_service(cfg, rejouer(flux_rep[r]))
+    cfg = Config(x1 < 0 ? 3 : 4, x2 < 0 ? :aleatoire : :jsq, x3 < 0 ? 0.3 : 0.6)
+    Y[m, r] = simuler_service(cfg, rejouer(flux_rep[r]))      # CRN
 end
+# Effet principal de x1 pour chaque réplication, puis IC de Student
+e1 = [sum(points[m][1] * Y[m, r] for m in 1:M) / (M / 2) for r in 1:R]
+mean(e1), quantile(TDist(R - 1), 0.975) * std(e1) / sqrt(R)
 \end{lstlisting}
     \begin{itemize}
-        \item Les résultats ne dépendent pas du nombre de fils : seul le temps de calcul change.
+        \item Chaque tâche écrit dans sa propre case \texttt{Y[m, r]} : aucun conflit entre fils.
+        \item Les résultats sont identiques quel que soit le nombre de fils : seul le temps de calcul change.
     \end{itemize}
 \end{frame}
 
-\begin{frame}{Synthèse du chapitre 14}
+% ==============================================================================
+\section{Synthèse}
+
+\begin{frame}{À retenir}
     \begin{itemize}
-        \item \textbf{Deux configurations :} IC de Student sur les différences appariées avec CRN ; Welch si les réplications sont indépendantes.
-        \item \textbf{$k$ configurations :} Bonferroni ($\alpha / C$), valable avec CRN, mais coûteux quand $C$ grandit.
-        \item \textbf{Choisir la meilleure :} zone d'indifférence $\delta^*$ et recette de Rinott (pilote, table de $h$, $N_i$, décision).
-        \item \textbf{Plans $2^k$ :} effets et interactions par produits scalaires, IC par réplication, CRN entre les points, exécution parallèle reproductible.
+        \item {\blue Deux configurations :} intervalle de Student sur les différences appariées, avec CRN ; intervalle de Welch si les réplications sont indépendantes. Dans l'exemple, les CRN divisent la largeur par 4.
+        \item {\blue $k$ configurations :} correction de Bonferroni, $\alpha_c = \alpha / C$ ; valable avec les CRN, mais coûteuse quand $C$ grandit.
+        \item {\blue Choisir la meilleure :} zone d'indifférence $\delta^*$ et procédure de Rinott (pilote, table de $h$, tailles $N_i$, décision), avec des réplications indépendantes entre configurations.
+        \item {\blue Plans $2^k$ :} effets et interactions par produits scalaires avec la matrice de signes ; intervalles par réplication du plan ; CRN entre les points.
+        \item {\blue Parallélisme :} flux créés en série, indexés par la réplication ; rien de mutable n'est partagé.
+    \end{itemize}
+
+    \medskip
+
+    Chapitre 15 : quand les configurations sont trop nombreuses pour être énumérées, on passe à l'optimisation par simulation.
+\end{frame}
+
+\begin{frame}{Pour aller plus loin}
+    \begin{itemize}
+        \item Notes de cours, chapitre 14 : exercices, démonstrations en annexe, code complet du service web et de l'atelier.
+        \item Notebook \texttt{14\_comparaison\_rinott\_experiences.ipynb} : tous les résultats numériques de cette séance.
+        \item A.~M.~Law, \emph{Simulation Modeling and Analysis}, McGraw-Hill : comparaison de systèmes et plans d'expériences.
+        \item Y.~Rinott (1978), « On two-stage selection procedures and related probability-inequalities », \emph{Communications in Statistics -- Theory and Methods}.
+        \item S.-H.~Kim et B.~L.~Nelson (2001), « A fully sequential procedure for indifference-zone selection in simulation », \emph{ACM Transactions on Modeling and Computer Simulation}.
+        \item D.~C.~Montgomery, \emph{Design and Analysis of Experiments}, Wiley : plans factoriels et fractionnaires, surfaces de réponse.
     \end{itemize}
 \end{frame}
 
+% ==============================================================================
 \appendix
 \section{Matériel supplémentaire}
 
 \begin{frame}
-    \suppframetitle{Élimination séquentielle de Kim-Nelson}
-    Lève les deux défauts de Rinott : \textbf{élimine} en cours de route et \textbf{autorise les CRN}.
+    \suppframetitle{Élimination séquentielle de Kim et Nelson}
+    La procédure $\mathcal{KN}$ (2001) lève les deux défauts de Rinott : elle {\blue élimine} en cours de route et {\blue autorise les CRN}.
     \begin{itemize}
-        \item Après $n_0$ réplications CRN : variance $S_{ij}^2$ des différences pour chaque paire.
-        \item À chaque réplication $r \ge n_0$, éliminer $i$ s'il existe $j$ actif tel que
+        \item Après $n_0$ réplications avec CRN, on calcule pour chaque paire la variance empirique $S_{ij}^2$ des différences $Y_{ir} - Y_{jr}$, puis
         \[
-            \bar{Y}_i(r) > \bar{Y}_j(r) + W_{ij}(r), \quad W_{ij}(r) = \max\left\{0, \frac{\delta^*}{2r}\left(\frac{h_{KN}^2 S_{ij}^2}{(\delta^*)^2} - r\right)\right\},
+            h_{KN}^2 = (n_0 - 1) \left[ \left( \frac{2\alpha}{k - 1} \right)^{-2/(n_0 - 1)} - 1 \right].
         \]
-        avec $h_{KN}^2 = (n_0 - 1)\bigl[(2\alpha/(k-1))^{-2/(n_0-1)} - 1\bigr]$.
-        \item Arrêt quand une seule configuration reste.
+        \item À chaque réplication $r \ge n_0$, on élimine toute configuration $i$ encore active pour laquelle il existe $j$ actif tel que
+        \[
+            {\red \bar{Y}_i(r) > \bar{Y}_j(r) + W_{ij}(r)}, \qquad W_{ij}(r) = \max\left\{ 0, \ \frac{\delta^*}{2r} \left( \frac{h_{KN}^2 S_{ij}^2}{(\delta^*)^2} - r \right) \right\}.
+        \]
+        \item On s'arrête quand une seule configuration reste.
     \end{itemize}
-    Service web : même choix que Rinott, avec 75 simulations au lieu de 420.
 \end{frame}
 
 \begin{frame}
-    \suppframetitle{Plans fractionnaires $2^{k-p}$ et surfaces de réponse}
-    \begin{block}{Plans fractionnaires}
-        \begin{itemize}
-            \item $k = 4$ facteurs en 8 points : $x_4 = x_1 x_2 x_3$, relation $I = x_1 x_2 x_3 x_4$ (résolution IV).
-            \item Chaque effet principal est confondu avec une interaction d'ordre 3 : valable seulement si ces interactions sont négligeables.
-            \item Service web : $e_{123} \approx -0{,}8$~ms n'est pas négligeable, l'effet du 4\textsuperscript{e} facteur est contaminé.
-        \end{itemize}
-    \end{block}
-    \begin{block}{Surfaces de réponse (RSM)}
-        Près d'un optimum : plan composite centré (centre + $2k$ points axiaux) et polynôme du second degré.
-    \end{block}
+    \suppframetitle{Kim et Nelson : la région de continuation}
+    \begin{center}
+    \begin{tikzpicture}[scale=0.92, >=Stealth, font=\footnotesize]
+        \draw[->, thick] (0, 0) -- (8.5, 0) node[right] {réplication $r$};
+        \draw[->, thick] (0, -2.1) -- (0, 2.2) node[above] {$r\,\bigl(\bar{Y}_i(r) - \bar{Y}_j(r)\bigr)$};
+        \fill[bleuUni!10] (1.2, 1.8) -- (6.5, 0) -- (1.2, -1.8) -- cycle;
+        \draw[thick, bleuUni] (1.2, 1.8) -- (6.5, 0);
+        \draw[thick, bleuUni] (1.2, -1.8) -- (6.5, 0);
+        \fill[bleuUni] (6.5, 0) circle (2pt) node[below right, black] {$r = h_{KN}^2 S_{ij}^2 / (\delta^*)^2$};
+        \draw[dashed, gray] (1.2, -2.0) -- (1.2, 2.0) node[above, black] {$r = n_0$};
+        \node[bleuUni, rotate=-18.8] at (4.1, 1.15) {$+r\, W_{ij}(r)$ : éliminer $i$};
+        \node[bleuUni, rotate=18.8] at (4.1, -1.15) {$-r\, W_{ij}(r)$ : éliminer $j$};
+        \draw[thick, briqueChaine] (0, 0) -- (0.4, 0.2) -- (0.8, 0.1) -- (1.2, 0.35)
+            -- (1.8, 0.6) -- (2.4, 0.5) -- (3.0, 0.95) -- (3.6, 1.15);
+        \fill[briqueChaine] (3.6, 1.15) circle (2.5pt);
+        \node[briqueChaine, anchor=west] at (8.0, 1.4) {trajectoire (schématique) :};
+        \node[briqueChaine, anchor=west] at (8.0, 1.0) {$i$ est éliminé};
+    \end{tikzpicture}
+    \end{center}
+    \begin{itemize}
+        \item Tant que la différence cumulée reste dans le triangle, on continue ; la frontière $\pm r\, W_{ij}(r)$ est linéaire en $r$ et se referme : la procédure s'arrête toujours.
+        \item Service web ($k = 5$, $n_0 = 15$, $\delta^* = 0{,}25$~ms, $h_{KN}^2 = 9{,}71$) : les quatre rivales sont éliminées dès la fin du pilote. Même choix que Rinott, avec {\red 75 simulations au lieu de 420} (notebook, section S1).
+    \end{itemize}
+\end{frame}
+
+\begin{frame}
+    \suppframetitle{Plans fractionnaires $2^{k-p}$}
+    Le nombre de points $2^k$ croît vite : 128 points pour 7 facteurs. Si l'on admet que les interactions d'ordre 3 et plus sont négligeables ({\blue principe de parcimonie des effets}), un plan fractionnaire $2^{k-p}$ n'en simule qu'une fraction.
+
+    \medskip
+
+    Exemple : $k = 4$ facteurs en 8 points.
+    \begin{itemize}
+        \item On construit un plan $2^3$ sur $(x_1, x_2, x_3)$ et l'on pose {\red $x_4 = x_1 x_2 x_3$}.
+        \item {\blue Relation de définition} : $I = x_1 x_2 x_3 x_4$.
+        \item Chaque effet principal est {\blue confondu} avec une interaction d'ordre 3 ($x_1 = x_2 x_3 x_4$, etc.) : on n'estime que leur somme.
+        \item Les interactions d'ordre 2 sont confondues deux à deux ($x_1 x_2 = x_3 x_4$, etc.).
+        \item Ce plan est de {\blue résolution IV}.
+    \end{itemize}
+\end{frame}
+
+\begin{frame}
+    \suppframetitle{Un plan $2^{4-1}$ sur le service web}
+    Quatrième facteur : la charge, $\lambda \in \{0{,}7 ;\ 0{,}8\}$ requête/ms, avec $x_4 = x_1 x_2 x_3$ et $R = 10$ réplications (notebook, section S2).
+    \begin{center}
+        \begin{tabular}{@{}lcccc@{}}
+            \toprule
+            Facteur & $x_1$ (serveurs) & $x_2$ (politique) & $x_3$ (cache) & $x_4$ (charge) \\
+            \midrule
+            Effet estimé (ms) & $-2{,}23$ & $-3{,}33$ & $-3{,}90$ & $+0{,}69$ \\
+            Confondu avec & $x_2 x_3 x_4$ & $x_1 x_3 x_4$ & $x_1 x_2 x_4$ & $x_1 x_2 x_3$ \\
+            \bottomrule
+        \end{tabular}
+    \end{center}
+
+    \medskip
+
+    {\red Mise en garde.} Au plan complet, l'interaction $e_{123}$ valait environ $-0{,}8$~ms : elle n'est pas négligeable. L'effet estimé de $x_4$ mélange donc l'effet de la charge et cette interaction.
+
+    \medskip
+
+    Un plan fractionnaire n'est fiable que si l'hypothèse de parcimonie est raisonnable : il faut l'examiner, pas la supposer.
+\end{frame}
+
+\begin{frame}
+    \suppframetitle{Surfaces de réponse}
+    Près d'un optimum, la réponse présente une courbure que le métamodèle du plan $2^k$ ne capte pas : avec deux niveaux par facteur, on ne peut pas estimer de terme en $x_j^2$.
+
+    \medskip
+
+    La {\blue méthodologie des surfaces de réponse} (RSM) ajuste un polynôme du second degré
+    \[
+        \E[Y(\bm{x})] \approx \beta_0 + \sum_{j} \beta_j x_j + \sum_{j < l} \beta_{jl}\, x_j x_l + {\red \sum_{j} \beta_{jj}\, x_j^2},
+    \]
+    à l'aide d'un {\blue plan composite centré}, qui ajoute au plan $2^k$ :
+    \begin{itemize}
+        \item des points au centre ;
+        \item $2k$ points axiaux $\pm \alpha_{\text{ax}}\, \bm{e}_j$.
+    \end{itemize}
+
+    \medskip
+
+    L'optimisation par simulation est l'objet du chapitre 15.
+\end{frame}
+
+\begin{frame}
+    \suppframetitle{D'où vient la constante de Rinott ?}
+    Sorties normales et indépendantes. Rinott (1978) montre que la configuration la moins favorable est $\mu_{(2)} = \dots = \mu_{(k)} = \mu_{(1)} + \delta^*$. La probabilité de sélection correcte y est minorée par une quantité qui ne dépend que de $h$, de $k$ et de $\nu = n_0 - 1$ ; $h$ est la solution de
+    \[
+        \int_0^\infty \left[ \int_0^\infty \Phi\!\left( \frac{h}{\sqrt{\nu \left( \frac{1}{x} + \frac{1}{y} \right)}} \right) f_{\nu}(x) \dd x \right]^{k-1} f_{\nu}(y) \dd y = 1 - \alpha,
+    \]
+    où $\Phi$ est la fonction de répartition de la loi $\mathcal{N}(0, 1)$ et $f_\nu$ la densité de la loi $\chi^2_\nu$.
+    \begin{itemize}
+        \item Calcul de la table : règle du point milieu après le changement de variable $x = F_\nu^{-1}(u)$, puis bissection sur $h$ (listing en annexe des notes).
+        \item L'approximation $\sqrt{2}\; t_{\nu,\, 1 - \alpha/(k-1)} \sqrt{\nu / (\nu - 1)}$ donne $3{,}68$ au lieu de $3{,}477$ pour $k = 5$, $\nu = 14$ : elle surestime $h$, et ce n'est pas une borne démontrée.
+    \end{itemize}
+\end{frame}
+
+\begin{frame}
+    \suppframetitle{Une vérification du simulateur : la politique aléatoire}
+    Avec la politique aléatoire, chaque serveur reçoit un flux de Poisson de taux $\lambda / c$ : c'est une file M/G/1, et la formule de Pollaczek-Khinchine (chapitre 10) donne le temps de réponse moyen en régime stationnaire,
+    \[
+        W = \E[S] + \frac{(\lambda / c)\, \E[S^2]}{2\,(1 - \rho)}, \qquad \E[S^2] = 2 \times 0{,}5^2\, p + 2 \times 4^2\, (1 - p).
+    \]
+    \begin{center}
+        \begin{tabular}{@{}lcccc@{}}
+            \toprule
+            $(c, p)$ & $(3;\ 0{,}3)$ & $(4;\ 0{,}3)$ & $(3;\ 0{,}6)$ & $(4;\ 0{,}6)$ \\
+            \midrule
+            $W$ théorique (ms) & $17{,}04$ & $8{,}45$ & $5{,}44$ & $4{,}01$ \\
+            $\bar{Y}$ simulé, plan $2^3$ (ms) & $15{,}22$ & $8{,}32$ & $5{,}36$ & $4{,}01$ \\
+            \bottomrule
+        \end{tabular}
+    \end{center}
+    \begin{itemize}
+        \item L'accord est bon aux charges modérées.
+        \item À $\rho = 0{,}79$, la simulation est en dessous : le système part vide et l'horizon $T = 2000$~ms est court devant le temps de mise en régime. Ce biais de démarrage (chapitre 11) touche toutes les configurations ; ici on compare des performances sur un horizon fini.
+    \end{itemize}
 \end{frame}
 
 \begin{frame}
     \suppframetitle{Exemple d'origine : atelier de fabrication}
+    Les mêmes outils s'appliquent à un atelier à deux étapes :
     \begin{itemize}
-        \item Pièces poissonniennes (4/h), usinage ($c_u$ machines, cadence $\mu_u$) puis inspection ($c_i$ postes, cadence $\mu_i$).
-        \item Travail tiré à l'arrivée de la pièce, un flux par station : les CRN fonctionnent.
-        \item Comparaison de $\mu_u = 2{,}6$ et $2{,}8$ (notebook, section S3) : demi-largeur $0{,}119$~h avec Welch contre $0{,}025$~h avec CRN (corrélation $0{,}97$).
-        \item Le code complet (Rinott et plan $2^3$ parallélisé) est en matériel supplémentaire du chapitre 14 des notes.
+        \item les pièces arrivent selon un processus de Poisson (4 pièces/h) ;
+        \item usinage ($c_u$ machines de cadence $\mu_u$), puis inspection ($c_i$ postes de cadence $\mu_i$) ;
+        \item les quantités de travail sont tirées à l'arrivée de la pièce, chacune dans le flux de sa station : les CRN fonctionnent.
     \end{itemize}
+
+    \medskip
+
+    Comparaison de $\mu_u = 2{,}6$ et $\mu_u = 2{,}8$ pièces/h, avec $R = 25$ réplications (notebook, section S3) :
+    \begin{center}
+        \begin{tabular}{@{}lcc@{}}
+            \toprule
+            Méthode & Différence (h) & Demi-largeur à $95\,\%$ (h) \\
+            \midrule
+            Welch (flux indépendants) & $0{,}113$ & $0{,}119$ \\
+            Apparié (CRN, corrélation $0{,}97$) & $0{,}194$ & $0{,}025$ \\
+            \bottomrule
+        \end{tabular}
+    \end{center}
+    Sans les CRN, l'intervalle contient 0 : on ne peut pas conclure. Avec les CRN, la différence est nette. Le code complet (Rinott et plan $2^3$ parallélisé) est dans les notes.
 \end{frame}
 
 \end{document}
