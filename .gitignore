@@ -24,3 +24,6 @@ Manifest.toml
 # Divers
 .DS_Store
 *~
+
+# Corrigés et notes des démonstrateurs : jamais dans le dépôt
+corriges/

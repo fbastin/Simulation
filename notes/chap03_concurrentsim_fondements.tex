@@ -57,6 +57,10 @@ Lorsqu'un processus $P$ exécute l'instruction \texttt{val = @yield ev} :
 \end{enumerate}
 \end{definition}
 
+\begin{remarque}[Écrire son propre noyau]
+L'essentiel de ce mécanisme tient en quelques dizaines de lignes : un tas binaire de clés (date, compteur, processus), une boucle qui avance l'horloge et reprend les coroutines, et une file par ressource. Le TP associé à ce chapitre fait écrire un tel mini-noyau, en séance. Il reproduit exactement les temps d'attente de \texttt{ConcurrentSim.jl} sur une file $M/M/c$ et s'exécute environ vingt fois plus vite, parce qu'il ne fait rien de ce que le paquet offre de plus : événements avec rappels, opérateurs \texttt{\&} et \texttt{|}, interruptions, valeurs transmises par \texttt{@yield}, \texttt{cancel}, magasins et réservoirs.
+\end{remarque}
+
 \section{Processus, avancement du temps et exécution}
 
 \subsection{Définition et lancement de processus (\texttt{@resumable}, \texttt{@process})}
