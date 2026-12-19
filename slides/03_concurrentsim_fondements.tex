@@ -1464,7 +1464,7 @@ end
     \texttt{ConcurrentSim.jl} reprend le modèle de \texttt{SimPy}, la bibliothèque orientée processus la plus répandue. Les notions se transposent presque mot pour mot.
     \vspace{0.1cm}
     \centering
-    \footnotesize
+    \scriptsize
     \setlength{\tabcolsep}{4pt}
     \begin{tabular}{lll}
         \toprule
@@ -1497,12 +1497,13 @@ end
 req = request(serveurs)
 @yield req | timeout(sim, patience)
 if state(req) == ConcurrentSim.idle
-    cancel(serveurs, req)  # a la main
+    cancel(serveurs, req)
     st.expirations += 1
 else
     @yield timeout(sim, service)
-    @yield release(serveurs)  # a la main
+    @yield release(serveurs)
 end
+# cancel et release : explicites
 \end{lstlisting}
         \end{column}
         \begin{column}{0.48\textwidth}
@@ -1512,9 +1513,9 @@ with serveurs.request() as req:
     yield req | env.timeout(patience)
     if not req.triggered:
         st["expirations"] += 1
-        return        # cancel automatique
+        return
     yield env.timeout(service)
-# sortie du with : release automatique
+# cancel et release : par le with
 \end{lstlisting}
         \end{column}
     \end{columns}
@@ -1558,8 +1559,7 @@ with serveurs.request() as req:
     Dans le cours :
     \begin{itemize}
         \item notes de cours, chapitre 3, et ses exercices : protocole avec accusé de réception et retransmission, modèle d'Erlang-A, requête couverte différée, test de l'intégrateur ;
-        \item notebook \texttt{03\_concurrentsim\_processus.ipynb} : tous les exemples de la séance, exécutables ;
-        \item notes de cours, section~3.5 : correspondance complète entre \texttt{ConcurrentSim.jl} et \texttt{SimPy}.
+        \item notebook \texttt{03\_concurrentsim\_processus.ipynb} : tous les exemples de la séance, exécutables.
     \end{itemize}
 
     \medskip
