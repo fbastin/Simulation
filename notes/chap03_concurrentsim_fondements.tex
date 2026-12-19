@@ -1,7 +1,7 @@
-\chapter{Programmation orientée processus avec \texttt{ConcurrentSim.jl} : fondements}
+\chapter{Simulation orientée processus : fondements}
 \label{chap:concurrentsim_fondements}
 
-Inspiré de la bibliothèque Python \texttt{SimPy} mais entièrement repensé en Julia au-dessus de \texttt{ResumableFunctions.jl} pour offrir des performances proches du C, le paquet \texttt{ConcurrentSim.jl} (anciennement \texttt{SimJulia.jl}) fournit un cadre expressif et rigoureux pour la simulation à événements discrets orientée processus. Dans ce chapitre, nous étudions l'architecture interne de \texttt{ConcurrentSim.jl}, le cycle de vie des événements et des processus, les mécanismes de synchronisation inter-processus par algèbre d'événements, ainsi que la modélisation des comportements d'impatience (\emph{balking} et \emph{reneging}). Le fil rouge est un \textbf{service web en grappe} : des requêtes arrivent, attendent l'un des $c$ serveurs, sont rejetées si la file est pleine ou abandonnées si le client expire. Nous apprenons aussi à mesurer, à la main, des moyennes pondérées par le temps comme l'utilisation des serveurs.
+Ce chapitre met en œuvre le paradigme orienté processus introduit au chapitre~\ref{chap:sed_evenements_processus}. Nous utilisons le paquet \texttt{ConcurrentSim.jl} (anciennement \texttt{SimJulia.jl}), écrit en Julia au-dessus de \texttt{ResumableFunctions.jl} sur le modèle de la bibliothèque Python \texttt{SimPy}. Ses notions (processus, délais, événements, ressources) sont celles de toute bibliothèque orientée processus ; la section~\ref{sec:simpy} les transpose en \texttt{SimPy}. Nous étudions l'architecture interne de \texttt{ConcurrentSim.jl}, le cycle de vie des événements et des processus, les mécanismes de synchronisation inter-processus par algèbre d'événements, ainsi que la modélisation des comportements d'impatience (\emph{balking} et \emph{reneging}). Le fil rouge est un \textbf{service web en grappe} : des requêtes arrivent, attendent l'un des $c$ serveurs, sont rejetées si la file est pleine ou abandonnées si le client expire. Nous apprenons aussi à mesurer, à la main, des moyennes pondérées par le temps comme l'utilisation des serveurs.
 
 \section{Architecture interne de \texttt{ConcurrentSim.jl}}
 
@@ -383,6 +383,111 @@ function simuler_mm1_processus(lambda::Float64, mu::Float64, T_max::Float64; see
     return (Wq = mean(attentes), servis = length(attentes))
 end
 \end{lstlisting}
+
+\section{Transposer en Python : correspondance avec \texttt{SimPy}}
+\label{sec:simpy}
+
+\texttt{ConcurrentSim.jl} reprend le modèle de \texttt{SimPy}, la bibliothèque Python de simulation orientée processus la plus répandue, en industrie comme en enseignement : la plupart des exemples, tutoriels et questions en ligne sont écrits pour elle. Les notions de ce chapitre et du suivant (processus, délais, événements, opérateurs, ressources, interruptions, magasins) s'y retrouvent presque mot pour mot. Le tableau~\ref{tab:cs_simpy} donne la correspondance avec \texttt{SimPy}~4 ; chaque ligne a été vérifiée en exécutant les deux versions. Savoir passer de l'une à l'autre permet de lire la documentation et les exemples de \texttt{SimPy}, et de réutiliser ce cours dans un projet en Python.
+
+\begin{table}[htbp]
+\centering
+\caption{Correspondance entre \texttt{ConcurrentSim.jl} et \texttt{SimPy}~4.}
+\label{tab:cs_simpy}
+\footnotesize
+\begin{tabularx}{\textwidth}{>{\raggedright\arraybackslash}p{3.0cm} >{\raggedright\arraybackslash}X >{\raggedright\arraybackslash}X}
+\toprule
+Notion & \texttt{ConcurrentSim.jl} & \texttt{SimPy} \\
+\midrule
+\multicolumn{3}{l}{\emph{Simulation et processus}} \\
+Environnement & \texttt{sim = Simulation()} & \texttt{env = simpy.Environment()} \\
+Horloge & \texttt{now(sim)} & \texttt{env.now} \\
+Définir un processus & \texttt{@resumable function p(sim, ...)} & \texttt{def p(env, ...):} (générateur) \\
+Lancer un processus & \texttt{proc = @process p(sim, ...)} & \texttt{proc = env.process(p(env, ...))} \\
+Attendre un délai & \texttt{@yield timeout(sim, d)} & \texttt{yield env.timeout(d)} \\
+Attendre la fin d'un processus et sa valeur & \texttt{v = @yield proc} & \texttt{v = yield proc} \\
+Exécuter jusqu'à la date $T$ & \texttt{run(sim, T)} & \texttt{env.run(until=T)} \\
+\midrule
+\multicolumn{3}{l}{\emph{Événements et interruptions}} \\
+Événement partagé & \texttt{ev = Event(sim)} & \texttt{ev = env.event()} \\
+Le déclencher & \texttt{succeed(ev; value=v)}, \texttt{fail(ev, e)} & \texttt{ev.succeed(v)}, \texttt{ev.fail(e)} \\
+Conjonction, disjonction & \texttt{a \& b}, \texttt{a | b}, \texttt{AllOf(a, b)}, \texttt{AnyOf(a, b)} & \texttt{a \& b}, \texttt{a | b}, \texttt{simpy.AllOf(env, [a, b])}, \texttt{simpy.AnyOf(env, [a, b])} \\
+Fonction de rappel & \texttt{@callback f(ev)} & \texttt{ev.callbacks.append(f)} \\
+Interrompre un processus & \texttt{interrupt(proc, cause)} & \texttt{proc.interrupt(cause)} \\
+Intercepter l'interruption & \texttt{catch err}, puis \texttt{err isa ConcurrentSim.InterruptException} & \texttt{except simpy.Interrupt as err:} \\
+\midrule
+\multicolumn{3}{l}{\emph{Ressources et magasins}} \\
+$c$ serveurs & \texttt{res = Resource(sim, c)} & \texttt{res = simpy.Resource(env, capacity=c)} \\
+Prendre, puis rendre un serveur & \texttt{@yield request(res)} \ldots{} \texttt{@yield release(res)} & \texttt{with res.request() as req:}, puis \texttt{yield req} \\
+Priorité (la plus petite d'abord) & \texttt{request(res; priority=p)} & \texttt{simpy.PriorityResource}, \texttt{res.request(priority=p)} \\
+Retirer une requête de la file & \texttt{cancel(res, req)} & \texttt{req.cancel()}, automatique en sortie du \texttt{with} \\
+Requête accordée ? & \texttt{state(req) != ConcurrentSim.idle} & \texttt{req.triggered} \\
+Serveurs occupés, longueur de file & \texttt{res.level}, \texttt{length(res.put\_queue)} & \texttt{res.count}, \texttt{len(res.queue)} \\
+File FIFO d'objets & \texttt{s = QueueStore\{T\}(sim; capacity=B)}, \texttt{put!(s, x)}, \texttt{take!(s)} & \texttt{s = simpy.Store(env, capacity=B)}, \texttt{s.put(x)}, \texttt{s.get()} \\
+Retrait par prédicat & \texttt{Store\{T\}}, \texttt{take!(s, f)} & \texttt{simpy.FilterStore}, \texttt{s.get(f)} \\
+Quantité homogène & \texttt{c = Container(sim, cap; level=x0)}, \texttt{put!(c, q)}, \texttt{get(c, q)} & \texttt{c = simpy.Container(env, cap, init=x0)}, \texttt{c.put(q)}, \texttt{c.get(q)} \\
+\midrule
+\multicolumn{3}{l}{\emph{Aléa}} \\
+Un flux par source d'aléa & \texttt{gen = MRG32k3aGen(seed)}, \texttt{next\_stream!(gen)} & \texttt{SeedSequence(seed).spawn(k)} de NumPy, puis \texttt{default\_rng} sur chaque graine \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+Le listing~\ref{lst:simpy_service_web} transpose en \texttt{SimPy} le service web du listing~\ref{lst:cs_service_web} (sans l'intégrateur, pour rester court). Avec les mêmes paramètres, il donne $W_q = 1{,}08$ pour la file $M/M/3$, et en surcharge $73{,}4\,\%$ de requêtes servies, $5{,}9\,\%$ rejetées et $20{,}8\,\%$ expirées : les mêmes valeurs que la version Julia, aux erreurs aléatoires près, puisque les nombres aléatoires diffèrent.
+
+\begin{lstlisting}[language=Python, morekeywords={yield,with,as,not,None}, caption={Le service web du listing~\ref{lst:cs_service_web} en \texttt{SimPy}.}, label={lst:simpy_service_web}]
+import simpy
+import numpy as np
+
+def requete(env, serveurs, st, flux, B_max, patience_moy, mu):
+    t_arr = env.now
+    st["arrivees"] += 1
+    if len(serveurs.queue) >= B_max:  # file pleine : rejet immediat
+        st["rejets"] += 1
+        return
+    with serveurs.request() as req:   # sortie : cancel puis release
+        if np.isinf(patience_moy):
+            yield req                 # client infiniment patient
+        else:
+            patience = flux["pat"].exponential(patience_moy)
+            yield req | env.timeout(patience)
+        if not req.triggered:         # expire avant d'etre servi
+            st["expirations"] += 1
+            return
+        st["servies"] += 1
+        st["somme_attente"] += env.now - t_arr
+        yield env.timeout(flux["srv"].exponential(1 / mu))
+
+def source_requetes(env, serveurs, st, flux, lam, B_max,
+                    patience_moy, mu):
+    while True:
+        yield env.timeout(flux["arr"].exponential(1 / lam))
+        env.process(requete(env, serveurs, st, flux, B_max,
+                            patience_moy, mu))
+
+def simuler_service_web(c=3, lam=2.4, mu=1.0, patience_moy=np.inf,
+                        B_max=10**9, horizon=50_000.0, seed=2026):
+    # un flux par source d'alea, derives d'une meme graine
+    graines = np.random.SeedSequence(seed).spawn(3)
+    arr, pat, srv = (np.random.default_rng(g) for g in graines)
+    flux = {"arr": arr, "pat": pat, "srv": srv}
+    env = simpy.Environment()
+    serveurs = simpy.Resource(env, capacity=c)
+    st = dict(arrivees=0, rejets=0, expirations=0, servies=0,
+              somme_attente=0.0)
+    env.process(source_requetes(env, serveurs, st, flux, lam, B_max,
+                                patience_moy, mu))
+    env.run(until=horizon)
+    return st
+\end{lstlisting}
+
+\paragraph{Différences à connaître.}
+\begin{itemize}
+    \item \textbf{Coroutines.} \texttt{SimPy} utilise les générateurs natifs de Python. En Julia, la macro \texttt{@resumable} réécrit la fonction en machine à états (chapitre~\ref{chap:sed_evenements_processus}) : d'où ses contraintes, comme l'interdiction d'un \texttt{@yield} dans un bloc \texttt{catch} (chapitre~\ref{chap:ressources_conteneurs_interruptions}), et des messages d'erreur moins lisibles. \texttt{SimPy} n'a pas ces contraintes.
+    \item \textbf{Libération des serveurs.} En \texttt{SimPy}, le bloc \texttt{with} annule la requête puis rend le serveur à la sortie, même par \texttt{return} ou par exception. Dans \texttt{ConcurrentSim.jl}, \texttt{release(res)} décrémente seulement le niveau de la ressource, sans lien avec la requête : chaque \texttt{cancel} et chaque \texttt{release} est à la charge du programmeur, et un oubli bloque un serveur pour toujours.
+    \item \textbf{Détecter un abandon.} \texttt{not req.triggered} est l'équivalent du test \texttt{state(req) == ConcurrentSim.idle}. L'idiome \texttt{req in resultat}, fréquent dans les exemples de \texttt{SimPy}, ne retient que les événements déjà \emph{traités} : il tombe dans le piège décrit plus haut pour \texttt{processed}. Le \texttt{with} rend tout de même le serveur, mais le client est compté à tort parmi les abandons.
+    \item \textbf{Magasins.} \texttt{simpy.Store} est une file FIFO, comme \texttt{QueueStore\{T\}}. Le \texttt{Store\{T\}} de \texttt{ConcurrentSim.jl} est non ordonné et correspond plutôt à \texttt{simpy.FilterStore}.
+    \item \textbf{Performance.} Sur la file $M/M/1$ du listing~\ref{lst:cs_mm1_simple} ($\rho = 0{,}8$, horizon $5 \times 10^5$), nous avons mesuré environ $7{,}5 \times 10^4$ clients par seconde avec \texttt{ConcurrentSim.jl} et $9{,}7 \times 10^4$ avec \texttt{SimPy}~4.1 (Python~3.12), sur la même machine. Le moteur de Julia n'est donc pas plus rapide : comme le montre le chapitre~\ref{chap:architecture_logicielle}, le temps est passé dans l'ordonnanceur. L'avantage de Julia est ailleurs : le code du modèle est compilé quand il fait des calculs, les flux et sous-flux MRG32k3a sont disponibles (chapitre~\ref{chap:rng}), et les réplications se parallélisent par fils d'exécution, là où Python passe généralement par des processus à cause du verrou global de son interpréteur.
+\end{itemize}
 
 \section{Exercices}
 

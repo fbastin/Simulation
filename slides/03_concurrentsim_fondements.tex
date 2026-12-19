@@ -1,7 +1,7 @@
 \documentclass[usepdftitle=false,aspectratio=169,compress]{beamer}
 \input{preamble_beamer.tex}
 
-\subtitle{Chapitre 3 : Programmation orientée processus avec \texttt{ConcurrentSim.jl} --- Fondements}
+\subtitle{Chapitre 3 : Simulation orientée processus --- Fondements}
 
 % Styles TikZ propres à cette présentation
 \tikzset{
@@ -1455,6 +1455,87 @@ end
     Les deux membres sont estimés par des compteurs différents (les requêtes servies, l'intégrateur d'occupation) : leur accord, à l'erreur aléatoire près, est un test de cohérence du modèle.
 \end{frame}
 
+% =====================================================================
+\section[SimPy]{Transposer en Python : \texttt{SimPy}}
+% =====================================================================
+
+\begin{frame}{\texttt{ConcurrentSim.jl} et \texttt{SimPy} : la même famille}
+    \footnotesize
+    \texttt{ConcurrentSim.jl} reprend le modèle de \texttt{SimPy}, la bibliothèque orientée processus la plus répandue. Les notions se transposent presque mot pour mot.
+    \vspace{0.1cm}
+    \centering
+    \footnotesize
+    \setlength{\tabcolsep}{4pt}
+    \begin{tabular}{lll}
+        \toprule
+        Notion & \texttt{ConcurrentSim.jl} & \texttt{SimPy} \\
+        \midrule
+        Environnement, horloge & \texttt{Simulation()}, \texttt{now(sim)} & \texttt{simpy.Environment()}, \texttt{env.now} \\
+        Processus & \texttt{@resumable function p(sim, ...)} & \texttt{def p(env, ...):} (générateur) \\
+        Lancer, exécuter & \texttt{@process p(sim)}, \texttt{run(sim, T)} & \texttt{env.process(p(env))}, \texttt{env.run(until=T)} \\
+        Délai & \texttt{@yield timeout(sim, d)} & \texttt{yield env.timeout(d)} \\
+        Signal & \texttt{Event(sim)}, \texttt{succeed(ev; value=v)} & \texttt{env.event()}, \texttt{ev.succeed(v)} \\
+        Opérateurs & \texttt{a \& b}, \texttt{a | b} & \texttt{a \& b}, \texttt{a | b} \\
+        Interruption & \texttt{interrupt(proc, cause)} & \texttt{proc.interrupt(cause)} \\
+        $c$ serveurs & \texttt{Resource(sim, c)} & \texttt{simpy.Resource(env, capacity=c)} \\
+        Priorité & \texttt{request(res; priority=p)} & \texttt{PriorityResource}, \texttt{request(priority=p)} \\
+        Occupés, file & \texttt{res.level}, \texttt{length(res.put\_queue)} & \texttt{res.count}, \texttt{len(res.queue)} \\
+        File FIFO d'objets & \texttt{QueueStore\{T\}}, \texttt{put!}, \texttt{take!} & \texttt{simpy.Store}, \texttt{put}, \texttt{get} \\
+        Quantité & \texttt{Container}, \texttt{put!}, \texttt{get} & \texttt{simpy.Container}, \texttt{put}, \texttt{get} \\
+        \bottomrule
+    \end{tabular}
+
+    \vspace{0.1cm}
+    \raggedright Tableau complet, vérifié dans les deux bibliothèques : section~3.5 des notes.
+\end{frame}
+
+\begin{frame}[fragile]{Le client impatient dans les deux bibliothèques}
+    \begin{columns}[T]
+        \begin{column}{0.48\textwidth}
+            \centering \textbf{\texttt{ConcurrentSim.jl}}
+\begin{lstlisting}
+req = request(serveurs)
+@yield req | timeout(sim, patience)
+if state(req) == ConcurrentSim.idle
+    cancel(serveurs, req)  # a la main
+    st.expirations += 1
+else
+    @yield timeout(sim, service)
+    @yield release(serveurs)  # a la main
+end
+\end{lstlisting}
+        \end{column}
+        \begin{column}{0.48\textwidth}
+            \centering \textbf{\texttt{SimPy}}
+\begin{lstlisting}[language=Python, morekeywords={yield,with,as,not}]
+with serveurs.request() as req:
+    yield req | env.timeout(patience)
+    if not req.triggered:
+        st["expirations"] += 1
+        return        # cancel automatique
+    yield env.timeout(service)
+# sortie du with : release automatique
+\end{lstlisting}
+        \end{column}
+    \end{columns}
+    \vspace{0.2cm}
+    \begin{exampleblock}{Même modèle, mêmes résultats}
+        Service web du chapitre en \texttt{SimPy} : $W_q = 1{,}08$ pour $M/M/3$ ; en surcharge, $73{,}4\,\%$ servies, $5{,}9\,\%$ rejetées, $20{,}8\,\%$ expirées (Julia : $73{,}6$, $5{,}7$, $20{,}8$).
+    \end{exampleblock}
+\end{frame}
+
+\begin{frame}{Différences à connaître}
+    \begin{itemize}
+        \item \textbf{Coroutines :} générateurs natifs en Python ; en Julia, \texttt{@resumable} réécrit la fonction en machine à états, d'où ses contraintes (pas de \texttt{@yield} dans un \texttt{catch}) et des erreurs moins lisibles.
+        \item \textbf{Libération :} le \texttt{with} de \texttt{SimPy} annule ou libère à la sortie, même par \texttt{return} ou exception. \texttt{release(res)} de \texttt{ConcurrentSim.jl} n'est pas lié à la requête : \texttt{cancel} et \texttt{release} sont à notre charge.
+        \item \textbf{Abandon :} \texttt{not req.triggered} $\Leftrightarrow$ \texttt{state(req) == idle}. L'idiome \texttt{req in resultat} ne voit que les événements \emph{traités} : même piège que \texttt{processed}.
+        \item \textbf{Magasins :} \texttt{simpy.Store} est FIFO (comme \texttt{QueueStore}) ; le \texttt{Store} de Julia est non ordonné (comme \texttt{FilterStore}).
+    \end{itemize}
+    \begin{alertblock}{Performance : le moteur Julia n'est pas plus rapide}
+        $M/M/1$, $\rho = 0{,}8$, même machine : \texttt{ConcurrentSim.jl} $\approx 7{,}5 \times 10^4$ clients/s, \texttt{SimPy} $\approx 9{,}7 \times 10^4$. Le temps est dans l'ordonnanceur (chapitre 8). L'avantage de Julia : modèle compilé, flux MRG32k3a, réplications parallèles par fils.
+    \end{alertblock}
+\end{frame}
+
 \begin{frame}{À retenir}
     \footnotesize
     \begin{itemize}
@@ -1477,7 +1558,8 @@ end
     Dans le cours :
     \begin{itemize}
         \item notes de cours, chapitre 3, et ses exercices : protocole avec accusé de réception et retransmission, modèle d'Erlang-A, requête couverte différée, test de l'intégrateur ;
-        \item notebook \texttt{03\_concurrentsim\_processus.ipynb} : tous les exemples de la séance, exécutables.
+        \item notebook \texttt{03\_concurrentsim\_processus.ipynb} : tous les exemples de la séance, exécutables ;
+        \item notes de cours, section~3.5 : correspondance complète entre \texttt{ConcurrentSim.jl} et \texttt{SimPy}.
     \end{itemize}
 
     \medskip

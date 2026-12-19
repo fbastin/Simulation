@@ -31,7 +31,7 @@ Les notes, les présentations et les notebooks sont numérotés par **chapitre**
 |---|---|---|---|---|
 | 1 | 1. Introduction, Monte-Carlo | `chap01_introduction_monte_carlo` | `01_introduction_monte_carlo` | `01_monte_carlo_julia` |
 | 2 | 2. Événements discrets : événements et processus | `chap02_sed_evenements_processus` | `02_sed_evenements_processus` | `02_sed_mm1_resumable` |
-| 3 | 3. `ConcurrentSim.jl` : fondements | `chap03_concurrentsim_fondements` | `03_concurrentsim_fondements` | `03_concurrentsim_processus` |
+| 3 | 3. Simulation orientée processus : fondements | `chap03_concurrentsim_fondements` | `03_concurrentsim_fondements` | `03_concurrentsim_processus` |
 | 4 | 4. Ressources, conteneurs, interruptions | `chap04_ressources_conteneurs_interruptions` | `04_ressources_conteneurs_interruptions` | `04_ressources_interruptions` |
 | 5 | 5. Générateurs pseudoaléatoires | `chap05_generateurs_aleatoires` | `05_generateurs_aleatoires` | `05_rng_flux_aleatoires` |
 | 6 | 6. Variables et processus aléatoires | `chap06_variables_processus_aleatoires` | `06_variables_processus_aleatoires` | `06_variables_processus_poisson` |
