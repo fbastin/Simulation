@@ -31,6 +31,12 @@
 \definecolor{violetMotCle}{RGB}{128,0,128}
 \definecolor{briqueChaine}{RGB}{163,21,21}
 
+% Cadre d'une définition : mêmes couleurs que les boîtes des schémas
+\usepackage{tcolorbox}
+\newtcolorbox{cadre}{colback=grisFond, colframe=bleuUni, boxrule=0.6pt, arc=3pt,
+    left=4pt, right=4pt, top=3pt, bottom=3pt, before skip=4pt, after skip=4pt,
+    halign=flush left}
+
 \def\red{\color{red}}
 \def\blue{\color{blue}}
 

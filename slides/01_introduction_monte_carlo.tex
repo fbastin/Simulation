@@ -73,15 +73,17 @@
 \end{frame}
 
 \begin{frame}{Système, environnement, état}
-    \begin{block}{Définition}
+    \begin{cadre}
         Un {\blue système} est une collection d'entités (requêtes, serveurs, paquets, tâches) qui interagissent au cours du temps pour accomplir une ou plusieurs fonctions.
+    \end{cadre}
 
+    \begin{cadre}
         L'{\blue état} du système à l'instant $t$, noté {\red $S(t) \in \mathcal{S}$}, est l'ensemble minimal de variables qui décrit complètement le système à l'instant $t$ et permet de déterminer son évolution future à partir de ses entrées.
-    \end{block}
+    \end{cadre}
 
-    \medskip
-
-    L'{\blue environnement externe} regroupe ce qui est hors de la frontière du système mais peut l'influencer : par exemple, le flux des requêtes envoyées par les utilisateurs.
+    \begin{cadre}
+        L'{\blue environnement externe} regroupe ce qui est hors de la frontière du système mais peut l'influencer : par exemple, le flux des requêtes envoyées par les utilisateurs.
+    \end{cadre}
 
     \medskip
 
@@ -100,7 +102,7 @@
     Sinon, on recourt à la {\blue simulation} :
     \begin{itemize}
         \item on exécute le modèle sur ordinateur en générant des trajectoires artificielles ;
-        \item on estime ses mesures de performance par des {\red moyennes}.
+        \item on estime ses mesures de performance, qui sont le plus souvent des {\red moyennes}, mais pas toujours : un quantile du temps de réponse, par exemple.
     \end{itemize}
 
     \medskip
