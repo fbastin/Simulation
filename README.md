@@ -52,7 +52,7 @@ Les notes, les présentations et les notebooks sont numérotés par **chapitre**
 .
 ├── Project.toml            # Environnement Julia reproductible
 ├── Makefile                # Compilation LaTeX vers pdf/
-├── donnees/                # Données des TP (journal d'accès du TP 2) et script générateur
+├── donnees/                # Données des TP (journal d'accès du TP 2)
 ├── imgs/                   # Logo de l'Université de Montréal (page titre des présentations)
 ├── plan_de_cours/
 │   └── syllabus.tex        # Plan de cours (Hiver 2027)
@@ -105,3 +105,12 @@ make slides     # pdf/NN_*.pdf
 make syllabus   # pdf/plan_de_cours.pdf
 make clean      # fichiers intermédiaires
 ```
+
+---
+
+## Licence
+
+- **Contenu** (notes, présentations, plan de cours, texte des notebooks, données) : [Creative Commons Attribution 4.0 International](LICENSE) (CC BY 4.0).
+- **Code** (cellules de code des notebooks, extraits de code des notes et des présentations, `Makefile`, `Project.toml`) : [licence MIT](LICENSE-CODE).
+
+Le logo de l'Université de Montréal (`imgs/udem.png`) n'est pas couvert par ces licences ; il appartient à l'Université.
