@@ -42,7 +42,7 @@ Les notes, les présentations et les notebooks sont numérotés par **chapitre**
 | 11 | 11. Analyse des sorties | `chap11_analyse_sorties` | `11_analyse_sorties` | `11_analyse_sorties_batch_means` |
 | 12 | 12. Réduction de la variance (1) | `chap12_reduction_variance_1` | `12_reduction_variance_1` | `12_reduction_variance_antithetiques_controle` |
 | 13 | 13. Réduction de la variance (2) | `chap13_reduction_variance_2_crn` | `13_reduction_variance_2_crn` | `13_crn_importance_sampling` |
-| 14 | 14. Comparaison de systèmes ; 15. Optimisation (aperçu) ; 16. Synthèse et présentations | `chap14_…`, `chap15_…`, `chap16_projet_synthese` | `14_…`, `15_…`, `16_projet_synthese` | `14_comparaison_rinott_experiences`, `15_optimisation_simulation` |
+| 14 | 14. Comparaison de systèmes ; 15. Optimisation (aperçu) ; 16. Synthèse | `chap14_…`, `chap15_…`, `chap16_projet_synthese` | `14_…`, `15_…`, `16_projet_synthese` | `14_comparaison_rinott_experiences`, `15_optimisation_simulation` |
 
 ---
 

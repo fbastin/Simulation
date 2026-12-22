@@ -95,10 +95,10 @@ La semaine~1 ne compte que la séance du jeudi. La semaine~8 n'a pas de travaux 
 \endlastfoot
 1 & 7 janv. & \textbf{Ch.~1.} Modèles de simulation : typologie, étapes d'une étude ; méthode de Monte-Carlo, estimateurs et intervalles de confiance. & Julia, \texttt{Project.toml}, git et reproductibilité ; premières simulations de Monte-Carlo. \\
 2 & 12, 14 janv. & \textbf{Ch.~2.} Simulation à événements discrets : état, horloge, liste d'événements futurs (tas, file calendrier) ; approche par événements et par processus. & Serveur $M/M/1$ par événements ; banc d'essai des échéanciers ; coroutines \texttt{@resumable}. \\
-3 & 19, 21 janv. & \textbf{Ch.~3.} Simulation orientée processus avec \texttt{ConcurrentSim.jl} : processus, délais, opérateurs d'événements, abandons, moyennes pondérées par le temps ; correspondance avec \texttt{SimPy}. & Mini-noyau orienté processus, écrit en séance ; service web avec délais d'expiration. \textbf{Présentation du projet} (consignes, grille, échéances). \\
+3 & 19, 21 janv. & \textbf{Ch.~3.} Simulation orientée processus avec \texttt{ConcurrentSim.jl} : processus, délais, opérateurs d'événements, abandons, moyennes pondérées par le temps ; correspondance avec \texttt{SimPy}. & Mini-noyau orienté processus, écrit en séance ; service web avec délais d'expiration. \\
 4 & 26, 28 janv. & \textbf{Ch.~4.} Ressources à priorités, préemption, pannes, \texttt{Container}, \texttt{Store}. & Ordonnanceur à priorités ; grappe sujette aux pannes. \\
 5 & 2, 4 févr. & \textbf{Ch.~5.} Génération de valeurs pseudoaléatoires : LCG, MRG32k3a, xoshiro, générateurs à compteur ; tests statistiques ; flux et sous-flux. & Tests de générateurs ; flux \texttt{RandomDataStreams.jl}. \textbf{Remise du TP~1.} \\
-6 & 9, 11 févr. & \textbf{Ch.~6.} Variables et processus aléatoires : inversion, alias, acceptation-rejet, composition, vecteurs normaux, processus de Poisson non homogènes. & Charge diurne par amincissement dans \texttt{ConcurrentSim.jl}. \textbf{Proposition de projet.} \\
+6 & 9, 11 févr. & \textbf{Ch.~6.} Variables et processus aléatoires : inversion, alias, acceptation-rejet, composition, vecteurs normaux, processus de Poisson non homogènes. & Charge diurne par amincissement dans \texttt{ConcurrentSim.jl}. \\
 7 & 16, 18 févr. & \textbf{Ch.~7.} Modélisation des entrées : estimation, diagrammes Q-Q, tests d'adéquation, lois empiriques, \emph{bootstrap}. & Ajustement de lois sur un journal d'accès. \\
 8 & 23, 25 févr. & \textbf{Examen intra} (mardi, 2~h, chapitres 1 à 7). \textbf{Ch.~8} (jeudi, 1~h) : architecture et performance d'un simulateur, collecteurs \texttt{SimCollectors.jl}. & Pas de travaux pratiques. \\
 -- & 1\textsuperscript{er}--5 mars & \multicolumn{2}{l}{\emph{Semaine de relâche}} \\
@@ -107,17 +107,16 @@ La semaine~1 ne compte que la séance du jeudi. La semaine~8 n'a pas de travaux 
 11 & 23, 25 mars & \textbf{Ch.~11.} Analyse des sorties : horizon fini et régime stationnaire, réplications, réchauffement (Welch), moyennes par lots. & Intervalles par réplications et par lots. \textbf{Remise du TP~2.} \\
 12 & 30 mars, 1\textsuperscript{er} avr. & \textbf{Ch.~12.} Réduction de la variance (1) : efficacité, antithétiques, variables de contrôle, conditionnement. & Antithétiques et contrôles sur un service web. \\
 13 & 6, 8 avr. & \textbf{Ch.~13.} Réduction de la variance (2) : nombres aléatoires communs, stratification, échantillonnage préférentiel. & Politiques de répartition de charge par CRN ; débordement d'un tampon. \\
-14 & 13, 15 avr. & \textbf{Ch.~14 et 15} (mardi) : comparaison de systèmes (IC appariés, Bonferroni, sélection du meilleur) et aperçu de l'optimisation par simulation. \textbf{Ch.~16} (jeudi) : synthèse. & \textbf{Présentations des projets} (jeudi). \textbf{Remise du TP~3.} \\
+14 & 13, 15 avr. & \textbf{Ch.~14 et 15} (mardi) : comparaison de systèmes (IC appariés, Bonferroni, sélection du meilleur) et aperçu de l'optimisation par simulation. \textbf{Ch.~16} (jeudi) : synthèse. & Exercices de synthèse. \textbf{Remise du TP~3.} \\
 \end{xltabular}
 
-Le chapitre~15 (optimisation par simulation) et les plans d'expériences $2^k$ du chapitre~14 ne sont vus qu'en aperçu en classe ; ils servent de lecture et d'appui pour le projet.
+Le chapitre~15 (optimisation par simulation) et les plans d'expériences $2^k$ du chapitre~14 ne sont vus qu'en aperçu en classe ; ils sont fournis comme lecture complémentaire.
 
 \section{Mode d'évaluation}
 \begin{itemize}[leftmargin=*]
     \item \textbf{Trois travaux pratiques en équipe de 2 ou 3 (25\,\%) :} remises aux semaines 5, 11 et 14 (code Julia dans un dépôt git, tests, rapport d'analyse statistique).
-    \item \textbf{Projet de session en équipe de 2 ou 3 (25\,\%) :} modélisation, validation, analyse des sorties et réduction de variance d'un système réaliste ; évalué aussi sur la qualité logicielle (dépôt git, tests, intégration continue, reproductibilité). Consignes présentées en semaine~3, proposition en semaine~6, présentation orale le jeudi 15~avril, rapport et code au plus tard le 23~avril.
-    \item \textbf{Examen intra (20\,\%) :} mardi 23~février, 2~heures, chapitres 1 à 7.
-    \item \textbf{Examen final (30\,\%) :} période des examens finaux, 3~heures, toute la matière (chapitres 1 à 14 ; le chapitre 15 seulement pour ce qui en a été vu en classe).
+    \item \textbf{Examen intra (30\,\%) :} mardi 23~février, 2~heures, chapitres 1 à 7.
+    \item \textbf{Examen final écrit (45\,\%) :} période des examens finaux, 3~heures, toute la matière (chapitres 1 à 14 ; le chapitre 15 seulement pour ce qui en a été vu en classe).
 \end{itemize}
 
 \section{Bibliographie recommandée}
