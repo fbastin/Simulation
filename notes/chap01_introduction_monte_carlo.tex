@@ -262,6 +262,8 @@ function estimer_mc(f_sim::F, rng::AbstractRNG, n::Int; niveau::Float64=0.95) wh
 end
 \end{lstlisting}
 
+Deux fonctions de \texttt{Distributions.jl} fournissent le quantile de l'intervalle : \texttt{TDist(n - 1)} construit la loi de Student à $n-1$ degrés de liberté, et \texttt{quantile(d, q)} renvoie le quantile d'ordre $q$ d'une loi \texttt{d}. La variable \texttt{t\_crit} vaut donc $t_{n-1,\,1-\alpha/2}$, avec $\alpha = 1 - \texttt{niveau}$.
+
 
 \subsection{Exemple 1 : estimation de $\pi$}
 
@@ -314,6 +316,10 @@ On insère $n$ clés dans une table de $m$ cases ; une bonne fonction de hachage
 \begin{equation}
     \Prob(\text{collision}) = 1 - \prod_{i=0}^{n-1}\left(1 - \frac{i}{m}\right) \approx 1 - e^{-n^2/(2m)}.
 \end{equation}
+Pour l'obtenir, on calcule la probabilité de l'événement contraire : les $n$ clés tombent dans $n$ cases différentes. On insère les clés une à une. S'il n'y a pas encore eu de collision, les $i$ clés déjà insérées occupent $i$ cases distinctes, et la clé suivante, uniforme sur les $m$ cases, tombe dans une case libre avec probabilité $(m-i)/m = 1 - i/m$. En multipliant ces probabilités conditionnelles pour $i = 0, \dots, n-1$, on obtient la probabilité qu'il n'y ait aucune collision, et son complément donne la formule exacte. L'approximation utilise $1 - x \approx e^{-x}$ pour $x$ petit, donc suppose $n \ll m$ :
+\[
+    \prod_{i=0}^{n-1}\left(1 - \frac{i}{m}\right) \approx \exp\left(-\frac{1}{m}\sum_{i=0}^{n-1} i\right) = \exp\left(-\frac{n(n-1)}{2m}\right) \approx e^{-n^2/(2m)}.
+\]
 Avec $m = 2^{16} = 65\,536$ cases, il suffit de $n = 300$ clés pour une probabilité d'environ $0{,}496$ : les collisions apparaissent dès que $n$ est de l'ordre de $\sqrt{m}$, bien avant que la table soit pleine. La simulation retrouve cette valeur ($0{,}4977 \pm 0{,}0031$), puis estime une quantité qui n'a pas de formule simple : la \emph{charge maximale} d'une case lorsque $n = m = 1024$, c'est-à-dire la longueur de la plus longue chaîne de collisions, qui borne le pire temps de recherche ($5{,}53 \pm 0{,}01$ clés).
 
 \begin{lstlisting}[caption={Collisions de hachage : le tableau de travail est alloué une seule fois.}, label={lst:mc_hachage}]
@@ -346,6 +352,10 @@ res_max = estimer_mc(r -> charge_max!(r, compte, 1024), rng, 20_000)
 
 \subsection{Exemple 4 : coût d'un algorithme randomisé}
 
+Rappelons le principe du \emph{tri rapide} (\emph{quicksort}). Pour trier un tableau de $n$ éléments distincts, on choisit un élément, le \textbf{pivot} ; on \textbf{partitionne} le tableau en comparant le pivot aux $n-1$ autres éléments, les plus petits passant à sa gauche et les plus grands à sa droite ; on recommence ensuite sur chacune des deux parties, jusqu'à des parties d'au plus un élément. Après la partition, le pivot est à sa place définitive. Par exemple, pour le tableau $(6, 2, 8, 5, 1, 9, 4)$ et le pivot $5$, la partition coûte $6$ comparaisons et donne $(2, 4, 1)$, $5$, $(8, 9, 6)$ ; les pivots $2$ et $8$ terminent ensuite le tri avec $2 + 2$ comparaisons, soit $10$ au total.
+
+Le coût dépend donc du choix des pivots. S'ils coupent le tableau en parties équilibrées, il est de l'ordre de $n \log_2 n$ comparaisons. Si le pivot est toujours le plus petit ou le plus grand élément, une des deux parties est vide à chaque étape, et le coût atteint son maximum, $(n-1) + (n-2) + \dots + 1 = n(n-1)/2$. C'est ce qui arrive sur un tableau déjà trié quand on prend toujours le dernier élément comme pivot.
+
 Le quicksort qui choisit son pivot \emph{uniformément au hasard} effectue en moyenne
 \begin{equation}
     \E[C_n] = 2(n+1)H_n - 4n, \qquad H_n = \sum_{i=1}^n \frac{1}{i},
@@ -353,17 +363,18 @@ Le quicksort qui choisit son pivot \emph{uniformément au hasard} effectue en mo
 comparaisons sur un tableau de $n$ éléments distincts, \emph{quel que soit} l'ordre initial ; pour $n = 1000$, $\E[C_n] \approx 10\,986$. Le nombre de comparaisons $C_n$ est une variable aléatoire : Monte-Carlo permet d'estimer sa moyenne, sa dispersion, ou la probabilité de dépasser un budget de temps. Sur $5000$ tris d'un tableau déjà trié (le pire cas du pivot déterministe, qui coûte $n(n-1)/2 \approx 500\,000$ comparaisons), la simulation donne $10\,969 \pm 18$, compatible avec la formule, et un coefficient de variation de $6\,\%$ seulement : le pire cas est extrêmement improbable.
 
 \begin{lstlisting}[caption={Nombre de comparaisons du quicksort randomisé.}, label={lst:mc_quicksort}]
-function nb_comparaisons_qs!(rng::AbstractRNG, v::Vector{Float64}, lo::Int, hi::Int)
+function nb_comparaisons_qs!(rng::AbstractRNG, v::Vector{Float64},
+                             lo::Int, hi::Int)
     lo >= hi && return 0
-    p = rand(rng, lo:hi)                    # pivot aleatoire
-    v[p], v[hi] = v[hi], v[p]
+    p = rand(rng, lo:hi)            # position du pivot, au hasard
+    v[p], v[hi] = v[hi], v[p]       # echange : le pivot va a la fin
     pivot = v[hi]; i = lo
-    for j in lo:hi-1                        # hi - lo comparaisons
-        if v[j] < pivot
+    for j in lo:hi-1                # hi - lo comparaisons
+        if v[j] < pivot             # plus petit : range a gauche
             v[i], v[j] = v[j], v[i]; i += 1
         end
     end
-    v[i], v[hi] = v[hi], v[i]
+    v[i], v[hi] = v[hi], v[i]       # le pivot prend sa place definitive
     return (hi - lo) + nb_comparaisons_qs!(rng, v, lo, i - 1) +
                        nb_comparaisons_qs!(rng, v, i + 1, hi)
 end
@@ -378,6 +389,8 @@ end
 buf = zeros(1000)
 res_qs = estimer_mc(r -> essai_qs(r, buf), next_stream!(MRG32k3aGen(5)), 5_000)
 \end{lstlisting}
+
+\noindent En Julia, \texttt{a, b = b, a} échange deux valeurs : le membre de droite est entièrement évalué avant l'affectation, sans variable temporaire. La fonction s'en sert trois fois. Elle place d'abord le pivot à la fin (\texttt{v[p], v[hi] = v[hi], v[p]}), ce qui permet de parcourir les autres éléments, de \texttt{lo} à \texttt{hi-1}, sans le rencontrer. Pendant le parcours, chaque élément plus petit que le pivot est ramené à la position \texttt{i}, qui avance d'une case. À la fin, \texttt{i} est la première position de la partie droite : un dernier échange y place le pivot.
 
 \subsection{Exemple 5 : fiabilité d'un réseau de communication en pont}
 

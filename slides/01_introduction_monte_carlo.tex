@@ -722,7 +722,7 @@ julia --project=. -e 'using Pkg; Pkg.status()'               # liste les version
 \end{frame}
 
 \begin{frame}[fragile]{Générateurs à flux multiples : \texttt{RandomDataStreams.jl}}
-    Julia fournit le type abstrait \texttt{AbstractRNG} et un générateur par défaut, \texttt{Xoshiro}. Dans ce cours, nous utilisons \texttt{RandomDataStreams.jl} : le générateur MRG32k3a de L'Ecuyer, dont la très longue période est découpée en {\blue flux} disjoints.
+    Julia fournit le type abstrait \texttt{AbstractRNG} et un générateur par défaut, \texttt{Xoshiro}. \texttt{RandomDataStreams.jl} offre plusieurs familles de générateurs (MRG32k3a, xoshiro, PCG, Philox\ldots) avec la même interface de {\blue flux}. Nous utilisons surtout MRG32k3a, de L'Ecuyer, dont la longue période est découpée en flux disjoints.
 
 \begin{lstlisting}
 using RandomDataStreams
@@ -737,7 +737,7 @@ rand(a, 5) == rand(b, 5)        # true : meme germe, meme suite
 \end{lstlisting}
 
     \begin{itemize}
-        \item Chaque flux est un \texttt{AbstractRNG} ordinaire, utilisable partout où Julia attend un générateur.
+        \item Un flux est un \texttt{AbstractRNG}, utilisable partout où Julia attend un générateur.
         \item On réserve {\red un flux par source d'aléa} (arrivées, services, pannes) : ce sera essentiel pour comparer des systèmes et pour paralléliser (chapitre 5).
     \end{itemize}
 \end{frame}
@@ -758,7 +758,7 @@ rand(a, 5) == rand(b, 5)        # true : meme germe, meme suite
 \begin{frame}{L'écosystème utilisé dans le cours}
     \begin{itemize}
         \item \texttt{Random} (bibliothèque standard) : l'interface \texttt{AbstractRNG}.
-        \item \texttt{RandomDataStreams.jl} : générateurs à flux multiples (MRG32k3a).
+        \item \texttt{RandomDataStreams.jl} : générateurs à flux multiples (MRG32k3a, xoshiro, PCG, Philox\ldots).
         \item \texttt{Distributions.jl} : une hiérarchie de lois de probabilité avec une interface uniforme.
         \item \texttt{ConcurrentSim.jl} et \texttt{ResumableFunctions.jl} : simulation à événements discrets par processus, à partir du chapitre 3.
     \end{itemize}
@@ -835,9 +835,8 @@ println("Moyenne empirique : ", mean(echantillon))
 \begin{lstlisting}
 function estimer_mc(f_sim::F, rng::AbstractRNG, n::Int;
                     niveau::Float64=0.95) where {F<:Function}
-    @assert n >= 2 "Il faut au moins n >= 2 replications pour estimer la variance."
-    moy = 0.0
-    m2  = 0.0
+    @assert n >= 2 "n >= 2 requis pour estimer la variance."
+    moy, m2 = 0.0, 0.0
     for i in 1:n
         y = Float64(f_sim(rng))
         delta = y - moy
@@ -846,12 +845,16 @@ function estimer_mc(f_sim::F, rng::AbstractRNG, n::Int;
     end
     s  = sqrt(m2 / (n - 1))
     se = s / sqrt(n)
-    hw = quantile(TDist(n - 1), 1.0 - (1.0 - niveau) / 2.0) * se
+    alpha = 1.0 - niveau
+    hw = quantile(TDist(n - 1), 1.0 - alpha / 2.0) * se
     return ResultatMC(moy, s, se, moy - hw, moy + hw, hw, n)
 end
 \end{lstlisting}
 
-    \texttt{f\_sim(rng)} exécute une réplication et renvoie $Y_i$. Le résultat est une structure \texttt{ResultatMC} : moyenne, écart-type, erreur standard, bornes et demi-largeur de l'intervalle, $n$.
+    \begin{itemize}
+        \item \texttt{f\_sim(rng)} simule une réplication $Y_i$ ; \texttt{ResultatMC} est une structure qui réunit les résultats.
+        \item \texttt{TDist(n - 1)} : la loi de Student à $n-1$ degrés de liberté. \texttt{quantile(d, q)} : le quantile d'ordre $q$ de la loi \texttt{d}. Ensemble, ces fonctions de \texttt{Distributions.jl} donnent {\blue $t_{n-1,\,1-\alpha/2}$}.
+    \end{itemize}
 \end{frame}
 
 \begin{frame}{Ce que fait \texttt{estimer\_mc}}
@@ -1012,6 +1015,28 @@ res = estimer_mc(r -> survit_k_sur_n(r, 5, 3, loi_disque, 1000.0),
     Les collisions apparaissent dès que $n$ est de l'ordre de $\sqrt{m}$, bien avant que la table soit pleine.
 \end{frame}
 
+\begin{frame}{D'où vient la probabilité de collision ?}
+    \small
+    On passe par l'événement {\blue contraire} : les $n$ clés tombent dans $n$ cases différentes.
+
+    \begin{itemize}
+        \item Après $i$ insertions sans collision, $i$ cases sont occupées. La clé suivante, uniforme sur les $m$ cases, tombe dans une case libre avec probabilité
+        \[
+            \frac{m-i}{m} = 1 - \frac{i}{m}, \qquad i = 0, 1, \dots, n-1.
+        \]
+        \item On multiplie ces probabilités conditionnelles :
+        \[
+            \Prob(\text{aucune collision}) = \prod_{i=0}^{n-1}\Bigl(1 - \frac{i}{m}\Bigr), \qquad \text{d'où} \quad {\red \Prob(\text{collision}) = 1 - \prod_{i=0}^{n-1}\Bigl(1 - \frac{i}{m}\Bigr).}
+        \]
+        \item {\blue Approximation}, si $n \ll m$ : $1 - x \approx e^{-x}$ pour $x$ petit, donc
+        \[
+            \prod_{i=0}^{n-1}\Bigl(1 - \frac{i}{m}\Bigr) \approx \exp\Bigl(-\frac{1}{m}\sum_{i=0}^{n-1} i\Bigr) = \exp\Bigl(-\frac{n(n-1)}{2m}\Bigr) \approx e^{-n^2/(2m)}.
+        \]
+    \end{itemize}
+
+    Pour $n = 300$ et $m = 2^{16}$ : valeur exacte $0{,}4961$, approximation $0{,}4967$.
+\end{frame}
+
 \begin{frame}[fragile]{Collisions : la simulation}
 \begin{lstlisting}
 function collision!(rng::AbstractRNG, occupe::BitVector, n_cles::Int)
@@ -1069,6 +1094,31 @@ end
     \end{columns}
 \end{frame}
 
+\begin{frame}[fragile]{Rappel : le tri rapide (quicksort)}
+    \small
+    Pour trier un tableau de $n$ éléments distincts :
+    \begin{enumerate}
+        \item choisir un élément, le {\blue pivot} ;
+        \item {\blue partitionner} : comparer le pivot aux $n-1$ autres éléments, placer les plus petits à sa gauche et les plus grands à sa droite ; le pivot est alors à sa place définitive ;
+        \item recommencer sur chacune des deux parties, jusqu'à des parties d'au plus un élément.
+    \end{enumerate}
+
+    \begin{center}
+    \begin{tikzpicture}[
+        c/.style={draw=black!60, minimum size=0.52cm, inner sep=0pt, font=\footnotesize},
+        p/.style={c, fill=red!25, draw=red}, f/.style={c, fill=blue!12}]
+        \foreach \x/\v/\s in {0/6/c, 1/2/c, 2/8/c, 3/5/p, 4/1/c, 5/9/c, 6/4/c} \node[\s] at (0.52*\x,0) {$\v$};
+        \foreach \x/\v/\s in {0/2/p, 1/4/c, 2/1/c, 3/5/f, 4/8/p, 5/9/c, 6/6/c} \node[\s] at (0.52*\x,-0.72) {$\v$};
+        \foreach \x/\v in {0/1, 1/2, 2/4, 3/5, 4/6, 5/8, 6/9} \node[f] at (0.52*\x,-1.44) {$\v$};
+        \node[anchor=west, font=\footnotesize] at (3.7,0) {pivot $5$ : $6$ comparaisons};
+        \node[anchor=west, font=\footnotesize] at (3.7,-0.72) {pivots $2$ et $8$ : $2 + 2$ comparaisons};
+        \node[anchor=west, font=\footnotesize] at (3.7,-1.44) {trié, en $10$ comparaisons};
+    \end{tikzpicture}
+    \end{center}
+
+    Le coût dépend des pivots. S'ils coupent en deux parties équilibrées, il est de l'ordre de $n \log_2 n$. Si le pivot est toujours le plus petit ou le plus grand élément, une partie est vide à chaque étape : {\red $(n-1) + (n-2) + \dots + 1 = n(n-1)/2$} comparaisons.
+\end{frame}
+
 \begin{frame}{Application 4 : coût d'un algorithme randomisé}
     Le quicksort qui choisit son pivot {\blue uniformément au hasard} effectue en moyenne
     \[
@@ -1091,23 +1141,29 @@ end
 
 \begin{frame}[fragile]{Quicksort randomisé : compter les comparaisons}
 \begin{lstlisting}
-function nb_comparaisons_qs!(rng::AbstractRNG, v::Vector{Float64}, lo::Int, hi::Int)
+function nb_comparaisons_qs!(rng::AbstractRNG, v::Vector{Float64},
+                             lo::Int, hi::Int)
     lo >= hi && return 0
-    p = rand(rng, lo:hi)                    # pivot aleatoire
-    v[p], v[hi] = v[hi], v[p]
+    p = rand(rng, lo:hi)            # position du pivot, au hasard
+    v[p], v[hi] = v[hi], v[p]       # echange : le pivot va a la fin
     pivot = v[hi]; i = lo
-    for j in lo:hi-1                        # hi - lo comparaisons
-        if v[j] < pivot
+    for j in lo:hi-1                # hi - lo comparaisons
+        if v[j] < pivot             # plus petit : range a gauche
             v[i], v[j] = v[j], v[i]; i += 1
         end
     end
-    v[i], v[hi] = v[hi], v[i]
+    v[i], v[hi] = v[hi], v[i]       # le pivot prend sa place definitive
     return (hi - lo) + nb_comparaisons_qs!(rng, v, lo, i - 1) +
                        nb_comparaisons_qs!(rng, v, i + 1, hi)
 end
 \end{lstlisting}
 
-    Une réplication remplit le tampon \texttt{buf} avec le tableau trié $1, \dots, 1000$, puis appelle \texttt{nb\_comparaisons\_qs!(rng, buf, 1, 1000)}. Le tampon est alloué une seule fois.
+    \small
+    \texttt{a, b = b, a} {\blue échange} deux valeurs : le membre de droite est évalué en premier.
+
+    \smallskip
+
+    Une réplication remplit le tampon \texttt{buf} avec $1, \dots, 1000$, déjà triés, puis appelle \texttt{nb\_comparaisons\_qs!(rng, buf, 1, 1000)}.
 \end{frame}
 
 \begin{frame}[fragile]{Quicksort randomisé : les résultats}
