@@ -97,7 +97,7 @@ De même, une intégrale $I = \int_{[0,1]^d} h(\bm{u}) \dd \bm{u}$ s'écrit $I =
 \subsection{L'estimateur de Monte-Carlo et ses propriétés}
 
 \begin{definition}[Estimateur de Monte-Carlo]
-Soient $Y_1, \dots, Y_n$ des réplications indépendantes et identiquement distribuées (i.i.d.) d'une variable $Y = h(\bm{X})$, avec $\mu = \E[Y]$ et $\sigma^2 = \Var(Y) < \infty$. L'\emph{estimateur de Monte-Carlo} de $\mu$ est la moyenne empirique
+Soient $Y_1, \dots, Y_n$ des réplications indépendantes et identiquement distribuées (i.i.d.) d'une variable $Y = h(\bm{X})$, avec $\E[|Y|] < \infty$ et $\mu = \E[Y]$. L'\emph{estimateur de Monte-Carlo} de $\mu$ est la moyenne empirique
 \begin{equation}
     \hat{\mu}_n = \frac{1}{n} \sum_{i=1}^n Y_i.
     \label{eq:mc_estimator}
@@ -106,13 +106,13 @@ Soient $Y_1, \dots, Y_n$ des réplications indépendantes et identiquement distr
 
 \begin{proposition}[Biais et variance de $\hat{\mu}_n$]
 \label{prop:mc_moments}
-L'estimateur $\hat{\mu}_n$ est \emph{sans biais}, $\E[\hat{\mu}_n] = \mu$, et sa variance vaut $\Var(\hat{\mu}_n) = \sigma^2/n$. Son erreur quadratique moyenne est donc $\E[(\hat{\mu}_n - \mu)^2] = \sigma^2/n$, et son \emph{erreur standard} $\mathrm{SE}(\hat{\mu}_n) = \sigma/\sqrt{n}$ décroît en $\mathcal{O}(n^{-1/2})$.
+L'estimateur $\hat{\mu}_n$ est \emph{sans biais}, $\E[\hat{\mu}_n] = \mu$. Si de plus $\sigma^2 = \Var(Y) < \infty$, sa variance vaut $\Var(\hat{\mu}_n) = \sigma^2/n$. Son erreur quadratique moyenne est donc $\E[(\hat{\mu}_n - \mu)^2] = \sigma^2/n$, et son \emph{erreur standard} $\mathrm{SE}(\hat{\mu}_n) = \sigma/\sqrt{n}$ décroît en $\mathcal{O}(n^{-1/2})$.
 \end{proposition}
 \voirannexe{sec:annexe-ch01}
 
 \noindent L'intuition est simple : chaque réplication apporte la même information, et l'indépendance fait que les erreurs se compensent en partie au lieu de s'additionner.
 
-Deux théorèmes justifient la méthode. La \textbf{loi forte des grands nombres} garantit que $\hat{\mu}_n \to \mu$ avec probabilité 1 lorsque $n \to \infty$ (dès que $\E|Y| < \infty$) : la moyenne finit par s'approcher autant qu'on veut de la vraie valeur. Le \textbf{théorème central limite} (TCL) précise l'ampleur de l'erreur à $n$ fixé :
+Deux théorèmes justifient la méthode. La \textbf{loi forte des grands nombres} garantit que $\hat{\mu}_n \to \mu$ avec probabilité 1 lorsque $n \to \infty$ (dès que $\E|Y| < \infty$) : la moyenne finit par s'approcher autant qu'on veut de la vraie valeur. L'hypothèse porte seulement sur l'espérance : la variance peut être infinie. Par exemple, $Y = 1/\sqrt{U}$, avec $U$ uniforme sur $(0,1)$, a pour espérance $2$, mais $\E[Y^2] = \int_0^1 \frac{1}{u} \dd u = \infty$ ; la moyenne converge quand même vers $2$, mais l'erreur standard $\sigma/\sqrt{n}$ n'a plus de sens. Le \textbf{théorème central limite} (TCL) précise l'ampleur de l'erreur à $n$ fixé :
 
 \begin{theoreme}[Théorème central limite]
 \label{thm:tcl}
@@ -121,7 +121,7 @@ Si $0 < \sigma^2 < \infty$, l'erreur normalisée $\sqrt{n}\,(\hat{\mu}_n - \mu)/
 
 \subsection{Variance empirique et intervalle de confiance}
 
-En pratique, $\sigma^2$ est inconnue. On l'estime avec le même échantillon par la variance empirique corrigée
+On suppose désormais $\sigma^2 < \infty$. En pratique, $\sigma^2$ est inconnue. On l'estime avec le même échantillon par la variance empirique corrigée
 \begin{equation}
     S_n^2 = \frac{1}{n-1} \sum_{i=1}^n (Y_i - \hat{\mu}_n)^2,
     \label{eq:sample_variance}
@@ -553,7 +553,7 @@ Enfin, la décomposition biais-variance classique donne $\E[(\hat{\mu}_n - \mu)^
 
 \begin{proposition}[Absence de biais de $S_n^2$]
 \label{prop:sn2}
-Pour tout $n \ge 2$, $\E[S_n^2] = \sigma^2$, et $S_n^2$ converge presque sûrement vers $\sigma^2$.
+Si $\sigma^2 = \Var(Y) < \infty$, alors pour tout $n \ge 2$, $\E[S_n^2] = \sigma^2$, et $S_n^2$ converge presque sûrement vers $\sigma^2$.
 \end{proposition}
 \begin{proof}[Démonstration de la proposition~\ref{prop:sn2}]
 En écrivant $Y_i - \hat{\mu}_n = (Y_i - \mu) - (\hat{\mu}_n - \mu)$, on développe la somme des carrés :

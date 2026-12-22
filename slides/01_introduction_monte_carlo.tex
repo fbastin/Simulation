@@ -256,7 +256,7 @@
 
 \begin{frame}{L'estimateur de Monte-Carlo}
     \begin{block}{Définition}
-        Soient $Y_1, \dots, Y_n$ des réplications indépendantes et identiquement distribuées (i.i.d.) de $Y = h(\bm{X})$, avec $\mu = \E[Y]$ et $\sigma^2 = \Var(Y) < \infty$. L'{\blue estimateur de Monte-Carlo} de $\mu$ est la moyenne empirique
+        Soient $Y_1, \dots, Y_n$ des réplications indépendantes et identiquement distribuées (i.i.d.) de $Y = h(\bm{X})$, avec $\E[|Y|] < \infty$ et $\mu = \E[Y]$. L'{\blue estimateur de Monte-Carlo} de $\mu$ est la moyenne empirique
         \[
             {\red \hat{\mu}_n = \frac{1}{n} \sum_{i=1}^n Y_i.}
         \]
@@ -358,7 +358,7 @@
 
     \begin{itemize}
         \item On dit que l'estimateur est {\blue fortement consistant} : avec probabilité $1$, la moyenne finit par s'approcher autant qu'on veut de la vraie valeur.
-        \item L'hypothèse porte seulement sur l'espérance : la variance peut être infinie.
+        \item L'hypothèse porte seulement sur l'espérance : la variance peut être infinie. Exemple : $Y = 1/\sqrt{U}$, avec $U$ uniforme sur $(0,1)$, a pour espérance $2$, mais $\E[Y^2] = \int_0^1 \frac{1}{u} \dd u = \infty$. La moyenne converge quand même vers $2$, mais l'erreur standard $\sigma/\sqrt{n}$ n'a plus de sens.
         \item Le théorème justifie la méthode, mais ne dit rien de l'erreur après $n$ tirages. Il faudra le théorème central limite.
     \end{itemize}
 \end{frame}
@@ -377,13 +377,13 @@
             \addplot[red] coordinates {(10,3.6) (11,3.6364) (12,3.3333) (14,3.4286) (15,3.2) (17,3.2941) (19,3.3684) (21,3.4286) (23,3.4783) (25,3.52) (28,3.5714) (31,3.2258) (35,3.0857) (38,3.0526) (43,3.1628) (47,3.1489) (52,3.2308) (58,3.1724) (64,3.125) (71,3.2113) (79,3.2405) (88,3.2273) (97,3.2165) (108,3.2222) (120,3.2333) (133,3.2481) (147,3.2653) (163,3.2883) (181,3.337) (201,3.3035) (223,3.2646) (247,3.2551) (274,3.2993) (304,3.2763) (337,3.2522) (374,3.2406) (415,3.1904) (460,3.1913) (510,3.2) (566,3.2297) (628,3.2102) (696,3.2184) (772,3.2073) (856,3.1963) (950,3.2) (1053,3.1909) (1168,3.1918) (1295,3.1969) (1436,3.1755) (1593,3.1689) (1767,3.1805) (1959,3.1792) (2173,3.1698) (2410,3.1768) (2673,3.1635) (2964,3.1444) (3287,3.1555) (3646,3.1563) (4043,3.161) (4484,3.1543) (4973,3.1345) (5515,3.1267) (6117,3.1381) (6784,3.1368) (7523,3.136) (8344,3.1337) (9253,3.1268) (10262,3.1241) (11381,3.1298) (12622,3.1301) (13998,3.1362) (15524,3.1342) (17217,3.1285) (19094,3.1329) (21176,3.1383) (23485,3.14) (26045,3.1419) (28885,3.1468) (32035,3.1446) (35527,3.1414) (39401,3.1466) (43697,3.1445) (48461,3.1456) (53745,3.1428) (59605,3.1454) (66104,3.1437) (73311,3.1421) (81304,3.1402) (90169,3.1416) (1e+05,3.1408)};
             \addplot[green!45!black] coordinates {(10,2) (11,2.1818) (12,2.3333) (14,2.5714) (15,2.4) (17,2.5882) (19,2.7368) (21,2.6667) (23,2.7826) (25,2.88) (28,3) (31,2.9677) (35,2.9714) (38,3.0526) (43,2.8837) (47,2.8936) (52,3) (58,2.9655) (64,2.9375) (71,2.9859) (79,3.038) (88,3.0909) (97,3.0928) (108,3) (120,2.9333) (133,2.9474) (147,2.9932) (163,3.0184) (181,2.9613) (201,2.9851) (223,2.9238) (247,2.8988) (274,2.8613) (304,2.8553) (337,2.9199) (374,2.9412) (415,2.959) (460,3) (510,3.0118) (566,2.9965) (628,3.0191) (696,3.046) (772,3.0207) (856,3.0047) (950,3.0147) (1053,3.0275) (1168,3.0377) (1295,3.0394) (1436,3.0474) (1593,3.0684) (1767,3.0583) (1959,3.0587) (2173,3.0502) (2410,3.0539) (2673,3.0782) (2964,3.0945) (3287,3.1141) (3646,3.1289) (4043,3.1205) (4484,3.107) (4973,3.0983) (5515,3.097) (6117,3.1015) (6784,3.1032) (7523,3.1009) (8344,3.1117) (9253,3.1216) (10262,3.1175) (11381,3.1196) (12622,3.1212) (13998,3.1224) (15524,3.1286) (17217,3.1316) (19094,3.1281) (21176,3.1292) (23485,3.13) (26045,3.1363) (28885,3.1357) (32035,3.1338) (35527,3.1365) (39401,3.1378) (43697,3.1382) (48461,3.1381) (53745,3.1384) (59605,3.1426) (66104,3.1426) (73311,3.1433) (81304,3.1429) (90169,3.1429) (1e+05,3.1452)};
             \addplot[orange!90!black] coordinates {(10,2.4) (11,2.1818) (12,2.3333) (14,2.5714) (15,2.6667) (17,2.5882) (19,2.5263) (21,2.6667) (23,2.6087) (25,2.72) (28,2.8571) (31,2.9677) (35,3.0857) (38,3.1579) (43,3.2558) (47,3.1489) (52,3.1538) (58,3.1724) (64,3.125) (71,3.1549) (79,3.1899) (88,3.2273) (97,3.2577) (108,3.2963) (120,3.3) (133,3.2782) (147,3.2653) (163,3.1411) (181,3.0939) (201,3.1244) (223,3.1031) (247,3.1093) (274,3.1387) (304,3.1316) (337,3.1335) (374,3.123) (415,3.1518) (460,3.113) (510,3.1059) (566,3.0813) (628,3.0892) (696,3.0747) (772,3.0829) (856,3.0981) (950,3.0947) (1053,3.1111) (1168,3.1301) (1295,3.1444) (1436,3.1393) (1593,3.1337) (1767,3.142) (1959,3.1404) (2173,3.1551) (2410,3.1535) (2673,3.144) (2964,3.143) (3287,3.153) (3646,3.1509) (4043,3.164) (4484,3.1632) (4973,3.1675) (5515,3.163) (6117,3.1617) (6784,3.1527) (7523,3.1541) (8344,3.1582) (9253,3.1674) (10262,3.1573) (11381,3.1484) (12622,3.145) (13998,3.149) (15524,3.1564) (17217,3.1508) (19094,3.1505) (21176,3.1511) (23485,3.1552) (26045,3.1504) (28885,3.1474) (32035,3.1464) (35527,3.1443) (39401,3.1401) (43697,3.1405) (48461,3.1389) (53745,3.137) (59605,3.1382) (66104,3.1377) (73311,3.1393) (81304,3.1371) (90169,3.1372) (1e+05,3.1394)};
-            \node[gray!50!black, font=\scriptsize, anchor=west] at (axis cs:300,3.5) {$\pi \pm 1{,}96\,\sigma/\sqrt{n}$};
+            \node[gray!50!black, font=\scriptsize, anchor=west] at (axis cs:300,3.5) {$\pi \pm z_{0{,}975}\,\sigma/\sqrt{n}$};
         \end{semilogxaxis}
     \end{tikzpicture}
     \end{center}
 
     \vspace{-2mm}
-    Quatre suites de tirages indépendantes (quatre flux du même générateur) : chaque trajectoire $n \mapsto \hat{\mu}_n$ converge vers $\pi$. L'écart se resserre comme $\sigma/\sqrt{n}$ : l'enveloppe grise est une bande à 95\,\% pour chaque $n$ pris isolément, pas une borne ; une trajectoire peut en sortir par moments (section suivante).
+    Quatre flux indépendants du même générateur : chaque trajectoire $n \mapsto \hat{\mu}_n$ converge vers $\pi$. L'écart se resserre comme $\sigma/\sqrt{n}$ : l'enveloppe grise, où $z_{0{,}975} \approx 1{,}96$ est le quantile d'ordre $0{,}975$ de la loi $\mathcal{N}(0,1)$, est une bande à 95\,\% pour chaque $n$ pris isolément, pas une borne : une trajectoire peut en sortir.
 \end{frame}
 
 %=====================================================================
@@ -402,7 +402,7 @@
 
     \begin{itemize}
         \item Pour $n$ grand, $\hat{\mu}_n$ est approximativement de loi $\mathcal{N}(\mu, \sigma^2/n)$, {\blue quelle que soit la loi de $Y$}.
-        \item Conséquence : $\Prob\bigl(|\hat{\mu}_n - \mu| \le 1{,}96\,\sigma/\sqrt{n}\bigr) \approx 0{,}95$.
+        \item Conséquence : $\Prob\bigl(|\hat{\mu}_n - \mu| \le z_{0{,}975}\,\sigma/\sqrt{n}\bigr) \approx 0{,}95$, avec $z_{0{,}975} \approx 1{,}96$.
         \item Le TCL précise l'ampleur de l'erreur à $n$ fixé, ce que la loi des grands nombres ne fait pas.
     \end{itemize}
 \end{frame}
@@ -448,7 +448,7 @@
     \]
 
     \begin{itemize}
-        \item $S_n^2$ est sans biais : $\E[S_n^2] = \sigma^2$ pour tout $n \ge 2$. C'est la raison du dénominateur $n - 1$.
+        \item Si $\sigma^2 < \infty$, $S_n^2$ est sans biais : $\E[S_n^2] = \sigma^2$ pour tout $n \ge 2$. C'est la raison du dénominateur $n - 1$.
         \item $S_n^2$ converge presque sûrement vers $\sigma^2$.
         \item Remplacer $\sigma$ par $S_n$ dans le TCL ne change pas la loi limite (lemme de Slutsky).
     \end{itemize}
@@ -564,7 +564,7 @@
 \end{frame}
 
 \begin{frame}{La loi de la racine carrée}
-    La demi-largeur $\Delta_n \approx 1{,}96\, S_n/\sqrt{n}$ décroît en $\mathcal{O}(n^{-1/2})$.
+    La demi-largeur $\Delta_n \approx z_{0{,}975}\, S_n/\sqrt{n}$ décroît en $\mathcal{O}(n^{-1/2})$.
 
     \medskip
 
@@ -610,11 +610,11 @@
 \end{frame}
 
 \begin{frame}{Quand l'événement est rare}
-    Pour une probabilité $p$, la variable simulée est une indicatrice : $\sigma^2 = p(1-p)$.
+    On cherche la probabilité {\blue $p = \Prob(\bm{X} \in \mathcal{A})$} d'un événement rare. On simule l'indicatrice $Y = \ind_{\mathcal{A}}(\bm{X})$, pour laquelle $\E[Y] = p$ et $\Var(Y) = p(1-p)$. On estime $p$ par $\hat{p}_n = \hat{\mu}_n$, la proportion des réplications où l'événement se produit.
 
-    \medskip
+    \smallskip
 
-    Si $p$ est petit, c'est l'erreur {\blue relative} $\Delta_n/p$ qui compte. Exiger $\Delta_n / p \le \varepsilon_{\mathrm{rel}}$ donne
+    Si $p$ est petit, c'est l'erreur {\blue relative} $\Delta_n/p$ qui compte, avec $\Delta_n \approx z_{1-\alpha/2} \sqrt{p(1-p)/n}$. Exiger $\Delta_n / p \le \varepsilon_{\mathrm{rel}}$ donne
     \[
         {\red n^* \approx \left( \frac{z_{1-\alpha/2}}{\varepsilon_{\mathrm{rel}}} \right)^{2} \frac{1-p}{p}} \qquad \text{: le coût croît comme } 1/p.
     \]
@@ -627,7 +627,7 @@
 
     \medskip
 
-    Pour $p = 10^{-5}$ et $10\,\%$ d'erreur relative, il faudrait $38$ millions de réplications : c'est la motivation des méthodes d'événements rares (chapitre 13).
+    Pour $p = 10^{-5}$ et $10\,\%$ d'erreur relative : $38$ millions de réplications (chapitre 13).
 \end{frame}
 
 \begin{frame}[fragile]{Monte-Carlo ne craint pas la dimension}
